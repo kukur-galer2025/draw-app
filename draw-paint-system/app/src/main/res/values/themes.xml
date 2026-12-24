@@ -1,0 +1,15 @@
+<resources>
+    <style name="Theme.DrawPaint" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+    <!-- Pemilih tanggal bawaan Android di layar kecil. -->
+    <style name="PickerLight" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#FF4F46E5</item>
+    </style>
+    <style name="PickerDark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FF8790FF</item>
+    </style>
+</resources>

@@ -1,0 +1,172 @@
+package com.drawpaint.app.data
+
+import com.drawpaint.app.tr
+
+/** Satu entri daftar isi. [level] 0 = bab, 1 = subbab. */
+data class OutlineEntry(val pageId: String, val title: String, val level: Int = 0)
+
+/** Tautan antarhalaman: area [l, t, r, b] (piksel halaman) di [pageId] yang membuka halaman [target]. */
+data class PageLink(val id: String, val pageId: String, val l: Float, val t: Float, val r: Float, val b: Float, val target: String) {
+    fun contains(x: Float, y: Float, pad: Float = 0f) = x >= l - pad && x <= r + pad && y >= t - pad && y <= b + pad
+    fun box() = floatArrayOf(l, t, r, b)
+}
+
+/** JSON tautan dengan id halaman [page] dan [target] (lokal atau server). */
+fun linkJson(l: PageLink, page: String, target: String): org.json.JSONObject = org.json.JSONObject()
+    .put("id", l.id).put("page", page).put("target", target)
+    .put("b", org.json.JSONArray().put(l.l.toDouble()).put(l.t.toDouble()).put(l.r.toDouble()).put(l.b.toDouble()))
+
+/** Kebalikan [linkJson]; [mapPage] menerjemahkan id halaman (mis. server -> lokal), null = lewati. */
+fun linkFromJson(o: org.json.JSONObject, mapPage: (String) -> String? = { it }): PageLink? {
+    val page = mapPage(o.optString("page")) ?: return null
+    val target = mapPage(o.optString("target")) ?: return null
+    val b = o.optJSONArray("b") ?: return null
+    if (b.length() != 4) return null
+    return PageLink(o.optString("id").ifEmpty { return null }, page,
+        b.optDouble(0).toFloat(), b.optDouble(1).toFloat(), b.optDouble(2).toFloat(), b.optDouble(3).toFloat(), target)
+}
+
+/**
+ * Tautan antarhalaman. Ikut daftar isi: milik buku, terlihat semua anggota, dan tersinkron bersamanya
+ * (mengubah tautan menaikkan [Notebook.outlineUpdatedAt]).
+ */
+object PageLinks {
+    const val MAX_PER_BOOK = 500
+    /** Area lebih kecil dari ini (px) diperbesar supaya tetap mudah diketuk. */
+    private const val MIN_SIDE = 48f
+
+    fun on(nb: Notebook, pageId: String): List<PageLink> =
+        nb.links.filter { it.pageId == pageId && it.target in nb.pages }
+
+    fun add(nb: Notebook, pageId: String, bounds: FloatArray, target: String): Notebook {
+        if (pageId !in nb.pages || target !in nb.pages || target == pageId) return nb
+        var (l, t, r, b) = listOf(bounds[0], bounds[1], bounds[2], bounds[3])
+        if (r - l < MIN_SIDE) { val c = (l + r) / 2f; l = c - MIN_SIDE / 2f; r = c + MIN_SIDE / 2f }
+        if (b - t < MIN_SIDE) { val c = (t + b) / 2f; t = c - MIN_SIDE / 2f; b = c + MIN_SIDE / 2f }
+        val link = PageLink("ln_" + java.util.UUID.randomUUID().toString().take(12), pageId, l, t, r, b, target)
+        return nb.copy(links = (nb.links + link).takeLast(MAX_PER_BOOK), outlineUpdatedAt = System.currentTimeMillis())
+    }
+
+    fun remove(nb: Notebook, id: String): Notebook =
+        nb.copy(links = nb.links.filter { it.id != id }, outlineUpdatedAt = System.currentTimeMillis())
+
+    /** Tautan terkecil di titik (x, y) halaman [pageId]; null bila tidak ada. */
+    fun hit(nb: Notebook, pageId: String, x: Float, y: Float, pad: Float): PageLink? =
+        on(nb, pageId).filter { it.contains(x, y, pad) }.minByOrNull { (it.r - it.l) * (it.b - it.t) }
+
+    /** Kotak [l, t, r, b] dari mask seleksi (lebar [w], 0 = di luar); null bila kosong. */
+    fun maskBounds(mask: ByteArray, w: Int, h: Int): FloatArray? {
+        var l = w; var t = h; var r = -1; var b = -1
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                if (mask[row + x].toInt() != 0) {
+                    if (x < l) l = x
+                    if (x > r) r = x
+                    if (y < t) t = y
+                    b = y
+                }
+            }
+        }
+        return if (r < 0) null else floatArrayOf(l.toFloat(), t.toFloat(), r + 1f, b + 1f)
+    }
+}
+
+/** Filter rak buku catatan di galeri. */
+sealed interface ShelfFilter {
+    data object All : ShelfFilter
+    data object Favorites : ShelfFilter
+    data object Unfiled : ShelfFilter
+    data class Folder(val name: String) : ShelfFilter
+    data class Tag(val name: String) : ShelfFilter
+}
+
+enum class ShelfSort(val label: String) { RECENT(tr("Terbaru")), NAME(tr("Nama A–Z")), CREATED(tr("Tanggal dibuat")) }
+
+/** Logika rak murni (tanpa Android) supaya bisa diuji unit. */
+object Shelf {
+    const val MAX_TAGS = 12
+    const val MAX_NAME = 40
+
+    fun cleanFolder(name: String) = name.trim().replace(Regex("\\s+"), " ").take(MAX_NAME)
+
+    /** Pemisah: koma, titik koma, baris baru, atau '#'. "#Kalkulus, UTS semester 3" -> [kalkulus, uts-semester-3]. */
+    fun parseTags(text: String): List<String> = text.split(Regex("[,;#\\n]+"))
+        .map(::normalizeTag).filter { it.isNotEmpty() }.distinct().take(MAX_TAGS)
+
+    fun normalizeTag(t: String) = t.trim().removePrefix("#").trim().lowercase()
+        .replace(Regex("\\s+"), "-").replace(Regex("[^\\p{L}\\p{N}_-]"), "").take(30)
+
+    fun formatTags(tags: List<String>) = tags.joinToString(", ")
+
+    fun folders(books: List<Notebook>): List<Pair<String, Int>> = books.filter { it.folder.isNotBlank() }
+        .groupingBy { it.folder }.eachCount().toList().sortedBy { it.first.lowercase() }
+
+    fun tags(books: List<Notebook>): List<Pair<String, Int>> = books.flatMap { it.tags }.groupingBy { it }.eachCount().toList()
+        .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+
+    fun matches(nb: Notebook, filter: ShelfFilter) = when (filter) {
+        ShelfFilter.All -> true
+        ShelfFilter.Favorites -> nb.favorite
+        ShelfFilter.Unfiled -> nb.folder.isBlank()
+        is ShelfFilter.Folder -> nb.folder == filter.name
+        is ShelfFilter.Tag -> filter.name in nb.tags
+    }
+
+    /** Saring dan urutkan; favorit selalu di depan kecuali saat melihat folder/tag tertentu tidak relevan. */
+    fun apply(books: List<Notebook>, filter: ShelfFilter, sort: ShelfSort, query: String = ""): List<Notebook> {
+        val q = TextMatch.normalize(query)
+        val base = books.filter { matches(it, filter) }
+            .filter { q.isEmpty() || TextMatch.normalize(it.name).contains(q) || it.tags.any { t -> t.contains(q) } || TextMatch.normalize(it.folder).contains(q) }
+        val order = when (sort) {
+            ShelfSort.RECENT -> compareByDescending<Notebook> { it.updatedAt }
+            ShelfSort.NAME -> compareBy<Notebook, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+            ShelfSort.CREATED -> compareByDescending { it.createdAt }
+        }
+        return base.sortedWith(compareByDescending<Notebook> { it.favorite }.then(order))
+    }
+
+    /** Bar cari/urut/filter baru berguna kalau bukunya tidak lagi terlihat sekilas, atau sudah ditata. */
+    fun needsBar(books: List<Notebook>, filter: ShelfFilter, query: String): Boolean =
+        books.size > 4 || query.isNotEmpty() || filter != ShelfFilter.All ||
+            books.any { it.favorite || it.folder.isNotBlank() || it.tags.isNotEmpty() }
+
+    /** Filter tetap berlaku hanya kalau folder/tag-nya masih ada. */
+    fun validFilter(books: List<Notebook>, filter: ShelfFilter): ShelfFilter = when (filter) {
+        is ShelfFilter.Folder -> if (books.any { it.folder == filter.name }) filter else ShelfFilter.All
+        is ShelfFilter.Tag -> if (books.any { filter.name in it.tags }) filter else ShelfFilter.All
+        else -> filter
+    }
+}
+
+/** Daftar isi buku catatan. */
+object Outline {
+    /** Entri diurutkan mengikuti urutan halaman. */
+    fun sorted(nb: Notebook): List<OutlineEntry> {
+        val index = nb.pages.withIndex().associate { it.value to it.index }
+        return nb.outline.filter { it.pageId in index }.sortedBy { index[it.pageId] }
+    }
+
+    fun entry(nb: Notebook, pageId: String) = nb.outline.firstOrNull { it.pageId == pageId }
+
+    /** Tandai/ubah judul halaman. Judul kosong = hapus tanda. */
+    fun set(nb: Notebook, pageId: String, title: String, level: Int = 0): Notebook {
+        val clean = title.trim().replace(Regex("\\s+"), " ").take(80)
+        val rest = nb.outline.filter { it.pageId != pageId }
+        return nb.copy(outline = if (clean.isEmpty() || pageId !in nb.pages) rest else rest + OutlineEntry(pageId, clean, level.coerceIn(0, 1)),
+            outlineUpdatedAt = System.currentTimeMillis())
+    }
+
+    fun remove(nb: Notebook, pageId: String) =
+        nb.copy(outline = nb.outline.filter { it.pageId != pageId }, outlineUpdatedAt = System.currentTimeMillis())
+
+    /** Bagian (bab) tempat sebuah halaman berada: entri terakhir pada atau sebelum halaman itu. */
+    fun sectionOf(nb: Notebook, pageIndex: Int): OutlineEntry? {
+        val index = nb.pages.withIndex().associate { it.value to it.index }
+        return sorted(nb).lastOrNull { (index[it.pageId] ?: Int.MAX_VALUE) <= pageIndex }
+    }
+
+    /** Usulan judul dari baris pertama tulisan yang sudah dikenali (kalau ada). */
+    fun suggest(text: PageText?): String = text?.lines?.firstOrNull { it.candidates.firstOrNull()?.isNotBlank() == true }
+        ?.candidates?.first()?.trim()?.take(60).orEmpty()
+}

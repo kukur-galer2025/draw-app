@@ -1,0 +1,147 @@
+# Draw Paint Collab Server
+
+Backend kolaborasi buku catatan untuk aplikasi Draw Paint (Android). Dibangun dengan Laravel 13, Sanctum (token login), dan Reverb (websocket realtime). Target produksi: **https://draw.amania.id** di VPS Hostinger KVM 2.
+
+## Isi
+
+| Fitur | Keterangan |
+|---|---|
+| Akun | Daftar, masuk, masuk dengan Google (ID token), keluar, lupa/ganti password, daftar perangkat yang login dan cabut sesi, hapus akun |
+| Buku catatan | Buat (idempoten lewat `client_ref`), daftar milik sendiri + dibagikan (cari, filter, cursor pagination), ubah dengan `version` (anti-tabrakan), sampah + pulihkan, serah kepemilikan, keluar dari buku |
+| Anggota | Peran `owner` / `editor` / `viewer`, ubah peran, keluarkan anggota, batas anggota per buku |
+| Undangan | Link `https://draw.amania.id/i/{token}` dengan peran, masa berlaku, batas pemakaian, cabut. Hanya hash token yang disimpan. Halaman web membuka aplikasi lewat `drawpaint://invite/{token}` |
+| Halaman | Tambah di posisi mana pun, urutkan ulang, ubah kertas, hapus + pulihkan |
+| Goresan (ops) | Log operasi per buku dengan nomor urut `seq` tanpa celah, idempoten per `client_op_id`, ambil sejak `after=seq`, filter per halaman |
+| Realtime | Presence channel per buku: goresan baru, perubahan halaman/anggota/file, siapa yang online, kursor live dan goresan setengah jadi (client event). Channel pribadi per user |
+| Snapshot | Gambar halaman sampai `seq` tertentu, jadi perangkat baru tidak perlu memutar ulang semua goresan. Juga jadi riwayat versi halaman |
+| File | Gambar, audio, snapshot, thumbnail, font. Disimpan sekali per isi (SHA-256). Tipe dicek dari isi file. Unduh dengan HTTP Range (audio bisa diputar dari tengah) |
+| Upload besar | Upload per potongan yang bisa dilanjutkan, untuk rekaman kuliah berjam-jam (maks 512 MB) |
+| Rekaman | Rekaman suara + tanda waktu tiap tulisan, ditambah bertahap saat merekam |
+| Penampil web | `https://draw.amania.id/app`: masuk/daftar, daftar buku, lihat halaman, daftar isi, tautan antarhalaman, putar rekaman dengan sorotan tulisan dan transkrip (editor bisa memperbaiki kalimatnya), serta komentar (tambah, balas, selesai). Ada pencarian (teks halaman + transkrip) dan daftar siapa sedang di halaman mana. Berlangganan `presence-notebook.{id}` lewat Reverb dengan token login yang sama, jadi perubahan muncul langsung; kalau websocket putus, kembali mengecek tiap 20 detik. Untuk anggota tanpa Android (iPhone, laptop); halamannya sendiri tidak bisa ditulisi dari browser. Halaman undangan punya tombol "Lihat di browser". Gambar halaman dikirim aplikasi sebagai pratinjau |
+| Kebijakan privasi | `/privasi` (alias `/privacy`), wajib untuk Google Play. Bagian `#hapus-akun` menjelaskan cara menghapus akun. Kontak diambil dari `PRIVACY_CONTACT` di `.env` (kosong = disembunyikan). Semua halaman web punya tautan ke sini |
+| Aktivitas | Riwayat siapa mengubah apa |
+| Perawatan | `collab:compact` (pangkas goresan yang sudah tercakup snapshot), `collab:prune` (sampah lama, upload terbengkalai, undangan mati), terjadwal tiap malam |
+
+## Menjalankan di PC (Laragon)
+
+Pakai PHP 8.4 (Composer lock butuh PHP ≥ 8.4.1):
+
+```bash
+PHP=/d/laragon/bin/php/php-8.4.12-nts-Win32-vs17-x64/php.exe
+$PHP artisan migrate
+$PHP artisan reverb:start            # websocket, port 8080
+$PHP artisan serve --host=0.0.0.0    # API, port 8000
+```
+
+Agar tablet di Wi-Fi yang sama bisa tersambung, isi `.env`: `APP_URL=http://IP-PC:8000`, `COLLAB_WS_HOST=IP-PC`, `COLLAB_WS_PORT=8080`, `COLLAB_WS_SCHEME=http`.
+
+PHP 8.4 di Laragon tidak memuat OPcache sehingga setiap request ±400 ms. Untuk uji kecepatan, aktifkan `zend_extension=opcache` dan `opcache.enable=1` di `php.ini` (turun ke ±40 ms).
+
+## Tes
+
+```bash
+$PHP artisan test                    # 95 tes, SQLite di memori
+DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/phpunit   # sama, di MySQL
+```
+
+## API (prefix `/api/v1`, header `Authorization: Bearer <token>`)
+
+| Metode | Path | Fungsi |
+|---|---|---|
+| GET | `/config` | Info server untuk aplikasi: alamat websocket, key, batas, jenis op (publik) |
+| GET | `/health` | Status database, cache, realtime |
+| POST | `/auth/register`, `/auth/login`, `/auth/google` | Dapat `token` (+ `device_name`) |
+| POST | `/auth/forgot-password`, `/auth/reset-password` | Reset password lewat email |
+| POST | `/auth/logout` | Cabut token perangkat ini |
+| GET/PATCH/DELETE | `/me` | Profil, ubah nama/warna, hapus akun. `open_tabs` (maks 8 id buku) + `open_tabs_updated_at` (ms) = tab buku terbuka, disinkron antar perangkat pengguna; perubahan yang lebih lama diabaikan. Hanya terlihat oleh pengguna itu sendiri |
+| PUT | `/me/password` | Ganti password (perangkat lain ikut keluar) |
+| GET/DELETE | `/me/sessions[/{id}]` | Perangkat yang login |
+| GET/POST | `/notebooks` | Daftar (`q`, `scope=all/owned/shared`, `cursor`) / buat |
+| GET/PATCH/DELETE | `/notebooks/{id}` | Detail / ubah (`version` wajib) / ke sampah |
+| GET | `/notebooks/{id}/sync` | Semua yang dibutuhkan untuk membuka buku (mendukung `If-None-Match`) |
+| GET, POST, DELETE | `/notebooks-trash`, `/notebooks-trash/{id}/restore`, `/notebooks-trash/{id}` | Sampah |
+| POST | `/notebooks/{id}/leave`, `/transfer`, `/seen` | Keluar, serah kepemilikan, tandai sudah dibaca |
+| GET/PATCH/DELETE | `/notebooks/{id}/members[/{userId}]` | Anggota |
+| GET/POST/DELETE | `/notebooks/{id}/invites[/{inviteId}]` | Link undangan (token hanya muncul sekali saat dibuat) |
+| GET | `/invites/{token}` | Pratinjau undangan (publik) |
+| POST | `/invites/{token}/accept` | Gabung |
+| GET/POST | `/notebooks/{id}/pages` | Halaman |
+| PUT | `/notebooks/{id}/pages/order` | Urutan lengkap `{order:[...]}` |
+| PATCH/DELETE | `/notebooks/{id}/pages/{pageId}`, POST `.../restore` | Ubah / hapus / pulihkan |
+| PUT | `/notebooks/{id}/pages/{pageId}/preview` | Gambar halaman untuk penampil web `{asset_id,width,height,updated_at,text?}`. `text` (opsional, maks. 3.000 baris) = baris teks halaman `[{t, b:[l,t,r,b]}]` untuk pencarian; disimpan di kolom `pages.text` dan tidak ikut di daftar halaman. Aset berjenis `thumbnail`; `width`/`height` = ukuran halaman dalam piksel (untuk menskalakan kotak tanda rekaman dan tautan). Versi yang lebih lama dari yang tersimpan diabaikan; gambar lama dihapus bila tidak dipakai lagi. Muncul sebagai `preview` di daftar halaman |
+| GET/POST | `/notebooks/{id}/pages/{pageId}/snapshots` | Riwayat / simpan snapshot. `base_asset_id` (opsional) = snapshot asal perubahan; kalau sudah ada snapshot lain, jawab 409 `snapshot_conflict` berisi snapshot terbaru untuk digabung |
+| GET | `/notebooks/{id}/ops?after=&limit=&page_id=` | Ambil goresan |
+| POST | `/notebooks/{id}/ops` | Kirim goresan `{ops:[{client_op_id,type,page_id,payload}]}` |
+| GET/POST | `/notebooks/{id}/assets` | Daftar / upload langsung (≤ 20 MB) |
+| GET/DELETE | `/notebooks/{id}/assets/{assetId}`, GET `.../download` | Info / hapus / unduh |
+| POST, GET, PUT, POST, DELETE | `/notebooks/{id}/uploads`, `/uploads/{u}`, `/uploads/{u}/chunks/{n}`, `/uploads/{u}/complete`, `/uploads/{u}` | Upload per potongan |
+| GET/POST/PATCH/DELETE | `/notebooks/{id}/recordings[/{recId}]`, POST `.../marks` | Rekaman dan tanda waktunya. Rekaman yang masih berjalan punya `segments` (daftar id aset audio, berurutan) |
+| POST | `/notebooks/{id}/recordings/{recId}/segments` | Tambah potongan audio rekaman yang masih berjalan `{asset_id,index,duration_ms?}`. `index` harus = jumlah potongan sekarang; kirim ulang potongan yang sama aman, indeks loncat dijawab 422, aset lain di indeks yang sudah terisi dijawab 409 |
+| PUT | `/notebooks/{id}/recordings/{recId}/transcript` | Transkrip ucapan rekaman `{updated_at,language,segments:[{start_ms,end_ms,text}]}` (editor). Yang lebih lama dari yang tersimpan diabaikan. Daftar rekaman hanya memuat `transcript_updated_at`; isi `transcript` ada di detail rekaman |
+| GET | `/notebooks/{id}/search?q=` | Cari di teks halaman dan transkrip (huruf besar/kecil, aksen, dan spasi ganda diabaikan; `q` 2–80 huruf). Hasil `[{type:"page",page_id,position,text,bounds} \| {type:"transcript",recording_id,title,start_ms,text}]`, paling banyak 200 (`truncated`) |
+| GET, POST | `/notebooks/{id}/comments` | Komentar buku (`?page_id=` opsional). Buat: komentar utama `{page_id,x,y,body}` (koordinat piksel halaman) atau balasan `{parent_id,body}`. Semua anggota, termasuk viewer, boleh berkomentar |
+| PATCH, DELETE | `/notebooks/{id}/comments/{commentId}` | Ubah `body` (penulis saja) atau `resolved` (komentar utama; penulis atau editor). Hapus: penulis atau pemilik buku; balasan ikut terhapus. Setiap perubahan disiarkan sebagai `comment.changed` |
+| PUT | `/notebooks/{id}/shelf` | Rak pribadi pengguna untuk buku ini `{favorite,folder,tags,updated_at}` (ms). Perubahan yang lebih lama dari yang tersimpan diabaikan. Ikut muncul sebagai `shelf` di daftar dan detail buku, hanya untuk pengguna itu sendiri |
+| GET/PUT | `/notebooks/{id}/tapes` | Selotip pribadi `{tapes:[{id,page,l,t,r,b,color}], updated_at}` (maks 2000). Disimpan per anggota, yang terbaru menang. Daftar/detail buku hanya membawa `tapes_updated_at` |
+| GET/PUT | `/notebooks/{id}/study` | Data belajar pribadi `{cards,exams,moments,version}`: kartu hafalan, tanggal ujian, dan tanda ★ rekaman (`moments` = `{recordingId:[ms]}`). PUT mengirim `base_version` = versi yang dipakai saat menggabung; kalau perangkat lain sudah menyimpan lebih dulu, jawab 409 `study_conflict` berisi data terbaru untuk digabung ulang. Daftar/detail buku hanya membawa `study_version` |
+| GET/POST, DELETE | `/templates`, `/templates/{id}`, GET `/templates/{id}/image` | Template kertas milik pengguna (maks. 100). Buat: multipart `id` (`tpl_…` dari perangkat), `name`, `paper` (JSON), `created_at`, `file` (gambar). Kirim ulang aman; id yang sudah dihapus dijawab 410. Daftar juga memuat `deleted` supaya perangkat lain ikut menghapus |
+| GET | `/notebooks/{id}/activity` | Riwayat aktivitas |
+
+Websocket (protokol Pusher, jadi bisa memakai library Pusher untuk Android):
+- URL: `wss://draw.amania.id/app/{key}?protocol=7`
+- Otorisasi channel: `POST /api/broadcasting/auth` dengan token yang sama.
+- `presence-notebook.{id}`: event `ops.appended`, `notebook.changed`, member_added/removed, dan client event `client-*` (kursor, goresan setengah jadi). `client-viewing` `{user_id, page_id}` = halaman server yang sedang dibuka anggota itu (`page_id` null = tidak di halaman mana pun); dikirim saat pindah halaman dan saat ada anggota baru bergabung.
+- `private-App.Models.User.{userId}`: event `user.notified` (ditambahkan, dikeluarkan, peran berubah, buku dihapus).
+
+### Alur sinkronisasi untuk aplikasi
+
+1. Buka buku: `GET /sync`, lalu untuk tiap halaman muat snapshot terbaru, kemudian `GET /ops?after=<replay_from_seq>` sampai `has_more=false`.
+2. Subscribe ke `presence-notebook.{id}`. Untuk tiap `ops.appended`:
+   - kalau `from_seq` = seq lokal + 1, terapkan `ops`;
+   - kalau ada celah atau `inline=false`, ambil `GET /ops?after=<seq lokal>`.
+3. Menulis: simpan goresan ke antrean lokal dengan `client_op_id` (UUID), kirim per 100–250 ms dengan header `X-Socket-ID`. Kirim ulang aman. Hasil `rejected: page_deleted` dibuang dari antrean.
+4. Saat pen masih menempel, kirim `client-stroke` lewat websocket supaya teman melihat goresan sedang dibuat.
+5. Kalau `snapshot_required` berisi halaman, muat ulang snapshot halaman itu.
+6. Sesekali (misal tiap 500 goresan) unggah snapshot halaman. Server lalu memangkas goresan lama.
+
+## Deploy ke VPS (draw.amania.id)
+
+1. DNS: record `A` `draw` → IP VPS.
+2. Pastikan `ssh root@IP-VPS` dari PC masuk dengan SSH key (tanpa password).
+3. Sekali saja:
+   ```bash
+   scp deploy/setup-server.sh root@IP-VPS:/root/ && ssh root@IP-VPS "bash /root/setup-server.sh email@anda"
+   ```
+4. Dari PC (Git Bash), setiap ada perubahan:
+   ```bash
+   bash deploy/deploy.sh root@IP-VPS
+   ```
+5. Sekali setelah deploy pertama, di VPS: `certbot --nginx -d draw.amania.id -m email@anda --agree-tos --redirect -n`
+6. Isi `PRIVACY_CONTACT` di `.env` VPS (email atau URL kontak untuk halaman `/privasi`), lalu `php artisan config:cache`.
+
+Server memakai Nginx, PHP-FPM 8.4 + OPcache, MySQL, Redis (cache, kunci, antrean, rate limit), Supervisor (Reverb + 2 queue worker), cron scheduler, dan backup harian ke `/var/backups/drawpaint` (disimpan 14 hari). Firewall hanya membuka SSH, 80, 443.
+
+## Skalabilitas
+
+Sudah tertanam:
+- Nomor urut per buku dengan kunci baris. Teruji 8 penulis paralel di MySQL: 1.600 op tanpa dobel atau celah.
+- Kirim ulang aman (idempoten) untuk op, buku, halaman, rekaman.
+- Websocket membawa goresan kecil langsung; yang besar hanya pemberitahuan dan isinya diambil lewat HTTP, sehingga Reverb tetap ringan.
+- Snapshot + pemadatan menjaga tabel `ops` tetap kecil.
+- File disimpan berdasarkan isi (tanpa duplikat) dan bisa dipindah ke R2/S3 dengan `COLLAB_ASSET_DISK=s3`.
+- Index untuk semua query utama, cursor pagination, ETag di `/sync`, satu query peran untuk daftar buku.
+- Rate limit per user untuk API, goresan, upload, login, pratinjau undangan.
+
+Kalau pengguna bertambah banyak:
+1. Pindahkan file ke object storage (Cloudflare R2 tidak memungut biaya egress).
+2. Aktifkan `REVERB_SCALING_ENABLED=true` (Redis pub/sub) dan jalankan beberapa proses Reverb, atau beberapa VPS di belakang load balancer.
+3. Pasang ekstensi `uv` (pecl) untuk Reverb di atas ±1.000 koneksi bersamaan.
+4. Set `COLLAB_BROADCAST_NOW=false` supaya broadcast lewat antrean saat beban sangat tinggi.
+5. Pisahkan MySQL ke server sendiri atau managed database.
+
+## Batasan yang diketahui
+
+- Anggota yang dikeluarkan tetap menerima event sampai websocket-nya putus. Aplikasi menerima `notebook.removed` lalu harus unsubscribe; Reverb tidak bisa memutus satu langganan dari sisi server.
+- Tanda waktu rekaman disimpan sebagai satu kolom JSON; batasnya 50.000 tanda per rekaman.
+- Penampil web tidak bisa menulis di halaman (hanya komentar). Halaman yang belum pernah diubah atau dibuka di aplikasi sejak versi ini belum punya pratinjau, jadi tampil sebagai kotak kosong berketerangan. Token login browser disimpan di `localStorage`.
+- Daftar isi dan tautan antarhalaman disimpan di `settings` buku (`outline`, `links`, `outline_updated_at`); server tidak memeriksa isinya.

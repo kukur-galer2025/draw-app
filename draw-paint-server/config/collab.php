@@ -1,0 +1,102 @@
+<?php
+
+return [
+
+    /*
+    | Base URL used in invite links, e.g. https://draw.amania.id/i/{token}.
+    */
+    'public_url' => rtrim(env('COLLAB_PUBLIC_URL', env('APP_URL', 'http://localhost')), '/'),
+
+    /*
+    | Where the app connects for realtime. In production this is the public
+    | host behind Nginx (wss://draw.amania.id:443) while Laravel itself
+    | publishes to Reverb locally (REVERB_HOST=127.0.0.1, port 8080).
+    */
+    'realtime' => [
+        'host' => env('COLLAB_WS_HOST', env('REVERB_HOST')),
+        'port' => (int) env('COLLAB_WS_PORT', env('REVERB_PORT', 443)),
+        'scheme' => env('COLLAB_WS_SCHEME', env('REVERB_SCHEME', 'https')),
+    ],
+
+    /*
+    | Deep link scheme registered by the Android app.
+    */
+    'app_scheme' => env('COLLAB_APP_SCHEME', 'drawpaint'),
+    'android_package' => env('COLLAB_ANDROID_PACKAGE', 'com.drawpaint.app'),
+
+    /*
+    | Contact shown on the privacy policy page (email or URL). Empty hides the line.
+    */
+    'privacy_contact' => env('PRIVACY_CONTACT', ''),
+
+    /*
+    | Broadcast events immediately (lowest latency) or through the queue
+    | (smoother under heavy load; needs a queue worker).
+    */
+    'broadcast_now' => (bool) env('COLLAB_BROADCAST_NOW', true),
+
+    /*
+    | Ops whose JSON is at most this many bytes are pushed inside the
+    | websocket event. Larger batches only announce the new seq range and
+    | clients fetch them over HTTP. Keep below REVERB_MAX_REQUEST_SIZE.
+    */
+    'inline_ops_bytes' => (int) env('COLLAB_INLINE_OPS_BYTES', 6000),
+
+    'ops' => [
+        'max_batch' => (int) env('COLLAB_OPS_MAX_BATCH', 200),
+        'max_payload_bytes' => (int) env('COLLAB_OPS_MAX_PAYLOAD', 65536),
+        'page_size' => (int) env('COLLAB_OPS_PAGE_SIZE', 500),
+        'max_page_size' => 2000,
+        // Ops covered by a page snapshot are pruned after this many days.
+        'keep_days' => (int) env('COLLAB_OPS_KEEP_DAYS', 7),
+        'types' => [
+            'stroke.add', 'stroke.remove', 'stroke.transform', 'stroke.recolor',
+            'shape.add', 'text.add', 'text.update', 'image.add',
+            'object.update', 'object.remove', 'object.order',
+            'layer.clear', 'page.clear', 'selection.move',
+            'undo', 'redo', 'mark.add',
+        ],
+    ],
+
+    'limits' => [
+        'notebooks_per_user' => (int) env('COLLAB_MAX_NOTEBOOKS', 500),
+        'pages_per_notebook' => (int) env('COLLAB_MAX_PAGES', 1000),
+        'members_per_notebook' => (int) env('COLLAB_MAX_MEMBERS', 50),
+        'invites_per_notebook' => 50,
+        'marks_per_recording' => 50000,
+        'comments_per_notebook' => 5000,
+        'page_text_lines' => 3000,
+        'transcript_segments' => 10000,
+    ],
+
+    'assets' => [
+        'disk' => env('COLLAB_ASSET_DISK', 'local'),
+        // Single-request upload limit in KB (bigger files use chunked upload).
+        'direct_max_kb' => (int) env('COLLAB_DIRECT_UPLOAD_KB', 20480),
+        // Hard limit for a chunked upload, in MB.
+        'max_mb' => (int) env('COLLAB_MAX_UPLOAD_MB', 512),
+        'chunk_min_bytes' => 256 * 1024,
+        'chunk_max_bytes' => 8 * 1024 * 1024,
+        'stale_upload_hours' => 24,
+        'kinds' => [
+            'image' => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+            'audio' => ['audio/aac', 'audio/mp4', 'audio/m4a', 'audio/x-m4a', 'audio/mpeg', 'audio/ogg', 'audio/webm', 'audio/wav', 'audio/x-wav'],
+            'snapshot' => ['image/png', 'image/webp', 'application/octet-stream', 'application/zip', 'application/x-ora'],
+            'thumbnail' => ['image/png', 'image/jpeg', 'image/webp'],
+            'font' => ['font/ttf', 'font/otf', 'application/x-font-ttf', 'application/x-font-otf', 'application/octet-stream'],
+        ],
+        // Temporary URL lifetime for cloud disks (S3, R2, MinIO...).
+        'url_minutes' => 30,
+    ],
+
+    'invites' => [
+        'default_days' => 7,
+        'max_days' => 365,
+    ],
+
+    'trash_days' => (int) env('COLLAB_TRASH_DAYS', 30),
+
+    'google' => [
+        'client_ids' => array_filter(explode(',', (string) env('GOOGLE_CLIENT_ID', ''))),
+    ],
+];

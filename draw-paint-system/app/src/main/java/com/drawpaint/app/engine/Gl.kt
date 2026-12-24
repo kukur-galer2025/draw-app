@@ -1,0 +1,552 @@
+package com.drawpaint.app.engine
+
+import android.graphics.Bitmap
+import android.opengl.GLES20
+import android.opengl.GLUtils
+import android.util.Log
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.sin
+
+private const val TAG = "DrawPaintGl"
+
+/** Kode GL kompatibel GLES 2.0 supaya jalan di context default graphics-core. */
+object GlUtil {
+    fun compile(type: Int, src: String): Int {
+        val shader = GLES20.glCreateShader(type)
+        GLES20.glShaderSource(shader, src)
+        GLES20.glCompileShader(shader)
+        val ok = IntArray(1)
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, ok, 0)
+        if (ok[0] == 0) {
+            val log = GLES20.glGetShaderInfoLog(shader)
+            GLES20.glDeleteShader(shader)
+            throw IllegalStateException("Shader gagal dikompilasi: $log")
+        }
+        return shader
+    }
+
+    fun program(vs: String, fs: String): Int {
+        val p = GLES20.glCreateProgram()
+        GLES20.glAttachShader(p, compile(GLES20.GL_VERTEX_SHADER, vs))
+        GLES20.glAttachShader(p, compile(GLES20.GL_FRAGMENT_SHADER, fs))
+        GLES20.glLinkProgram(p)
+        val ok = IntArray(1)
+        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
+        if (ok[0] == 0) throw IllegalStateException("Program gagal di-link: ${GLES20.glGetProgramInfoLog(p)}")
+        return p
+    }
+
+    fun floatBuffer(floats: Int): FloatBuffer =
+        ByteBuffer.allocateDirect(floats * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+
+    fun byteBuffer(bytes: Int): ByteBuffer = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
+
+    fun checkError(where: String) {
+        val e = GLES20.glGetError()
+        if (e != GLES20.GL_NO_ERROR) Log.w(TAG, "GL error 0x${Integer.toHexString(e)} di $where")
+    }
+
+    /** Blend normal untuk warna premultiplied alpha. */
+    fun normalBlend() {
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+    }
+
+    /**
+     * Blend layer langsung ke layar yang sudah buram (detail tajam): normal, multiply, atau screen untuk warna
+     * premultiplied. Sama dengan hasil komposit karena latar halaman selalu buram.
+     */
+    fun screenBlend(mode: BlendMode) {
+        GLES20.glEnable(GLES20.GL_BLEND)
+        when (mode) {
+            BlendMode.MULTIPLY -> GLES20.glBlendFunc(GLES20.GL_DST_COLOR, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            BlendMode.SCREEN -> GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_COLOR)
+            else -> GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        }
+    }
+
+    /** Blend penghapus: alpha tujuan dikurangi sebesar alpha stamp. */
+    fun eraseBlend() {
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ZERO, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+    }
+
+    fun maxTextureSize(): Int {
+        val v = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, v, 0)
+        return if (v[0] > 0) v[0] else 4096
+    }
+
+    fun setTextureParams(repeat: Boolean = false) {
+        val wrap = if (repeat) GLES20.GL_REPEAT else GLES20.GL_CLAMP_TO_EDGE
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, wrap)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, wrap)
+    }
+
+    /** Tekstur 1x1 warna solid (premultiplied). */
+    fun solidTexture(argb: Int): Int {
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+        setTextureParams()
+        val a = (argb ushr 24) and 0xFF
+        val buf = byteBuffer(4)
+        buf.put(((argb shr 16 and 0xFF) * a / 255).toByte())
+        buf.put(((argb shr 8 and 0xFF) * a / 255).toByte())
+        buf.put(((argb and 0xFF) * a / 255).toByte())
+        buf.put(a.toByte())
+        buf.position(0)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        return ids[0]
+    }
+
+    /** Tekstur butiran kertas 256x256 yang bisa diulang tanpa sambungan (value noise beberapa oktaf). */
+    fun grainTexture(): Int {
+        val n = 256
+        val pixels = ByteArray(n * n)
+        val lattice = Array(4) { o -> val cells = 8 shl o; FloatArray(cells * cells) { hash(it * 7919 + o * 104729) } }
+        for (y in 0 until n) for (x in 0 until n) {
+            var v = 0f; var amp = 0.5f; var total = 0f
+            for (o in 0 until 4) {
+                val cells = 8 shl o
+                val fx = x.toFloat() / n * cells
+                val fy = y.toFloat() / n * cells
+                val x0 = floor(fx).toInt(); val y0 = floor(fy).toInt()
+                val tx = smooth(fx - x0); val ty = smooth(fy - y0)
+                val g = lattice[o]
+                fun at(ix: Int, iy: Int) = g[(iy.mod(cells)) * cells + ix.mod(cells)]
+                val a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx
+                val b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx
+                v += (a + (b - a) * ty) * amp
+                total += amp
+                amp *= 0.55f
+            }
+            val c = ((v / total - 0.5f) * 1.8f + 0.5f).coerceIn(0f, 1f)
+            pixels[y * n + x] = (c * 255).toInt().toByte()
+        }
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+        setTextureParams(repeat = true)
+        val buf = byteBuffer(pixels.size).put(pixels)
+        buf.position(0)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, n, n, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
+        return ids[0]
+    }
+
+    /** Tekstur bulu kuas (garis-garis acak memanjang) untuk dual brush. */
+    fun dualTexture(): Int {
+        val n = 128
+        val pixels = ByteArray(n * n)
+        for (y in 0 until n) {
+            val row = hash(y * 31 + 7)
+            for (x in 0 until n) {
+                val streak = hash(y * 977 + (x / 24) * 13)
+                val v = if (row > 0.35f) (0.55f + 0.45f * streak) else 0.15f * streak
+                pixels[y * n + x] = (v.coerceIn(0f, 1f) * 255).toInt().toByte()
+            }
+        }
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+        setTextureParams(repeat = true)
+        val buf = byteBuffer(pixels.size).put(pixels)
+        buf.position(0)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, n, n, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
+        return ids[0]
+    }
+
+    /** Tekstur GL_ALPHA dari array byte w x h (baris 0 = atas). */
+    fun alphaTexture(data: ByteArray, w: Int, h: Int, existing: Int = 0): Int {
+        val tex = if (existing != 0) existing else IntArray(1).also { GLES20.glGenTextures(1, it, 0) }[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        setTextureParams()
+        val buf = byteBuffer(data.size).put(data)
+        buf.position(0)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_ALPHA, w, h, 0, GLES20.GL_ALPHA, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
+        return tex
+    }
+
+    fun deleteTexture(tex: Int) {
+        if (tex != 0) GLES20.glDeleteTextures(1, intArrayOf(tex), 0)
+    }
+
+    private fun smooth(t: Float) = t * t * (3f - 2f * t)
+
+    private fun hash(i: Int): Float {
+        var h = i * 374761393 + 668265263
+        h = (h xor (h ushr 13)) * 1274126177
+        h = h xor (h ushr 16)
+        return (h and 0xFFFF) / 65535f
+    }
+}
+
+/**
+ * Menggambar stamp sebagai quad yang bisa diputar dan dipipihkan.
+ * Tepi lembut dari jarak ke pusat, tekstur butiran dari koordinat dokumen,
+ * dibatasi mask seleksi ([selTexture], koordinat dokumen / ukuran dokumen).
+ */
+class StampProgram(private val grainTexture: Int, private val dualTexture: Int, private val whiteTexture: Int) {
+    private val program = GlUtil.program(VS, FS)
+    private val aPos = GLES20.glGetAttribLocation(program, "a_pos")
+    private val aUv = GLES20.glGetAttribLocation(program, "a_uv")
+    private val aAlpha = GLES20.glGetAttribLocation(program, "a_alpha")
+    private val aP = GLES20.glGetAttribLocation(program, "a_p")
+    private val uMvp = GLES20.glGetUniformLocation(program, "u_mvp")
+    private val uColor = GLES20.glGetUniformLocation(program, "u_color")
+    private val uHardness = GLES20.glGetUniformLocation(program, "u_hardness")
+    private val uGrain = GLES20.glGetUniformLocation(program, "u_grain")
+    private val uGrainStrength = GLES20.glGetUniformLocation(program, "u_grain_strength")
+    private val uGrainScale = GLES20.glGetUniformLocation(program, "u_grain_scale")
+    private val uGrainPressure = GLES20.glGetUniformLocation(program, "u_grain_pressure")
+    private val uDual = GLES20.glGetUniformLocation(program, "u_dual")
+    private val uDualStrength = GLES20.glGetUniformLocation(program, "u_dual_strength")
+    private val uDualScale = GLES20.glGetUniformLocation(program, "u_dual_scale")
+    private val uSel = GLES20.glGetUniformLocation(program, "u_sel")
+    private val uDocSize = GLES20.glGetUniformLocation(program, "u_doc_size")
+    private val uTip = GLES20.glGetUniformLocation(program, "u_tip")
+    private val uUseTip = GLES20.glGetUniformLocation(program, "u_use_tip")
+    private val vertices = GlUtil.floatBuffer(CHUNK * 6 * FLOATS_PER_VERTEX)
+
+    /** Mask seleksi (GL_ALPHA, orientasi bitmap) atau tekstur putih 1x1. */
+    var selTexture = whiteTexture
+    var docW = 1f
+    var docH = 1f
+    /** Tekstur tip kustom berdasarkan id brush. */
+    val tips = HashMap<String, Int>()
+
+    /**
+     * Gambar stamp [from, to). [alphaScale] mengalikan opacity (pratinjau layer transparan).
+     * [clip] = (left, top, right, bottom) di koordinat dokumen untuk melewati stamp di luar area.
+     */
+    fun draw(
+        stamps: StampList,
+        from: Int,
+        to: Int,
+        mvp: FloatArray,
+        brush: BrushSettings,
+        alphaScale: Float = 1f,
+        clip: FloatArray? = null,
+        colorOverride: Int? = null,
+        useSelection: Boolean = true,
+    ) {
+        if (to <= from) return
+        GLES20.glUseProgram(program)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        val color = colorOverride ?: brush.color
+        GLES20.glUniform4f(
+            uColor,
+            ((color shr 16) and 0xFF) / 255f,
+            ((color shr 8) and 0xFF) / 255f,
+            (color and 0xFF) / 255f,
+            ((color ushr 24) and 0xFF) / 255f * alphaScale,
+        )
+        GLES20.glUniform1f(uHardness, brush.hardness.coerceIn(0f, 0.99f))
+        GLES20.glUniform1f(uGrainStrength, brush.grain)
+        GLES20.glUniform1f(uGrainScale, 256f * brush.grainScale.coerceAtLeast(0.05f))
+        GLES20.glUniform1f(uGrainPressure, brush.grainPressure)
+        GLES20.glUniform1f(uDualStrength, brush.dual)
+        GLES20.glUniform1f(uDualScale, 128f * brush.dualScale.coerceAtLeast(0.05f))
+        GLES20.glUniform2f(uDocSize, docW, docH)
+        bind(1, grainTexture, uGrain)
+        bind(2, if (useSelection) selTexture else whiteTexture, uSel)
+        bind(3, dualTexture, uDual)
+        val tip = brush.tipId?.let { tips[it] }
+        GLES20.glUniform1f(uUseTip, if (tip != null) 1f else 0f)
+        bind(4, tip ?: whiteTexture, uTip)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+
+        val aspect = brush.aspect.coerceIn(0.05f, 1f)
+        var count = 0
+        vertices.clear()
+        for (i in from until to) {
+            val x = stamps.x(i); val y = stamps.y(i); val r = stamps.r(i)
+            if (clip != null && (x + r < clip[0] || x - r > clip[2] || y + r < clip[1] || y - r > clip[3])) continue
+            putQuad(x, y, r, r * aspect, stamps.angle(i), stamps.a(i), stamps.p(i))
+            count++
+            if (count == CHUNK) { flush(count); count = 0 }
+        }
+        if (count > 0) flush(count)
+    }
+
+    private fun bind(unit: Int, tex: Int, loc: Int) {
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glUniform1i(loc, unit)
+    }
+
+    private val cx = FloatArray(4)
+    private val cy = FloatArray(4)
+
+    private fun putQuad(x: Float, y: Float, hx: Float, hy: Float, angle: Float, a: Float, p: Float) {
+        val c = cos(angle); val s = sin(angle)
+        // Sudut: (-1,-1), (1,-1), (1,1), (-1,1)
+        for (k in 0 until 4) {
+            val ux = if (k == 1 || k == 2) 1f else -1f
+            val uy = if (k >= 2) 1f else -1f
+            cx[k] = x + c * ux * hx - s * uy * hy
+            cy[k] = y + s * ux * hx + c * uy * hy
+        }
+        v(0, -1f, -1f, a, p); v(1, 1f, -1f, a, p); v(2, 1f, 1f, a, p)
+        v(0, -1f, -1f, a, p); v(2, 1f, 1f, a, p); v(3, -1f, 1f, a, p)
+    }
+
+    private fun v(k: Int, u: Float, w: Float, a: Float, p: Float) {
+        vertices.put(cx[k]).put(cy[k]).put(u).put(w).put(a).put(p)
+    }
+
+    private fun flush(count: Int) {
+        val stride = FLOATS_PER_VERTEX * 4
+        vertices.position(0)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, stride, vertices)
+        GLES20.glEnableVertexAttribArray(aPos)
+        vertices.position(2)
+        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, stride, vertices)
+        GLES20.glEnableVertexAttribArray(aUv)
+        vertices.position(4)
+        GLES20.glVertexAttribPointer(aAlpha, 1, GLES20.GL_FLOAT, false, stride, vertices)
+        GLES20.glEnableVertexAttribArray(aAlpha)
+        vertices.position(5)
+        GLES20.glVertexAttribPointer(aP, 1, GLES20.GL_FLOAT, false, stride, vertices)
+        GLES20.glEnableVertexAttribArray(aP)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count * 6)
+        GLES20.glDisableVertexAttribArray(aP)
+        GLES20.glDisableVertexAttribArray(aAlpha)
+        vertices.clear()
+    }
+
+    companion object {
+        private const val CHUNK = 2048
+        private const val FLOATS_PER_VERTEX = 6
+
+        private const val VS = """
+            uniform mat4 u_mvp;
+            attribute vec2 a_pos;
+            attribute vec2 a_uv;
+            attribute float a_alpha;
+            attribute float a_p;
+            varying vec2 v_uv;
+            varying vec2 v_doc;
+            varying float v_alpha;
+            varying float v_p;
+            void main() {
+                v_uv = a_uv;
+                v_doc = a_pos;
+                v_alpha = a_alpha;
+                v_p = a_p;
+                gl_Position = u_mvp * vec4(a_pos, 0.0, 1.0);
+            }
+        """
+
+        private const val FS = """
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
+            precision mediump float;
+            #endif
+            uniform vec4 u_color;
+            uniform float u_hardness;
+            uniform sampler2D u_grain;
+            uniform float u_grain_strength;
+            uniform float u_grain_scale;
+            uniform float u_grain_pressure;
+            uniform sampler2D u_dual;
+            uniform float u_dual_strength;
+            uniform float u_dual_scale;
+            uniform sampler2D u_sel;
+            uniform vec2 u_doc_size;
+            uniform sampler2D u_tip;
+            uniform float u_use_tip;
+            varying vec2 v_uv;
+            varying vec2 v_doc;
+            varying float v_alpha;
+            varying float v_p;
+            void main() {
+                float a;
+                if (u_use_tip > 0.5) {
+                    if (abs(v_uv.x) > 1.0 || abs(v_uv.y) > 1.0) discard;
+                    a = texture2D(u_tip, v_uv * 0.5 + 0.5).a;
+                } else {
+                    float d = length(v_uv);
+                    if (d > 1.0) discard;
+                    a = 1.0 - smoothstep(u_hardness, 1.0, d);
+                }
+                a *= v_alpha * u_color.a;
+                if (u_grain_strength > 0.0) {
+                    float g = texture2D(u_grain, v_doc / u_grain_scale).r;
+                    if (u_grain_pressure > 0.0) {
+                        float th = (1.0 - v_p) * 0.8 * u_grain_pressure;
+                        a *= mix(1.0, smoothstep(th, th + 0.25, g), u_grain_strength);
+                    } else {
+                        a *= mix(1.0, g, u_grain_strength);
+                    }
+                }
+                if (u_dual_strength > 0.0) {
+                    float d2 = texture2D(u_dual, v_doc / u_dual_scale).r;
+                    a *= mix(1.0, d2, u_dual_strength);
+                }
+                a *= texture2D(u_sel, v_doc / u_doc_size).a;
+                gl_FragColor = vec4(u_color.rgb * a, a);
+            }
+        """
+    }
+}
+
+/** Menggambar tekstur premultiplied pada empat titik sudut bebas (bisa diputar). */
+class TextureProgram {
+    private val program = GlUtil.program(VS, FS)
+    private val aPos = GLES20.glGetAttribLocation(program, "a_pos")
+    private val aUv = GLES20.glGetAttribLocation(program, "a_uv")
+    private val uMvp = GLES20.glGetUniformLocation(program, "u_mvp")
+    private val uTex = GLES20.glGetUniformLocation(program, "u_tex")
+    private val uAlpha = GLES20.glGetUniformLocation(program, "u_alpha")
+    private val vertices = GlUtil.floatBuffer(6 * 4)
+
+    fun drawRect(texture: Int, mvp: FloatArray, l: Float, t: Float, r: Float, b: Float, alpha: Float, flipV: Boolean) {
+        draw(texture, mvp, floatArrayOf(l, t, r, t, r, b, l, b), alpha, flipV)
+    }
+
+    /**
+     * [corners] = kiri-atas, kanan-atas, kanan-bawah, kiri-bawah (8 float).
+     * [flipV] = true untuk tekstur layer/FBO (baris atas dokumen di t = 1),
+     * false untuk bitmap (baris 0 di t = 0).
+     */
+    fun draw(texture: Int, mvp: FloatArray, corners: FloatArray, alpha: Float, flipV: Boolean) {
+        val vTop = if (flipV) 1f else 0f
+        val vBottom = if (flipV) 0f else 1f
+        vertices.clear()
+        vertices.put(corners[0]).put(corners[1]).put(0f).put(vTop)
+        vertices.put(corners[2]).put(corners[3]).put(1f).put(vTop)
+        vertices.put(corners[4]).put(corners[5]).put(1f).put(vBottom)
+        vertices.put(corners[0]).put(corners[1]).put(0f).put(vTop)
+        vertices.put(corners[4]).put(corners[5]).put(1f).put(vBottom)
+        vertices.put(corners[6]).put(corners[7]).put(0f).put(vBottom)
+        GLES20.glUseProgram(program)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        GLES20.glUniform1f(uAlpha, alpha)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLES20.glUniform1i(uTex, 0)
+        vertices.position(0)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, vertices)
+        GLES20.glEnableVertexAttribArray(aPos)
+        vertices.position(2)
+        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 16, vertices)
+        GLES20.glEnableVertexAttribArray(aUv)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+    }
+
+    companion object {
+        private const val VS = """
+            uniform mat4 u_mvp;
+            attribute vec2 a_pos;
+            attribute vec2 a_uv;
+            varying vec2 v_uv;
+            void main() {
+                v_uv = a_uv;
+                gl_Position = u_mvp * vec4(a_pos, 0.0, 1.0);
+            }
+        """
+        private const val FS = """
+            precision mediump float;
+            uniform sampler2D u_tex;
+            uniform float u_alpha;
+            varying vec2 v_uv;
+            void main() {
+                gl_FragColor = texture2D(u_tex, v_uv) * u_alpha;
+            }
+        """
+    }
+}
+
+/**
+ * Tekstur + framebuffer seukuran dokumen. Diproyeksikan dengan ortho(0, w, h, 0),
+ * sehingga baris atas dokumen ada di baris GL paling atas (y GL = h - 1 - y dokumen).
+ */
+class GlLayer(val width: Int, val height: Int) {
+    val texture: Int
+    val framebuffer: Int
+
+    init {
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        texture = ids[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GlUtil.setTextureParams()
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0,
+            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
+        )
+        GLES20.glGenFramebuffers(1, ids, 0)
+        framebuffer = ids[0]
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
+        GLES20.glFramebufferTexture2D(
+            GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, texture, 0,
+        )
+        clear()
+    }
+
+    fun clear() {
+        bind()
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+    }
+
+    fun bind() {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
+        GLES20.glViewport(0, 0, width, height)
+    }
+
+    /** Baca area di koordinat GL (origin kiri bawah). */
+    fun read(x: Int, glY: Int, w: Int, h: Int, out: ByteBuffer) {
+        bind()
+        out.position(0)
+        GLES20.glReadPixels(x, glY, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, out)
+        out.position(0)
+    }
+
+    fun write(x: Int, glY: Int, w: Int, h: Int, data: ByteBuffer) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        data.position(0)
+        GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, x, glY, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, data)
+        data.position(0)
+    }
+
+    fun release() {
+        GLES20.glDeleteFramebuffers(1, intArrayOf(framebuffer), 0)
+        GLES20.glDeleteTextures(1, intArrayOf(texture), 0)
+    }
+}
+
+/** Gambar impor sebagai tekstur (IM-01). */
+class GlImage(bitmap: Bitmap) {
+    val texture: Int
+    val width = bitmap.width
+    val height = bitmap.height
+
+    init {
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        texture = ids[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GlUtil.setTextureParams()
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+    }
+
+    fun release() {
+        GLES20.glDeleteTextures(1, intArrayOf(texture), 0)
+    }
+}

@@ -1,0 +1,202 @@
+package com.drawpaint.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import com.drawpaint.app.data.AppSettings
+import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.CrashReporter
+import com.drawpaint.app.data.Exporter
+import com.drawpaint.app.ui.AppTheme
+import com.drawpaint.app.ui.DrawPaintColorScheme
+import com.drawpaint.app.ui.LocalThemeSetting
+import com.drawpaint.app.ui.ThemeMode
+import com.drawpaint.app.ui.ThemeSetting
+import android.app.UiModeManager
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import com.drawpaint.app.data.NotebookStore
+import com.drawpaint.app.data.SampleBook
+import com.drawpaint.app.ui.DrawPaintRoot
+import com.drawpaint.app.ui.Onboarding
+import com.drawpaint.app.ui.inviteTokenFrom
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    /** Gambar dari "Buka dengan" / share yang belum diimpor (IM-01). */
+    private var incomingImage by mutableStateOf<Uri?>(null)
+    private var crashReport by mutableStateOf<String?>(null)
+    /** Token dari link undangan kolaborasi (drawpaint://invite/… atau https://draw.amania.id/i/…). */
+    private var incomingInvite by mutableStateOf<String?>(null)
+    /** PDF dari "Buka dengan" / share: diimpor jadi buku catatan. */
+    private var incomingPdf by mutableStateOf<Uri?>(null)
+    private var incomingNotebook by mutableStateOf<String?>(null)
+    private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
+
+    private fun isDark(c: Configuration) = when (themeMode) {
+        ThemeMode.SYSTEM -> (c.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        else -> themeMode == ThemeMode.DARK
+    }
+
+    /** Layar pembuka (sebelum aplikasi siap) digambar sistem: beri tahu temanya supaya tidak berkilat. */
+    private fun applySystemNightMode(mode: ThemeMode) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        getSystemService(UiModeManager::class.java).setApplicationNightMode(when (mode) {
+            ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+            ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+            ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+        })
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Bahasa aplikasi berubah sejak proses mulai: teks yang dibuat sekali (enum, stiker) masih bahasa lama,
+        // jadi mulai ulang proses supaya semuanya ikut bahasa baru.
+        if (I18n.update(resources.configuration.locales[0])) {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finish()
+            Runtime.getRuntime().exit(0)
+            return
+        }
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        enterImmersive()
+        if (savedInstanceState == null) {
+            handle(intent)
+            crashReport = CrashReporter.pending(this)
+        }
+        val store = ArtworkStore(this)
+        val settings = AppSettings(this)
+        // Pengguna lama (sudah punya karya/buku) tidak perlu panduan awal.
+        if (!settings.onboarded && store.list().isNotEmpty()) settings.onboarded = true
+        var onboarding by mutableStateOf(!settings.onboarded)
+
+        themeMode = ThemeMode.entries.firstOrNull { it.name == settings.theme } ?: ThemeMode.SYSTEM
+        AppTheme.dark = isDark(resources.configuration)
+
+        setContent {
+            // Dibaca di sini supaya pergantian tema sistem (jadwal malam) langsung ikut berubah.
+            val dark = when (themeMode) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); else -> themeMode == ThemeMode.DARK }
+            SideEffect {
+                AppTheme.dark = dark
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark
+                }
+            }
+            CompositionLocalProvider(LocalThemeSetting provides ThemeSetting(themeMode) { mode ->
+                themeMode = mode; settings.theme = mode.name
+                applySystemNightMode(mode)
+            }) {
+            MaterialTheme(colorScheme = DrawPaintColorScheme) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    if (onboarding) {
+                        var preparing by remember { mutableStateOf(false) }
+                        Onboarding(busy = preparing) { sample ->
+                            fun finish() { settings.onboarded = true; onboarding = false }
+                            if (!sample) { finish(); return@Onboarding }
+                            preparing = true
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { SampleBook.create(store, NotebookStore(store), getString(R.string.sample_book_name)) }.getOrNull()
+                                }?.let { settings.openNotebookId = it.id; settings.openNotebookPage = 0 }
+                                finish()
+                            }
+                        }
+                        return@Box
+                    }
+                    DrawPaintRoot(
+                        store = store,
+                        settings = settings,
+                        incomingImage = incomingImage,
+                        onIncomingHandled = { incomingImage = null },
+                        crashReport = crashReport,
+                        onCrashHandled = { send ->
+                            val report = crashReport
+                            crashReport = null
+                            CrashReporter.clear(this@MainActivity)
+                            if (send && report != null) startActivity(Exporter.crashShareIntent(report))
+                        },
+                        incomingInvite = incomingInvite,
+                        onInviteHandled = { incomingInvite = null },
+                        incomingPdf = incomingPdf,
+                        onPdfHandled = { incomingPdf = null },
+                        incomingNotebook = incomingNotebook,
+                        onNotebookHandled = { incomingNotebook = null },
+                    )
+                }
+            }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent?) {
+        if (intent?.action == ClassReminders.ACTION_OPEN) {
+            incomingNotebook = intent.getStringExtra(ClassReminders.EXTRA_NOTEBOOK)
+            return
+        }
+        val invite = inviteFrom(intent)
+        if (invite != null) { incomingInvite = invite; return }
+        val uri = imageFrom(intent) ?: return
+        val type = intent?.type ?: contentResolver.getType(uri)
+        if (type == "application/pdf" || uri.path?.endsWith(".pdf", ignoreCase = true) == true) incomingPdf = uri
+        else incomingImage = uri
+    }
+
+    private fun inviteFrom(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val data = intent.data ?: return null
+        val isInvite = (data.scheme == "drawpaint" && data.host == "invite") ||
+            (data.scheme == "https" && data.path?.startsWith("/i/") == true)
+        return if (isInvite) inviteTokenFrom(data.toString()) else null
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enterImmersive()
+    }
+
+    /** Sembunyikan status bar dan navigasi supaya swipe dari tepi tidak mengganggu goresan. */
+    private fun enterImmersive() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun imageFrom(intent: Intent?): Uri? = when (intent?.action) {
+        Intent.ACTION_VIEW -> intent.data
+        Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        else -> null
+    }
+}
