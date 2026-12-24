@@ -4,9 +4,9 @@
   <h1>Atur ulang password</h1>
   <p>Masukkan password baru untuk akun Draw Paint Anda.</p>
   <form id="f">
-    <input type="email" name="email" placeholder="Email" value="{{ $email }}" required autocomplete="email">
-    <input type="password" name="password" placeholder="Password baru (min. 8 karakter)" minlength="8" required autocomplete="new-password">
-    <button class="btn" type="submit">Simpan password</button>
+    <label>Email <input type="email" name="email" value="{{ $email }}" required autocomplete="email"></label>
+    <label>Password baru, minimal 8 karakter <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
+    <div class="actions"><button class="btn primary" type="submit">Simpan password</button></div>
     <div class="msg" id="msg" role="status"></div>
   </form>
   <script>

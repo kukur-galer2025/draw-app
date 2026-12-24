@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
                 themeMode = mode; settings.theme = mode.name
                 applySystemNightMode(mode)
             }) {
-            MaterialTheme(colorScheme = DrawPaintColorScheme) {
+            MaterialTheme(colorScheme = DrawPaintColorScheme, typography = com.drawpaint.app.ui.DrawPaintTypography) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     if (onboarding) {
                         var preparing by remember { mutableStateOf(false) }

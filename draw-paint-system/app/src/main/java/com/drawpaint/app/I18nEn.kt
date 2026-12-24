@@ -1078,6 +1078,7 @@ internal val I18N_EN: Map<String, String> = hashMapOf(
     "Tanggal ujian" to "Exam dates",
     "Mulai karya pertamamu" to "Start your first artwork",
     "Terkunci" to "Locked",
+    "\"%1\$s\" terkunci" to "\"%1\$s\" is locked",
     "Favorit" to "Favorite",
     "%1\$s rekaman" to "%1\$s recordings",
     "Pen & jari" to "Pen & finger",

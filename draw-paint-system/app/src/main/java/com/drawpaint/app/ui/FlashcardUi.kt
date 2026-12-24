@@ -189,13 +189,13 @@ fun FlashcardReview(
                 }.safeDrawingPadding().padding(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Kartu hafalan"), color = TextPrimary, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                Text(tr("Kartu hafalan"), color = TextPrimary, fontSize = 22.sp, fontFamily = DisplayFont, modifier = Modifier.weight(1f))
                 if (card != null) Text(tr("%1\$s diulang · %2\$s tersisa", done, pending.size), color = TextSecondary, fontSize = 13.sp)
                 TextButton(onClick = onExit) { Text(tr("Selesai")) }
             }
             if (card == null) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(tr("Selesai!"), color = TextPrimary, fontSize = 24.sp)
+                    Text(tr("Selesai!"), color = TextPrimary, fontSize = 28.sp, fontFamily = DisplayFont)
                     Text(tr("%1\$s kartu diulang. Kartu berikutnya muncul sesuai jadwalnya.", done), color = TextSecondary, fontSize = 14.sp,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
                     Button(onClick = onExit, modifier = Modifier.padding(top = 20.dp)) { Text(tr("Tutup")) }

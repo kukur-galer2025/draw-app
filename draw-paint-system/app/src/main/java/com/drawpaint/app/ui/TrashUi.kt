@@ -103,7 +103,7 @@ fun TrashScreen(store: ArtworkStore, cloud: Cloud?, onChanged: () -> Unit, onDis
             val items = data?.first
             Row(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(tr("Sampah"), color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("Sampah"), color = TextPrimary, fontSize = 26.sp, fontFamily = DisplayFont)
                     if (!items.isNullOrEmpty()) Text(tr("%1\$s item · %2\$s", items.size, formatBytes(data!!.second)), color = TextSecondary, fontSize = 14.sp)
                 }
                 if (!items.isNullOrEmpty()) TextButton(onClick = { clearing = true }) { Text(tr("Kosongkan"), color = Danger) }
@@ -113,7 +113,7 @@ fun TrashScreen(store: ArtworkStore, cloud: Cloud?, onChanged: () -> Unit, onDis
                 items == null -> Unit
                 items.isEmpty() -> Column(Modifier.weight(1f).padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(ToolIcons.of("delete"), null, Modifier.size(44.dp), tint = TextSecondary)
-                    Text(tr("Sampah kosong"), color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp))
+                    Text(tr("Sampah kosong"), color = TextPrimary, fontSize = 22.sp, fontFamily = DisplayFont, modifier = Modifier.padding(top = 14.dp))
                     Text(tr("Buku, karya, dan halaman yang dihapus disimpan di sini selama 30 hari."), color = TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
                         modifier = Modifier.padding(top = 6.dp).widthIn(max = 400.dp))
                 }

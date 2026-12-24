@@ -480,6 +480,7 @@ class PaintRenderer(
         if (lines.isEmpty() && handles.isEmpty()) return
         val v = viewGl
         val scale = sqrt(v[0] * v[0] + v[1] * v[1]).coerceAtLeast(0.0001f)
+        // Kuningan tua #A57C2B: minimal 3,7:1 di kertas putih, krem, maupun hitam.
         val half = 1.2f / scale
         GlUtil.normalBlend()
         var i = 0
@@ -488,7 +489,7 @@ class PaintRenderer(
             val len = hypot(x1 - x0, y1 - y0)
             if (len > 0.001f) {
                 val nx = -(y1 - y0) / len * half; val ny = (x1 - x0) / len * half
-                solidShader.use(mvp).f4("u_color", 0.2f, 0.65f, 1f, 0.85f)
+                solidShader.use(mvp).f4("u_color", 0.647f, 0.486f, 0.169f, 0.9f)
                 solidShader.draw(floatArrayOf(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny), ZERO_UV)
             }
             i += 4
@@ -500,7 +501,7 @@ class PaintRenderer(
             solidShader.use(mvp).f4("u_color", 1f, 1f, 1f, 0.95f)
             solidShader.draw(floatArrayOf(x - hs, y - hs, x + hs, y - hs, x + hs, y + hs, x - hs, y + hs), ZERO_UV)
             val hi = hs * 0.6f
-            solidShader.use(mvp).f4("u_color", 0.2f, 0.65f, 1f, 1f)
+            solidShader.use(mvp).f4("u_color", 0.647f, 0.486f, 0.169f, 1f)
             solidShader.draw(floatArrayOf(x - hi, y - hi, x + hi, y - hi, x + hi, y + hi, x - hi, y + hi), ZERO_UV)
             i += 2
         }

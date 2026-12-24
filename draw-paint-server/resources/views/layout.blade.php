@@ -5,48 +5,47 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>@yield('title', 'Draw Paint')</title>
+@include('partials.theme')
 <style>
-  /* Palet bersama dengan aplikasi Android (app/src/main/java/com/drawpaint/app/ui/Tokens.kt). Kontras WCAG:
-     terang  teks 19,4:1, teks sekunder 6,5:1, tombol (putih di atas aksen) 6,3:1, garis input 4,7:1;
-     gelap   teks 14,7:1, teks sekunder 6,6:1, tombol (gelap di atas aksen) 6,9:1, garis input 3,5:1. */
-  :root { color-scheme: light dark;
-          --bg:#f1f1f9; --card:#ffffff; --ink:#0d0d12; --muted:#5d5d66; --line:#d6d6e0; --control:#73737d;
-          --accent:#4f46e5; --accent-fill:#4f46e5; --on-accent:#ffffff; --danger:#af0b24; --success:#007330; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#0d0d12; --card:#1f1e25; --ink:#f1f1f9; --muted:#a3a3ad; --line:#47474f; --control:#73737d;
-            --accent:#8790ff; --accent-fill:#8790ff; --on-accent:#0d0d12; --danger:#ff8c89; --success:#55bd78; }
+  .split { min-height:100vh; min-height:100dvh; display:grid; grid-template-columns:minmax(300px, 5fr) 7fr; }
+  .split > .leather { display:flex; flex-direction:column; justify-content:flex-end; padding:clamp(24px, 4vw, 56px); padding-left:clamp(48px, 7vw, 96px); }
+  .split > .leather a { position:relative; color:inherit; text-decoration:none; font:400 clamp(34px, 4.4vw, 60px)/1.05 var(--display); }
+  .side { display:flex; flex-direction:column; padding:clamp(28px, 5vw, 72px); }
+  main { width:100%; max-width:480px; margin:auto 0; }
+  main.doc { max-width:68ch; }
+  h1 { font-size:clamp(30px, 3.4vw, 42px); line-height:1.12; margin:0 0 14px; overflow-wrap:anywhere; }
+  p { margin:0 0 16px; color:var(--muted); max-width:62ch; }
+  .actions { display:grid; gap:10px; margin-top:26px; }
+  .facts { margin:22px 0 0; padding:0; list-style:none; border-top:1px solid var(--line); }
+  .facts li { display:flex; justify-content:space-between; gap:16px; padding:11px 0; border-bottom:1px solid var(--line); }
+  .facts span { color:var(--muted); }
+  label { display:block; margin-top:16px; font-weight:500; }
+  label input { margin-top:6px; font-weight:400; }
+  .msg { margin-top:12px; }
+  small { color:var(--muted); display:block; margin-top:22px; font-size:14px; max-width:58ch; }
+  .doc h2 { font-size:23px; line-height:1.25; margin:36px 0 10px; }
+  .doc ul { margin:0 0 16px; padding-left:20px; color:var(--muted); max-width:62ch; }
+  .doc li { margin-bottom:7px; }
+  .doc strong { color:var(--ink); font-weight:600; }
+  footer { margin-top:36px; font-size:14px; }
+  @media (min-width: 861px) { .split > .leather { position:sticky; top:0; height:100vh; height:100dvh; } }
+  @media (max-width: 860px) {
+    .split { grid-template-columns:1fr; grid-template-rows:auto 1fr; }
+    .split > .leather { padding:26px 24px 22px 44px; }
+    .split > .leather a { font-size:28px; }
+    main { margin:0; }
   }
-  * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--ink);
-         font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding:24px; }
-  .card { width:100%; max-width:440px; background:var(--card); border:1px solid var(--line); border-radius:20px; padding:28px; }
-  h1 { font-size:22px; margin:0 0 6px; }
-  p { margin:0 0 14px; color:var(--muted); }
-  .btn { display:block; width:100%; text-align:center; padding:14px 16px; border-radius:12px; border:0; font:inherit; font-weight:600;
-         background:var(--accent-fill); color:var(--on-accent); text-decoration:none; cursor:pointer; margin-top:10px; }
-  .btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--control); }
-  .btn:focus-visible, input:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-  .meta { display:flex; gap:8px; flex-wrap:wrap; margin:14px 0 6px; }
-  .chip { font-size:13px; padding:4px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
-  input { width:100%; padding:12px 14px; border-radius:10px; border:1px solid var(--control); background:transparent; color:var(--ink); font:inherit; margin-top:8px; }
-  .msg { margin-top:12px; font-size:14px; }
-  small { color:var(--muted); display:block; margin-top:18px; }
-  /* Halaman teks panjang (kebijakan privasi). */
-  .card.doc { max-width:720px; }
-  .doc h2 { font-size:17px; margin:22px 0 8px; }
-  .doc ul { margin:0 0 14px; padding-left:20px; color:var(--muted); }
-  .doc li { margin-bottom:6px; }
-  .doc strong { color:var(--ink); }
-  a { color:var(--accent); }
-  footer { margin-top:16px; text-align:center; font-size:13px; }
 </style>
 </head>
 <body>
-<div>
-<main class="card @yield('card_class')">
+<div class="split">
+  <div class="leather"><a href="{{ url('/') }}">Draw Paint</a></div>
+  <div class="side">
+    <main class="@yield('card_class')">
 @yield('content')
-</main>
-<footer><a href="{{ route('privacy') }}">Kebijakan Privasi</a></footer>
+    </main>
+    <footer><a href="{{ route('privacy') }}">Kebijakan Privasi</a></footer>
+  </div>
 </div>
 </body>
 </html>

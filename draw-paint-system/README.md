@@ -384,7 +384,8 @@ app/src/main/java/com/drawpaint/app/
     ├── StickerUi.kt         Penggambar stiker + dialog pemilih
     ├── ScheduleUi.kt        Dialog jadwal kuliah
     ├── LockUi.kt            Penutup buku terkunci saat aplikasi dibuka lagi
-    ├── Tokens.kt            Palet warna bersama Android + web (ubah bersamaan dengan layout web)
+    ├── Tokens.kt            Palet warna bersama Android + web (ubah bersamaan dengan resources/views/partials/theme.blade.php)
+    ├── BookCover.kt         Sampul kulit buku, huruf judul (Marcellus), warna sampul dari judul
     ├── TextTool.kt          Teks + pemilih font (sistem, Google Fonts, file)
     ├── CropDialog.kt        Potong/putar gambar
     └── ColorPicker.kt, Common.kt

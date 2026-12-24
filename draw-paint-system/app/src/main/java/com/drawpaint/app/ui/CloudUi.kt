@@ -91,7 +91,7 @@ fun cloudError(e: Throwable): String = when {
     else -> e.message ?: tr("Terjadi kesalahan")
 }
 
-private fun hexColor(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Palette.Primary600)
+private fun hexColor(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Palette.Green550)
 
 private fun cloudToast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 

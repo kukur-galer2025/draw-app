@@ -107,7 +107,7 @@ fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Noteb
         Column(Modifier.fillMaxSize().background(AppBackground).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(tr("Hari ini"), color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("Hari ini"), color = TextPrimary, fontSize = 26.sp, fontFamily = DisplayFont)
                     Text(now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", I18n.locale)), color = TextSecondary, fontSize = 14.sp)
                 }
                 IconAction("close", tr("Tutup"), onClick = onDismiss)

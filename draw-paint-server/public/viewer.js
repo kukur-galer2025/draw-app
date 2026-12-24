@@ -26,6 +26,7 @@
       if (v === null || v === undefined || v === false) continue;
       if (k === 'class') node.className = v;
       else if (k === 'text') node.textContent = v;
+      else if (k === 'ref') v(node);
       else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
       else if (k === 'style') Object.assign(node.style, v);
       else node.setAttribute(k, v === true ? '' : v);
@@ -36,6 +37,27 @@
     }
     return node;
   }
+
+  const ICONS = {
+    back: 'M15 5l-7 7 7 7',
+    menu: 'M4 7h16M4 12h16M4 17h10',
+    comment: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
+  };
+
+  function icon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', ICONS[name]);
+    svg.append(path);
+    return svg;
+  }
+
+  // Warna sampul kulit; dipilih dari judul dengan rumus yang sama dengan aplikasi (ui/BookCover.kt).
+  const LEATHER = ['#1f4035', '#5a2328', '#22304a', '#6e4226', '#33393b'];
+  const leatherOf = (title) => LEATHER[[...title].reduce((sum, ch) => sum + ch.codePointAt(0), 0) % LEATHER.length];
 
   class ApiError extends Error {
     constructor(status, body) {
@@ -110,12 +132,12 @@
     return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
   }
 
-  function header(title, ...actions) {
+  function header(title, { back = true, actions = [] } = {}) {
     return el('header', {},
-      el('a', { href: '#/', class: 'btn small', 'aria-label': 'Daftar buku' }, '☰'),
+      back ? el('a', { href: '#/', class: 'btn small quiet', 'aria-label': 'Kembali ke rak buku' }, icon('back'), 'Rak') : null,
       el('div', { class: 'title', text: title }),
       ...actions,
-      me ? el('button', { class: 'btn small', onclick: logout }, 'Keluar') : null);
+      me && !back ? el('button', { class: 'btn small quiet', onclick: logout }, 'Keluar') : null);
   }
 
   async function logout() {
@@ -132,8 +154,8 @@
 
   function errorView(message) {
     show(header('Draw Paint'), el('div', { class: 'center' },
-      el('div', { class: 'card' }, el('h1', { text: 'Tidak bisa dibuka' }), el('p', { class: 'err', text: message }),
-        el('a', { href: '#/', class: 'btn' }, 'Kembali ke daftar buku'))));
+      el('div', {}, el('h1', { text: 'Buku tidak bisa dibuka' }), el('p', { class: 'err', text: message }),
+        el('a', { href: '#/', class: 'btn' }, 'Kembali ke rak buku'))));
   }
 
   // ------------------------------------------------------------------ realtime (Reverb, protokol Pusher)
@@ -234,12 +256,20 @@
     let mode = 'login';
     const msg = el('p', { class: 'err', role: 'alert' });
     const name = el('input', { type: 'text', autocomplete: 'name', maxlength: 80 });
-    const nameRow = el('label', {}, 'Nama', name);
+    const nameRow = el('label', { class: 'field' }, 'Nama', name);
     const email = el('input', { type: 'email', autocomplete: 'email', required: true });
     const password = el('input', { type: 'password', autocomplete: 'current-password', required: true, minlength: 8 });
     const submit = el('button', { class: 'btn primary', type: 'submit' }, 'Masuk');
-    const tabLogin = el('button', { type: 'button', class: 'btn small', 'aria-pressed': 'true' }, 'Masuk');
-    const tabRegister = el('button', { type: 'button', class: 'btn small', 'aria-pressed': 'false' }, 'Daftar');
+    const tabLogin = el('button', { type: 'button', 'aria-pressed': 'true' }, 'Masuk');
+    const tabRegister = el('button', { type: 'button', 'aria-pressed': 'false' }, 'Daftar');
+    const reveal = el('button', { type: 'button', 'aria-pressed': 'false', onclick: () => {
+      const on = password.type === 'password';
+      password.type = on ? 'text' : 'password';
+      reveal.textContent = on ? 'Tutup' : 'Lihat';
+      reveal.setAttribute('aria-pressed', String(on));
+      password.focus();
+    } }, 'Lihat');
+    reveal.setAttribute('aria-label', 'Lihat password');
 
     function setMode(m) {
       mode = m;
@@ -273,14 +303,17 @@
           submit.disabled = false;
         }
       },
-    }, el('div', { class: 'tabs' }, tabLogin, tabRegister), nameRow,
-      el('label', {}, 'Email', email), el('label', {}, 'Password', password), msg, submit);
+    }, el('div', { class: 'switch' }, tabLogin, tabRegister), nameRow,
+      el('label', { class: 'field' }, 'Email', email),
+      el('div', { class: 'secret' }, el('label', { class: 'field' }, 'Password', password), reveal), msg, submit);
     setMode('login');
 
-    show(header('Draw Paint'), el('div', { class: 'center' }, el('div', { class: 'card' },
-      el('h1', { text: 'Lihat catatan di browser' }),
-      el('p', { class: 'muted', text: note || 'Masuk dengan akun yang sama seperti di aplikasi Draw Paint. Di browser, catatan bisa dilihat, didengarkan, dan dikomentari; menulis tetap di aplikasi.' }),
-      form)));
+    show(el('div', { class: 'gate' },
+      el('div', { class: 'leather' }, el('span', { text: 'Draw Paint' })),
+      el('div', { class: 'form' },
+        el('h1', { text: 'Buka rak buku Anda' }),
+        el('p', { class: 'muted', text: note || 'Pakai akun yang sama dengan aplikasi Draw Paint di HP atau tablet.' }),
+        form)));
   }
 
   // ------------------------------------------------------------------ undangan
@@ -302,7 +335,9 @@
   // ------------------------------------------------------------------ daftar buku
 
   async function listView() {
-    show(header('Buku catatan'), el('div', { class: 'list' }, el('p', { class: 'muted', text: 'Memuat…' })));
+    const frame = (count, body) => show(header('Draw Paint', { back: false }), el('main', { class: 'shelf' },
+      el('div', { class: 'shelf-in' }, el('h1', { text: 'Rak buku' }), el('p', { class: 'muted count', text: count }), body)));
+    frame('Memuat…', '');
     let books;
     try {
       books = (await api('/notebooks')).data;
@@ -313,11 +348,11 @@
     }
     const roles = { owner: 'Pemilik', editor: 'Bisa mengedit', viewer: 'Hanya melihat' };
     const grid = books.length
-      ? el('div', { class: 'grid' }, books.map((b) => el('a', { class: 'book', href: `#/nb/${b.id}` },
-          el('b', { text: b.title }),
-          el('span', { class: 'muted', text: [roles[b.role] || b.role, b.pages_count != null ? `${b.pages_count} halaman` : null].filter(Boolean).join(' · ') }))))
-      : el('p', { class: 'muted', text: 'Belum ada buku di cloud. Unggah buku dari aplikasi, atau buka link undangan dari teman.' });
-    show(header(me ? `Buku catatan · ${me.name}` : 'Buku catatan'), el('div', { class: 'list' }, grid));
+      ? el('div', { class: 'grid' }, books.map((b) => el('a', { class: 'book', href: `#/nb/${b.id}`, 'aria-label': b.title },
+          el('span', { class: 'cover leather', ref: (n) => n.style.setProperty('--leather', leatherOf(b.title)) }, el('b', { text: b.title }), el('i')),
+          el('span', { class: 'meta' }, b.pages_count != null ? el('strong', { text: `${b.pages_count} halaman` }) : null, roles[b.role] || b.role))))
+      : el('p', { class: 'muted', text: 'Belum ada buku di sini. Di aplikasi, buka sebuah buku lalu ketuk Bagikan → Unggah ke cloud. Buku dari link undangan teman juga akan muncul di sini.' });
+    frame([me?.name, `${books.length} buku`].filter(Boolean).join(', '), grid);
   }
 
   // ------------------------------------------------------------------ penampil buku
@@ -339,6 +374,7 @@
     }
 
     let zoom = 1;
+    const liveBadge = el('span', { class: 'live', role: 'status' });
     let marks = [];
     let activeRec = null;
     let follow = true;
@@ -346,18 +382,18 @@
     const pageNodes = new Map(); // page id -> { box, img, markLayer, preview }
 
     const pagesMain = el('main', { class: 'pages', tabindex: '-1' });
-    const zoomLabel = el('span', { class: 'muted', style: { minWidth: '48px', textAlign: 'center' } });
+    const zoomLabel = el('span', { 'aria-live': 'polite' });
     const setZoom = (z) => {
       zoom = Math.min(3, Math.max(0.4, z));
       zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
       pageNodes.forEach((n) => { n.box.style.width = `${Math.round(820 * zoom)}px`; n.box.style.maxWidth = zoom <= 1 ? '100%' : 'none'; });
       loadVisible();
     };
-    const toolbar = el('div', { class: 'toolbar' },
-      el('button', { class: 'btn small', 'aria-label': 'Perkecil', onclick: () => setZoom(zoom - 0.2) }, '−'),
+    const zoomBar = el('div', { class: 'zoom', role: 'group', 'aria-label': 'Ukuran halaman' },
+      el('button', { class: 'btn small quiet', 'aria-label': 'Perkecil', onclick: () => setZoom(zoom - 0.2) }, '−'),
       zoomLabel,
-      el('button', { class: 'btn small', 'aria-label': 'Perbesar', onclick: () => setZoom(zoom + 0.2) }, '+'),
-      el('button', { class: 'btn small', onclick: () => setZoom(1) }, 'Pas'));
+      el('button', { class: 'btn small quiet', 'aria-label': 'Perbesar', onclick: () => setZoom(zoom + 0.2) }, '+'),
+      el('button', { class: 'btn small quiet', onclick: () => setZoom(1) }, 'Pas'));
 
     // Gambar halaman dimuat saat mendekati layar (dicek saat dibuka, digulir, di-zoom, dan ukuran jendela berubah).
     let loadQueued = false;
@@ -372,6 +408,8 @@
           const r = node.box.getBoundingClientRect();
           if (r.bottom > view.top - 800 && r.top < view.bottom + 800) loadImage(pid);
         });
+        const current = visiblePage();
+        pageButtons.forEach((btn, pid) => btn.setAttribute('aria-current', String(pid === current)));
       });
     }
     // Kolom halaman yang bergulir; di layar sempit bisa juga dokumennya, jadi keduanya didengarkan.
@@ -460,6 +498,7 @@
     }
 
     function goTo(pageId) {
+      viewer.classList.remove('open');
       document.getElementById(`page-${pageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
@@ -545,6 +584,7 @@
     }
 
     function renderRecordings() {
+      recSection.hidden = !recordings.length;
       recList.replaceChildren(...(recordings.length ? recordings.map((r) => el('button', {
         class: 'item', 'aria-current': String(activeRec?.id === r.id),
         onclick: () => openRecording(r),
@@ -621,7 +661,7 @@
     let showResolved = false;
     const myRole = nb.role;
     const commentList = el('div');
-    const placeBtn = el('button', { class: 'btn small', 'aria-pressed': 'false', onclick: () => setPlacing(!placing) }, '💬 Tambah komentar');
+    const placeBtn = el('button', { class: 'btn small', 'aria-pressed': 'false', onclick: () => { setPlacing(!placing); viewer.classList.remove('open'); } }, icon('comment'), 'Tambah');
     const placeHint = el('p', { class: 'muted hint', hidden: true, text: 'Klik titik di halaman untuk menaruh komentar.' });
     const resolvedBox = el('input', { type: 'checkbox', onchange: (e) => { showResolved = e.target.checked; renderComments(); } });
     const dialog = el('dialog', { class: 'dlg' });
@@ -641,6 +681,7 @@
     };
 
     function renderComments() {
+      resolvedRow.hidden = !comments.some((c) => c.resolved_at);
       const list = threads().filter((t) => showResolved || !t.root.resolved_at);
       commentList.replaceChildren(...(list.length ? list.map((t) => el('button', {
         class: 'item comment', onclick: () => { goTo(t.root.page_id); openThread(t.root.id); },
@@ -777,7 +818,7 @@
           ? el('button', { class: 'item', onclick: () => showHit(h) },
               el('small', { text: `hal. ${pageIndex.get(h.page_id) + 1}` }), el('br'), h.text)
           : el('button', { class: 'item', onclick: () => playHit(h) },
-              el('small', { text: `🎙 ${h.title} · ${formatTime(h.start_ms)}` }), el('br'), h.text))
+              el('small', { text: `${h.title}, ${formatTime(h.start_ms)}` }), el('br'), h.text))
           : [el('p', { class: 'muted hint', text: 'Tidak ditemukan. Tulisan tangan hanya bisa dicari kalau sudah pernah dikenali di aplikasi (Cari atau Ke teks).' })]),
         res.truncated ? el('p', { class: 'muted hint', text: 'Hanya 200 hasil pertama yang ditampilkan.' }) : '');
       } catch (err) {
@@ -887,30 +928,57 @@
     const followBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { follow = e.target.checked; } });
     const marksBox = el('input', { type: 'checkbox', onchange: (e) => { showMarks = e.target.checked; pageNodes.forEach((_, pid) => drawMarks(pid)); } });
 
-    const aside = el('aside', {},
-      el('h2', { text: 'Cari' }), searchInput, searchResults,
-      whoBox,
-      outlineBox,
+    const resolvedRow = el('label', { class: 'toggle' }, resolvedBox, 'Tampilkan yang sudah selesai');
+    const recSection = el('section', {},
       el('h2', { text: 'Rekaman' }), recList,
       el('label', { class: 'toggle' }, followBox, 'Saat diputar, sorot tulisan dan ikuti halamannya'),
       el('label', { class: 'toggle' }, marksBox, 'Tampilkan semua tulisan yang bisa diketuk'),
       player,
-      transcriptBox,
-      el('h2', { text: 'Komentar' }), placeBtn, placeHint,
-      el('label', { class: 'toggle' }, resolvedBox, 'Tampilkan yang sudah selesai'),
-      commentList,
-      el('h2', { text: `Halaman (${pages.length})` }),
-      el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px' } },
-        pages.map((p, i) => {
-          const btn = el('button', { class: 'btn small', onclick: () => goTo(p.id) }, String(i + 1));
-          pageButtons.set(p.id, btn);
-          return btn;
-        })));
+      transcriptBox);
+
+    // Gambar kecil halaman; dimuat hanya saat terlihat di samping.
+    const seenThumbs = new Set();
+    async function drawThumb(pid) {
+      const preview = pageNodes.get(pid)?.preview;
+      if (!preview || !seenThumbs.has(pid)) return;
+      try {
+        const url = await assetUrl(id, preview.asset_id);
+        pageButtons.get(pid).querySelector('.leaf').style.backgroundImage = `url("${url}")`;
+      } catch { /* tetap tampil sebagai kertas kosong */ }
+    }
+    const thumbObserver = new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (!e.isIntersecting) return;
+      thumbObserver.unobserve(e.target);
+      seenThumbs.add(e.target.dataset.page);
+      drawThumb(e.target.dataset.page);
+    }));
+    cleanup.push(() => thumbObserver.disconnect());
+    const thumbs = el('div', { class: 'thumbs' }, pages.map((p, i) => {
+      const btn = el('button', { class: 'thumb', 'data-page': p.id, 'aria-label': `Buka halaman ${i + 1}`, onclick: () => goTo(p.id) },
+        el('span', { class: 'leaf' }), String(i + 1));
+      pageButtons.set(p.id, btn);
+      return btn;
+    }));
+
+    const aside = el('aside', {},
+      searchInput, searchResults,
+      whoBox,
+      el('h2', { text: `${pages.length} halaman` }), thumbs,
+      outlineBox,
+      recSection,
+      el('div', { class: 'h2row' }, el('h2', { text: 'Komentar' }), placeBtn), placeHint,
+      resolvedRow,
+      commentList);
+    const viewer = el('div', { class: 'viewer' }, aside,
+      el('button', { class: 'veil', 'aria-label': 'Tutup daftar', onclick: () => viewer.classList.remove('open') }),
+      el('div', { class: 'desk' }, pagesMain, zoomBar));
+    const menuBtn = el('button', { class: 'btn small quiet menu', 'aria-label': 'Halaman, rekaman, dan komentar', onclick: () => viewer.classList.toggle('open') }, icon('menu'));
 
     renderRecordings();
     pagesMain.append(...pages.map(buildPage));
     readSettings();
-    show(header(nb.title, toolbar), el('div', { class: 'viewer' }, aside, pagesMain), dialog);
+    show(header(nb.title, { actions: [liveBadge, menuBtn] }), viewer, dialog);
+    pageButtons.forEach((btn) => thumbObserver.observe(btn));
     renderComments();
     setZoom(1);
 
@@ -928,6 +996,7 @@
           if (!node || !p.preview || node.preview?.asset_id === p.preview.asset_id) return;
           const hadPreview = !!node.preview;
           node.preview = p.preview;
+          drawThumb(p.id);
           if (!hadPreview) { node.box.querySelector('.none')?.remove(); renderPlaceholder(node); }
         });
         loadVisible();
@@ -971,16 +1040,14 @@
     let liveOn = false;
     let refreshQueued = null;
     const queueRefresh = () => { clearTimeout(refreshQueued); refreshQueued = setTimeout(refresh, 300); };
-    const liveBadge = el('span', { class: 'live', role: 'status' });
     const setLive = (on) => {
       const was = liveOn;
       liveOn = on;
       liveBadge.classList.toggle('on', on);
-      liveBadge.textContent = on ? '● Langsung' : '○ Tiap 20 dtk';
+      liveBadge.replaceChildren(el('span', { text: on ? 'Langsung' : 'Dicek tiap 20 detik' }));
       liveBadge.title = on ? 'Perubahan dari anggota lain muncul langsung.' : 'Tidak tersambung langsung; perubahan dicek tiap 20 detik.';
       if (on && !was) { refresh(); refreshSettings().catch(() => {}); } // kejar yang terlewat selama putus
     };
-    toolbar.prepend(liveBadge);
     setLive(false);
 
     let live = null;

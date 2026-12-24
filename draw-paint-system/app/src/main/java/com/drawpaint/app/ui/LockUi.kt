@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,8 +84,8 @@ fun LockGuard(nb: Notebook, onLeave: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("🔒", fontSize = 48.sp)
-            Text("\"${nb.name}\" terkunci", color = TextPrimary, fontSize = 20.sp, textAlign = TextAlign.Center)
+            androidx.compose.material3.Icon(ToolIcons.of("lock"), null, Modifier.size(48.dp), tint = Accent)
+            Text(tr("\"%1\$s\" terkunci", nb.name), color = TextPrimary, fontSize = 24.sp, lineHeight = 30.sp, fontFamily = DisplayFont, textAlign = TextAlign.Center)
             Text(tr("Buka dengan sidik jari, wajah, atau kunci layar perangkat."), color = TextSecondary, textAlign = TextAlign.Center)
             Button(onClick = { unlock() }) { Text(tr("Buka kunci")) }
             TextButton(onClick = { leave() }) { Text(tr("Kembali ke galeri")) }

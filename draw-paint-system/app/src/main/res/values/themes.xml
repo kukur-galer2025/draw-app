@@ -7,9 +7,9 @@
     </style>
     <!-- Pemilih tanggal bawaan Android di layar kecil. -->
     <style name="PickerLight" parent="android:Theme.Material.Light.Dialog.Alert">
-        <item name="android:colorAccent">#FF4F46E5</item>
+        <item name="android:colorAccent">#FF1F4D3C</item>
     </style>
     <style name="PickerDark" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">#FF8790FF</item>
+        <item name="android:colorAccent">#FFD3B36F</item>
     </style>
 </resources>

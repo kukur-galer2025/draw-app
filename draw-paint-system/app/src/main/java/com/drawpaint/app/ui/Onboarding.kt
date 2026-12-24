@@ -109,7 +109,7 @@ fun Onboarding(busy: Boolean = false, onDone: (createBook: Boolean) -> Unit) {
 
 @Composable
 private fun PageText(p: OnbPage, align: TextAlign) {
-    Text(stringResource(p.title), fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary,
+    Text(stringResource(p.title), fontSize = 28.sp, lineHeight = 34.sp, fontFamily = DisplayFont, color = TextPrimary,
         textAlign = align, modifier = Modifier.widthIn(max = 520.dp))
     Spacer(Modifier.height(10.dp))
     Text(stringResource(p.body), fontSize = 16.sp, color = TextSecondary, lineHeight = 23.sp,
@@ -129,16 +129,22 @@ private fun DrawScope.paper(): Pair<Offset, Size> {
 }
 
 private fun DrawScope.artNotebook() {
-    val (o, s) = paper()
+    // Buku kulit di belakang, halaman bergaris di depannya.
+    val cover = Size(size.width * 0.66f, size.height * 0.86f)
+    drawLeather(Palette.Leather[0], Offset(size.width * 0.06f, size.height * 0.04f), cover, spine = size.width * 0.06f)
+    drawLine(Palette.Brass200, Offset(size.width * 0.2f, size.height * 0.11f), Offset(size.width * 0.42f, size.height * 0.11f), 4f, StrokeCap.Round)
+    val o = Offset(size.width * 0.3f, size.height * 0.2f); val s = Size(size.width * 0.6f, size.height * 0.76f)
+    drawRoundRect(androidx.compose.ui.graphics.Color.White, o, s, androidx.compose.ui.geometry.CornerRadius(8f))
+    drawRoundRect(Palette.Neutral300, o, s, androidx.compose.ui.geometry.CornerRadius(8f), style = Stroke(2f))
     var y = o.y + s.height * 0.2f
     while (y < o.y + s.height - 16f) {
-        drawLine(Palette.Primary200, Offset(o.x + 14f, y), Offset(o.x + s.width - 14f, y), 2f); y += s.height * 0.1f
+        drawLine(Palette.Neutral200, Offset(o.x + 14f, y), Offset(o.x + s.width - 14f, y), 2f); y += s.height * 0.1f
     }
     val ink = Path().apply {
         moveTo(o.x + 24f, o.y + s.height * 0.28f)
         cubicTo(o.x + s.width * 0.3f, o.y + s.height * 0.18f, o.x + s.width * 0.45f, o.y + s.height * 0.36f, o.x + s.width * 0.75f, o.y + s.height * 0.26f)
     }
-    drawPath(ink, Palette.Neutral900, style = Stroke(5f, cap = StrokeCap.Round))
+    drawPath(ink, Palette.Green550, style = Stroke(5f, cap = StrokeCap.Round))
 }
 
 private fun DrawScope.artPen() {
@@ -147,8 +153,8 @@ private fun DrawScope.artPen() {
         moveTo(size.width * 0.28f, size.height * 0.62f)
         cubicTo(size.width * 0.4f, size.height * 0.3f, size.width * 0.55f, size.height * 0.85f, size.width * 0.72f, size.height * 0.45f)
     }
-    drawPath(p, Palette.Primary600, style = Stroke(10f, cap = StrokeCap.Round))
-    drawLine(Palette.Warning200, Offset(size.width * 0.62f, size.height * 0.2f), Offset(size.width * 0.86f, size.height * 0.5f), 18f, StrokeCap.Round)
+    drawPath(p, Palette.Green550, style = Stroke(10f, cap = StrokeCap.Round))
+    drawLine(Palette.Brass300, Offset(size.width * 0.62f, size.height * 0.2f), Offset(size.width * 0.86f, size.height * 0.5f), 18f, StrokeCap.Round)
 }
 
 private fun DrawScope.artRecord() {
@@ -158,7 +164,7 @@ private fun DrawScope.artRecord() {
     for (i in 0 until 9) {
         val x = size.width * (0.12f + i * 0.095f)
         val h = size.height * (0.06f + 0.05f * ((i * 7) % 4))
-        drawLine(Palette.Neutral50, Offset(x, size.height * 0.88f - h), Offset(x, size.height * 0.88f + h), 6f, StrokeCap.Round)
+        drawLine(TextSecondary, Offset(x, size.height * 0.88f - h), Offset(x, size.height * 0.88f + h), 6f, StrokeCap.Round)
     }
 }
 
@@ -168,5 +174,5 @@ private fun DrawScope.artShare() {
     val b = Offset(size.width * 0.75f, size.height * 0.28f)
     val d = Offset(size.width * 0.75f, size.height * 0.72f)
     drawLine(Palette.Neutral300, a, b, 6f); drawLine(Palette.Neutral300, a, d, 6f)
-    drawCircle(Palette.Primary300, r, a); drawCircle(Palette.Success300, r, b); drawCircle(Palette.Warning200, r, d)
+    drawCircle(Palette.Brass300, r, a); drawCircle(Palette.Success300, r, b); drawCircle(Palette.Neutral400, r, d)
 }

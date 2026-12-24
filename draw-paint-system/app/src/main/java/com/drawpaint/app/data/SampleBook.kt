@@ -69,10 +69,10 @@ object SampleBook {
 
     // ---------------------------------------------------------------- gambar halaman (kanvas berskala mm)
 
-    private const val INK = 0xFF1F1E25.toInt()
-    private const val MUTED = 0xFF5D5D66.toInt()
-    private const val BRAND = 0xFF4F46E5.toInt()
-    private const val SOFT = 0xFFEEF0FF.toInt()
+    private const val INK = 0xFF101713.toInt()
+    private const val MUTED = 0xFF525E56.toInt()
+    private const val BRAND = 0xFF1F4D3C.toInt()
+    private const val SOFT = 0xFFE4E9E2.toInt()
 
     private fun text(size: Float, color: Int = INK, bold: Boolean = false) = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         textSize = size; this.color = color; isLinearText = true

@@ -4,15 +4,17 @@
   @if ($problem === null)
     <h1>{{ $invite->notebook->title }}</h1>
     <p>{{ $invite->notebook->owner?->name ?? 'Seseorang' }} mengajak Anda berkolaborasi di buku catatan ini.</p>
-    <div class="meta">
-      <span class="chip">Peran: {{ $invite->role->value === 'editor' ? 'Bisa mengedit' : 'Hanya melihat' }}</span>
+    <ul class="facts">
+      <li><span>Izin Anda</span> {{ $invite->role->value === 'editor' ? 'Bisa mengedit' : 'Hanya melihat' }}</li>
       @if ($invite->expires_at)
-        <span class="chip">Berlaku sampai {{ $invite->expires_at->timezone('Asia/Jakarta')->translatedFormat('d M Y') }}</span>
+        <li><span>Berlaku sampai</span> {{ $invite->expires_at->timezone('Asia/Jakarta')->translatedFormat('d M Y') }}</li>
       @endif
+    </ul>
+    <div class="actions">
+    <a class="btn primary" id="open" href="{{ $intentUrl }}">Buka di aplikasi Draw Paint</a>
+    <a class="btn" href="{{ $appUrl }}">Tidak terbuka? Coba link ini</a>
+    <a class="btn" href="{{ route('viewer') }}#/invite/{{ $token }}">Tidak pakai Android? Lihat di browser</a>
     </div>
-    <a class="btn" id="open" href="{{ $intentUrl }}">Buka di aplikasi Draw Paint</a>
-    <a class="btn ghost" href="{{ $appUrl }}">Tidak terbuka? Coba link ini</a>
-    <a class="btn ghost" href="{{ route('viewer') }}#/invite/{{ $token }}">Tidak pakai Android? Lihat di browser</a>
     <small>Pastikan aplikasi Draw Paint sudah terpasang dan Anda sudah masuk. Di browser, catatan bisa dilihat dan rekamannya didengarkan, tapi belum bisa ditulisi. Link ini bersifat pribadi, jangan dibagikan ke orang yang tidak dikenal.</small>
     <script>
       // Chrome on Android handles intent:// links; other browsers get the plain scheme.

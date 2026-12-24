@@ -117,7 +117,7 @@ internal fun EmptyState(icon: String, title: String, body: String, primary: Shel
         Box(Modifier.size(96.dp).clip(CircleShape).background(ChromeColor), contentAlignment = Alignment.Center) {
             Icon(ToolIcons.of(icon), null, Modifier.size(44.dp), tint = Accent)
         }
-        Text(title, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 20.dp))
+        Text(title, color = TextPrimary, fontSize = 24.sp, lineHeight = 30.sp, fontFamily = DisplayFont, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 20.dp))
         Text(body, color = TextSecondary, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp).widthIn(max = 440.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(4.dp)) {

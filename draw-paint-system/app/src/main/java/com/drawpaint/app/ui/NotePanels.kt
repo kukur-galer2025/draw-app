@@ -681,27 +681,12 @@ fun NotebookCard(nb: Notebook, notebooks: NotebookStore, refresh: Int, cloudLabe
         value = if (nb.locked) null else withContext(Dispatchers.IO) { notebooks.thumbnail(nb) }
     }
     Column(
-        Modifier.clip(RoundedCornerShape(14.dp)).background(ChromeColor)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(10.dp),
+        Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(8.dp),
     ) {
-        // Semua sampul setinggi sama (3:4) supaya baris rak rapi; kertas lanskap dan lebar tampil di tengahnya.
-        Box(Modifier.fillMaxWidth().aspectRatio(0.76f).clip(RoundedCornerShape(8.dp)).background(ChromeRaised), contentAlignment = Alignment.Center) {
-            val ratio = nb.paper.widthMm / nb.paper.heightMm
-            Box((if (ratio > 0.76f) Modifier.fillMaxWidth() else Modifier.fillMaxHeight()).aspectRatio(ratio, matchHeightConstraintsFirst = ratio <= 0.76f)
-                .background(Color(nb.paper.color.argb))) {
-                thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                Box(Modifier.width(6.dp).fillMaxHeight().background(Accent.copy(alpha = 0.33f)))
-            }
-            if (nb.locked) Icon(ToolIcons.of("lock"), tr("Terkunci"), Modifier.size(40.dp), tint = Palette.Neutral600)
-            if (nb.favorite) Box(Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(Overlay).padding(5.dp)) {
-                Icon(ToolIcons.of("star"), tr("Favorit"), Modifier.size(16.dp), tint = Favorite)
-            }
-        }
+        BookCover(nb.name, thumb?.asImageBitmap(), Color(nb.paper.color.argb), nb.locked, nb.favorite)
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(nb.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(tr("%1\$s halaman · %2\$s", nb.pages.size, nb.paper.size.label), color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            }
+            Text(tr("%1\$s halaman · %2\$s", nb.pages.size, nb.paper.size.label), color = TextSecondary, fontSize = 13.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Box { menu() }
         }
         val today = java.time.LocalDate.now()
