@@ -1,4 +1,4 @@
-# Hanya membaca. Dijalankan deploy.sh di VPS, sesudah config.sh.
+# Hanya membaca. Dijalankan pasang.sh, sesudah config.sh.
 set -uo pipefail
 bad=0
 ok() { echo "  ok    $1"; }
@@ -23,11 +23,4 @@ if ss -ltnH "sport = :$REVERB_PORT" | grep -q .; then
   if pgrep -u "$SITE_USER" -f 'artisan reverb:start' >/dev/null; then ok "port $REVERB_PORT dipakai Reverb Draw Paint"; else no "port $REVERB_PORT dipakai program lain"; fi
 else ok "port $REVERB_PORT kosong"; fi
 
-if [ "$(id -u)" = 0 ]; then
-  command -v clpctl >/dev/null && ok "clpctl" || no "clpctl tidak ada (bukan CloudPanel?)"
-  echo "  info  layanan supervisor yang ada (tidak disentuh):"
-  supervisorctl status 2>/dev/null | awk '{print "          " $1, $2}' || true
-elif [ ! -f "$DB_PASS_FILE" ]; then
-  no "pemasangan pertama perlu dijalankan sebagai root"
-fi
 [ "$bad" = 0 ] && echo "  Semua syarat terpenuhi." || { echo "  Ada yang belum beres; tidak ada yang diubah."; exit 1; }

@@ -104,7 +104,30 @@ Websocket (protokol Pusher, jadi bisa memakai library Pusher untuk Android):
 5. Kalau `snapshot_required` berisi halaman, muat ulang snapshot halaman itu.
 6. Sesekali (misal tiap 500 goresan) unggah snapshot halaman. Server lalu memangkas goresan lama.
 
-## Deploy ke VPS (draw.amania.id)
+## Deploy ke VPS CloudPanel (draw.amania.id)
+
+Untuk VPS yang juga dipakai situs lain. Skripnya tidak mengubah Nginx, firewall, PHP, Redis, atau situs lain. Setelan ada di `deploy/cloudpanel/config.sh` (user situs, folder, port Reverb 6010).
+
+1. DNS: record `A` `draw` → IP VPS.
+2. CloudPanel: Create a PHP Site (Laravel, PHP 8.4), lalu SSL/TLS → Let's Encrypt.
+3. CloudPanel → situs → Databases: buat database `drawpaint` dengan user `drawpaint`.
+4. CloudPanel → situs → Vhost: tempel isi `deploy/cloudpanel/vhost-websocket.conf` tepat sebelum `location / {` yang pertama, lalu simpan.
+5. Terminal VPS sebagai user situs:
+   ```bash
+   cd ~ && git clone https://github.com/kukur-galer2025/draw-app.git
+   bash ~/draw-app/draw-paint-server/deploy/cloudpanel/pasang.sh
+   ```
+6. Sekali saja sebagai root (server realtime dan antrean lewat Supervisor):
+   ```bash
+   bash /home/amania-draw/draw-app/draw-paint-server/deploy/cloudpanel/layanan-root.sh
+   ```
+7. Isi `PRIVACY_CONTACT` dan `MAIL_*` di `.env`, lalu `php8.4 artisan config:cache`. Tanpa SMTP, email lupa sandi tidak terkirim.
+
+Memperbarui: push ke GitHub, lalu jalankan `pasang.sh` lagi. Kalau gagal di tengah jalan, versi lama dipasang kembali. Cadangan harian ada di `~/drawpaint-backups` (7 hari).
+
+## Deploy ke VPS kosong
+
+**Jangan dipakai di VPS yang sudah berisi situs lain:** `setup-server.sh` mengubah Nginx, firewall, dan PHP.
 
 1. DNS: record `A` `draw` → IP VPS.
 2. Pastikan `ssh root@IP-VPS` dari PC masuk dengan SSH key (tanpa password).
