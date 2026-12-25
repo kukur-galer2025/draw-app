@@ -1,0 +1,14 @@
+{
+  "version_code": 8,
+  "version_name": "0.9.0",
+  "size": 17844743,
+  "sha256": "2f0f22c1cdc3d771112b52c4310754a4672880573fb80a79a9d44d7c9a031c2b",
+  "notes": [
+    "Perbaikan: aplikasi tertutup sendiri saat menambah halaman di buku cloud",
+    "Catatan cepat dari ikon aplikasi",
+    "Notifikasi komentar dan sebut @nama",
+    "Lewati bagian hening saat memutar rekaman",
+    "Statistik belajar di Hari ini",
+    "Ganti kata sandi dari aplikasi"
+  ]
+}
