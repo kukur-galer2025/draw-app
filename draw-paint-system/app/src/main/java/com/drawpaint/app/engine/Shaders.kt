@@ -33,6 +33,7 @@ open class QuadShader(fs: String) {
     private val aUv = GLES20.glGetAttribLocation(program, "a_uv")
     private val locations = HashMap<String, Int>()
     private var buf = GlUtil.floatBuffer(6 * 4)
+    private val stream = QuadStream()
 
     private fun loc(name: String) = locations.getOrPut(name) { GLES20.glGetUniformLocation(program, name) }
 
@@ -62,14 +63,7 @@ open class QuadShader(fs: String) {
         for (i in intArrayOf(0, 1, 2, 0, 2, 3)) {
             buf.put(corners[i * 2]).put(corners[i * 2 + 1]).put(uvs[i * 2]).put(uvs[i * 2 + 1])
         }
-        buf.position(0)
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, buf)
-        GLES20.glEnableVertexAttribArray(aPos)
-        buf.position(2)
-        if (aUv >= 0) { // -1 kalau shader tidak memakai uv (mis. warna polos)
-            GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 16, buf)
-            GLES20.glEnableVertexAttribArray(aUv)
-        }
+        stream.bind(buf, 6, aPos, aUv)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
     }
 
@@ -78,14 +72,7 @@ open class QuadShader(fs: String) {
         if (buf.capacity() < vertexCount * 4) buf = GlUtil.floatBuffer(vertexCount * 4)
         buf.clear()
         buf.put(data, 0, vertexCount * 4)
-        buf.position(0)
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, buf)
-        GLES20.glEnableVertexAttribArray(aPos)
-        buf.position(2)
-        if (aUv >= 0) { // -1 kalau shader tidak memakai uv (mis. warna polos)
-            GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 16, buf)
-            GLES20.glEnableVertexAttribArray(aUv)
-        }
+        stream.bind(buf, vertexCount, aPos, aUv)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
     }
 
@@ -425,11 +412,24 @@ class Mesh(val cols: Int, val rows: Int, val src: FloatArray, val pts: FloatArra
         out[0] = x0 + (x1 - x0) * fv; out[1] = y0 + (y1 - y0) * fv
     }
 
-    /** Perkiraan skala rata-rata transform (akar rasio luas), untuk ketebalan goresan vektor. */
+    /** Ubah arah [v] (x, y) seperti transform mengubahnya di tengah kotak sumber. */
+    fun turn(v: FloatArray) {
+        val x = (src[0] + src[2]) / 2; val y = (src[1] + src[3]) / 2
+        val from = FloatArray(2); val to = FloatArray(2)
+        map(x, y, from); map(x + v[0], y + v[1], to)
+        v[0] = to[0] - from[0]; v[1] = to[1] - from[1]
+    }
+
+    /** Skala rata-rata transform (akar rasio luas), untuk ketebalan goresan vektor. Putaran tidak mengubahnya. */
     fun areaScale(): Float {
-        val b = FloatArray(4); bounds(b)
         val a0 = ((src[2] - src[0]) * (src[3] - src[1])).coerceAtLeast(1e-3f)
-        return kotlin.math.sqrt(((b[2] - b[0]) * (b[3] - b[1])).coerceAtLeast(0f) / a0).coerceIn(0.05f, 20f)
+        var area = 0f
+        for (j in 0 until rows) for (i in 0 until cols) {
+            val a = (j * (cols + 1) + i) * 2; val b = a + 2; val d = a + (cols + 1) * 2; val c = d + 2
+            // Luas segi empat a-b-c-d dari kedua diagonalnya.
+            area += kotlin.math.abs((pts[c] - pts[a]) * (pts[d + 1] - pts[b + 1]) - (pts[d] - pts[b]) * (pts[c + 1] - pts[a + 1])) / 2f
+        }
+        return kotlin.math.sqrt(area / a0).coerceIn(0.05f, 20f)
     }
 
     fun bounds(out: FloatArray) {

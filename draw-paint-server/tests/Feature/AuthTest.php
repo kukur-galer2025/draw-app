@@ -142,6 +142,9 @@ class AuthTest extends TestCase
             $token = $n->token;
             $url = $n->toMail($user)->actionUrl;
             $this->assertStringStartsWith('https://draw.amania.id/reset-password/', $url);
+            $html = (string) $n->toMail($user)->render();
+            $this->assertStringContainsString('Buat kata sandi baru', $html);
+            $this->assertStringContainsString(e($url), $html);
 
             return true;
         });

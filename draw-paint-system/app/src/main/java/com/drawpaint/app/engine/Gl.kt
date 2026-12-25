@@ -404,6 +404,32 @@ class StampProgram(private val grainTexture: Int, private val dualTexture: Int, 
     }
 }
 
+/**
+ * Titik x, y, u, v untuk menggambar halaman dan tekstur, dikirim lewat buffer GPU. Larik di memori aplikasi juga sah
+ * di GLES 2.0, tapi ada driver yang kadang kehilangan segitiga pertamanya: halaman tampil terpotong miring.
+ */
+class QuadStream {
+    private val id = IntArray(1)
+
+    /** Kirim [vertices] titik dari awal [data], lalu pasang ke atribut posisi dan uv ([aUv] -1 = shader tanpa uv). */
+    fun bind(data: FloatBuffer, vertices: Int, aPos: Int, aUv: Int) {
+        if (id[0] == 0) GLES20.glGenBuffers(1, id, 0)
+        data.position(0)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id[0])
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, vertices * STRIDE, data, GLES20.GL_STREAM_DRAW)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, STRIDE, 0)
+        GLES20.glEnableVertexAttribArray(aPos)
+        if (aUv >= 0) {
+            GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, STRIDE, 8)
+            GLES20.glEnableVertexAttribArray(aUv)
+        }
+        // Stamp memakai larik memori: buffer tidak boleh tertinggal terpasang.
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+    }
+
+    private companion object { const val STRIDE = 16 }
+}
+
 /** Menggambar tekstur premultiplied pada empat titik sudut bebas (bisa diputar). */
 class TextureProgram {
     private val program = GlUtil.program(VS, FS)
@@ -413,6 +439,7 @@ class TextureProgram {
     private val uTex = GLES20.glGetUniformLocation(program, "u_tex")
     private val uAlpha = GLES20.glGetUniformLocation(program, "u_alpha")
     private val vertices = GlUtil.floatBuffer(6 * 4)
+    private val stream = QuadStream()
 
     fun drawRect(texture: Int, mvp: FloatArray, l: Float, t: Float, r: Float, b: Float, alpha: Float, flipV: Boolean) {
         draw(texture, mvp, floatArrayOf(l, t, r, t, r, b, l, b), alpha, flipV)
@@ -439,12 +466,7 @@ class TextureProgram {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
         GLES20.glUniform1i(uTex, 0)
-        vertices.position(0)
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, vertices)
-        GLES20.glEnableVertexAttribArray(aPos)
-        vertices.position(2)
-        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 16, vertices)
-        GLES20.glEnableVertexAttribArray(aUv)
+        stream.bind(vertices, 6, aPos, aUv)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
     }
 

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.drawpaint.app.RecordingService
 import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.AudioImport
 import com.drawpaint.app.data.AudioMark
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
@@ -1003,7 +1004,7 @@ class SyncSession(
     private suspend fun uploadRecording(base: String, nb: Notebook, rec: Recording, audio: File, remote: List<JSONObject>): String {
         // Unggahan sebelumnya sudah sampai server tapi jawabannya hilang.
         remote.firstOrNull { it.optString("client_ref") == rec.id && it.optLong("created_by") == me }?.let { return it.getString("id") }
-        val asset = cloud.api.uploadFile(link.remoteId, audio, "audio", "audio/aac", socketId())
+        val asset = cloud.api.uploadFile(link.remoteId, audio, "audio", AudioImport.mime(audio), socketId())
         val marks = notebooks.marks(nb).filter { it.recordingId == rec.id }.mapNotNull { m -> link.pages[m.pageId]?.let { markJson(it, m) } }
         val created = cloud.api.post(base, JSONObject()
             .put("title", rec.label.take(120)).put("client_ref", rec.id)

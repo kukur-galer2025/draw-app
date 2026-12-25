@@ -21,6 +21,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -207,7 +208,7 @@ class PaintEngine(
         view.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {}
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                view.post { zoomRect?.let { showDocRect(it[0], it[1], it[2], it[3]) } ?: fitPage() }
+                view.post { zoomRect?.let { showDocRect(it[0], it[1], it[2], it[3]) } ?: keepView() }
             }
             override fun surfaceDestroyed(holder: SurfaceHolder) {}
         })
@@ -231,6 +232,22 @@ class PaintEngine(
     /** Buku catatan: di layar pendek (HP mendatar) halaman dibuka selebar layar dari atas, supaya cukup besar untuk ditulisi. */
     var fitWidthWhenShort = false
 
+    /** Hasil pemasan halaman terakhir dan ukuran kanvas saat itu; lihat [keepView]. */
+    private var fittedView: FloatArray? = null
+    private var keptW = 0f
+    private var keptH = 0f
+
+    /**
+     * Ukuran kanvas berubah: bilah sistem, keyboard, rotasi, layar terbagi. Halaman yang belum digeser dipaskan lagi, tapi
+     * yang sedang di-zoom tidak boleh melompat ke tampilan penuh di tengah menulis: titik tengahnya dipertahankan.
+     */
+    private fun keepView() {
+        val w = view.width.toFloat(); val h = view.height.toFloat()
+        val moved = keptW > 0f && keptH > 0f && docW > 0 && fittedView?.contentEquals(matrixValues(viewMatrix)) == false
+        if (moved) { viewMatrix.postTranslate((w - keptW) / 2f, (h - keptH) / 2f); publishView() } else fitPage()
+        keptW = w; keptH = h
+    }
+
     /** Tampilan awal halaman. */
     private fun fitPage() {
         val d = view.resources.displayMetrics.density
@@ -241,6 +258,7 @@ class PaintEngine(
         viewMatrix.reset()
         viewMatrix.setScale(scale, scale)
         viewMatrix.postTranslate(margin, topInset + margin / 2)
+        fittedView = matrixValues(viewMatrix)
         publishView()
     }
 
@@ -254,6 +272,7 @@ class PaintEngine(
         viewMatrix.reset()
         viewMatrix.setScale(scale, scale)
         viewMatrix.postTranslate((vw - docW * scale) / 2f, topInset + (vh - docH * scale) / 2f)
+        fittedView = matrixValues(viewMatrix)
         publishView()
     }
 
@@ -612,6 +631,52 @@ class PaintEngine(
         }
     }
 
+    /** Salin tulisan di dalam seleksi. [done] di thread utama; null = tidak ada tulisan di dalamnya. */
+    fun copySelected(pxPerMm: Float?, done: (InkClip?) -> Unit) {
+        val ids = linkedLayers().map { it.id }.ifEmpty { listOfNotNull(state.value.activeLayerId) }
+        if (selection == null || ids.isEmpty()) return done(null)
+        post(Command.CopySelection(ids) { strokes, image, bounds ->
+            main.post { done(if (bounds == null) null else InkClip(strokes, image, bounds, pxPerMm)) }
+        })
+    }
+
+    /**
+     * Tempel [clip] di tengah bagian halaman yang terlihat, melayang sampai diterapkan. Goresan masuk ke layer
+     * bernama sama (stabilo ke Stabilo). False = tidak ada layer yang bisa ditulisi.
+     */
+    fun beginPaste(clip: InkClip, pxPerMm: Float?): Boolean {
+        if (docW == 0) return false
+        if (isTransforming) commitTransform()
+        val a = toDoc(0f, 0f).copyOf(); val b = toDoc(view.width.toFloat(), view.height.toFloat()).copyOf()
+        fun mid(p: Float, q: Float, size: Int) = (min(p, q).coerceIn(0f, size.toFloat()) + max(p, q).coerceIn(0f, size.toFloat())) / 2f
+        val cx = mid(a[0], b[0], docW); val cy = mid(a[1], b[1], docH)
+        if (clip.image != null) {
+            val s = clip.scaleFor(pxPerMm, docW, docH)
+            val w = max(1, (clip.width * s).roundToInt()); val h = max(1, (clip.height * s).roundToInt())
+            // Salinan baru: gambar yang ditempatkan dilepas setelah dipasang, sedangkan tempelan bisa dipakai lagi.
+            val bmp = Bitmap.createScaledBitmap(clip.image, w, h, true).let { if (it === clip.image) it.copy(Bitmap.Config.ARGB_8888, false) else it }
+            beginPlaceImage(bmp, fitExact = false, addLayerAbove = false, topLeft = clip.topLeft(w.toFloat(), h.toFloat(), cx, cy, docW, docH))
+            return true
+        }
+        fun usable(l: LayerInfo?) = l != null && l.visible && !l.locked && l.type != LayerType.ADJUST
+        val fallback = (linkedLayers().firstOrNull() ?: state.value.activeLayer)?.takeIf(::usable) ?: return false
+        val placed = clip.place(pxPerMm, docW, docH, cx, cy)
+        val byLayer = LinkedHashMap<String, List<VectorStroke>>()
+        for ((name, list) in placed.strokes) {
+            val target = state.value.layers.firstOrNull { it.name == name && usable(it) } ?: fallback
+            byLayer[target.id] = byLayer[target.id].orEmpty() + list
+        }
+        if (selection != null) setSelection(null)
+        tBounds = placed.bounds
+        tMatrix.reset()
+        transformDistort = false
+        tCorners = boundsCorners(tMatrix)
+        transforming = true
+        post(Command.PasteBegin(byLayer, placed.bounds))
+        sendTransform()
+        return true
+    }
+
     fun flipTransform(horizontal: Boolean) {
         if (!transforming) return
         val cx = (tBounds[0] + tBounds[2]) / 2f; val cy = (tBounds[1] + tBounds[3]) / 2f
@@ -634,7 +699,10 @@ class PaintEngine(
     }
 
     fun commitTransform() {
-        if (transforming || liquifying) post(Command.TransformCommit)
+        // Tulisan yang pindah masuk log goresan di posisi barunya, supaya tetap bisa dicari dan diubah ke teks.
+        if (transforming || liquifying) post(Command.TransformCommit { moved ->
+            main.post { moved.forEach { (id, s) -> strokeLog.add(Stroke(id, s.brush, StampList(1), s.points, s.erase, s.seed)) } }
+        })
         transforming = false; liquifying = false
         liqMesh = null
         tempLines = FloatArray(0); tempHandles = FloatArray(0)

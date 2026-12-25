@@ -1,5 +1,6 @@
 package com.drawpaint.app.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -8,10 +9,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Tab buku yang sedang dibuka. Ketuk = pindah buku (halaman terakhirnya diingat), ✕ = tutup tab. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NotebookTabs(tabs: List<Pair<String, String>>, current: String?, onSelect: (String) -> Unit, onClose: (String) -> Unit) {
     Row(
@@ -27,10 +34,13 @@ fun NotebookTabs(tabs: List<Pair<String, String>>, current: String?, onSelect: (
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        tabs.forEach { (id, name) ->
+        tabs.forEach { (id, name) -> key(id) {
             val active = id == current
+            // Tab yang dibuka selalu terlihat utuh, juga saat baru muncul di ujung daftar.
+            val visible = remember { BringIntoViewRequester() }
+            LaunchedEffect(active, tabs.size) { if (active) visible.bringIntoView() }
             Row(
-                Modifier.clip(RoundedCornerShape(8.dp)).background(if (active) ChromeRaised else ChromeColor)
+                Modifier.bringIntoViewRequester(visible).clip(RoundedCornerShape(8.dp)).background(if (active) ChromeRaised else ChromeColor)
                     .clickable(enabled = !active) { onSelect(id) }.padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -39,7 +49,7 @@ fun NotebookTabs(tabs: List<Pair<String, String>>, current: String?, onSelect: (
                 Text("✕", color = TextSecondary, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp))
                     .clickable { onClose(id) }.padding(horizontal = 8.dp, vertical = 8.dp))
             }
-        }
+        } }
     }
 }
 

@@ -103,6 +103,9 @@ class CloudApi(val account: AccountStore) {
     suspend fun put(path: String, body: JSONObject, socketId: String? = null): JSONObject =
         call("PUT", path, body.toString().toRequestBody(JSON), socketId)
 
+    /** Kirim [bytes] apa adanya (potongan dokumen yang akan diubah ke PDF). */
+    suspend fun putBytes(path: String, bytes: ByteArray): JSONObject = call("PUT", path, bytes.toRequestBody(OCTET))
+
     suspend fun patch(path: String, body: JSONObject, socketId: String? = null): JSONObject =
         call("PATCH", path, body.toString().toRequestBody(JSON), socketId)
 

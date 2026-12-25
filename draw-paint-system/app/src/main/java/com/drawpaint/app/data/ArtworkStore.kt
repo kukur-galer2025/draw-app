@@ -28,9 +28,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 import java.util.zip.InflaterInputStream
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlin.math.min
 
 data class ArtworkSummary(
@@ -109,7 +113,7 @@ class ArtworkStore(val root: File) {
         return id
     }
 
-    fun load(id: String): DocumentData {
+    fun load(id: String): DocumentData = reading(id) {
         val meta = readMeta(id)
         val tiles = ArrayList<TileData>()
         val vectors = HashMap<String, List<VectorStroke>>()
@@ -119,7 +123,7 @@ class ArtworkStore(val root: File) {
             if (layer.hasMask) readTiles(File(layerDir, "mask"), meta, layer.id, true, tiles)
             if (layer.type == LayerType.VECTOR) vectors[layer.id] = readVectors(File(layerDir, VECTOR))
         }
-        return DocumentData(meta, tiles, vectors)
+        DocumentData(meta, tiles, vectors)
     }
 
     private fun readTiles(dir: File, meta: DocMeta, layerId: String, mask: Boolean, out: MutableList<TileData>) {
@@ -137,7 +141,7 @@ class ArtworkStore(val root: File) {
         }
     }
 
-    fun save(id: String, data: SaveData) {
+    fun save(id: String, data: SaveData) = writing(id) {
         val old = readMeta(id)
         val base = dir(id)
         if (data.resized) File(base, "layers").deleteRecursively()
@@ -159,8 +163,7 @@ class ArtworkStore(val root: File) {
         data.thumbnail?.let { bmp ->
             val tmp = File(base, "thumb.png.tmp")
             FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            File(base, "thumb.png").delete()
-            tmp.renameTo(File(base, "thumb.png"))
+            replace(tmp, File(base, "thumb.png"))
             bmp.recycle()
         }
         writeMeta(id, old.copy(
@@ -175,8 +178,11 @@ class ArtworkStore(val root: File) {
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, f.name + ".tmp")
         DeflaterOutputStream(FileOutputStream(tmp), Deflater(Deflater.BEST_SPEED)).use { it.write(px) }
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        replace(tmp, f)
     }
+
+    /** Ganti [to] dengan [tmp] sekaligus, tanpa jeda saat file-nya tidak ada (hapus dulu hanya bila sistemnya menuntut). */
+    private fun replace(tmp: File, to: File) { if (!tmp.renameTo(to)) { to.delete(); tmp.renameTo(to) } }
 
     /** Pecah piksel dokumen (baris 0 = atas) menjadi tile berorientasi GL. */
     fun writeLayerPixels(id: String, layerId: String, rgba: ByteArray, w: Int, h: Int, mask: Boolean) {
@@ -196,7 +202,7 @@ class ArtworkStore(val root: File) {
     }
 
     /** Rakit piksel satu layer dari tile (RGBA premultiplied, baris 0 = atas). */
-    fun layerPixels(id: String, layerId: String, mask: Boolean = false): ByteArray {
+    fun layerPixels(id: String, layerId: String, mask: Boolean = false): ByteArray = reading(id) {
         val meta = readMeta(id)
         val w = meta.width; val h = meta.height
         val out = ByteArray(w * h * 4)
@@ -213,7 +219,7 @@ class ArtworkStore(val root: File) {
                 System.arraycopy(px, r * tw * 4, out, (docY * w + x0) * 4, tw * 4)
             }
         }
-        return out
+        out
     }
 
     fun layerBitmap(id: String, layerId: String): Bitmap {
@@ -263,7 +269,7 @@ class ArtworkStore(val root: File) {
     /** LY-06: format log goresan biner, ditambahkan di akhir file. */
     fun appendStrokes(id: String, strokes: List<Stroke>) {
         if (strokes.isEmpty()) return
-        DataOutputStream(FileOutputStream(File(dir(id), "strokes.bin"), true).buffered()).use { out ->
+        writing(id) { DataOutputStream(FileOutputStream(File(dir(id), "strokes.bin"), true).buffered()).use { out ->
             for (s in strokes) {
                 out.writeInt(STROKE_MAGIC)
                 out.writeUTF(s.layerId)
@@ -275,15 +281,15 @@ class ArtworkStore(val root: File) {
                 out.writeInt(s.points.size / Stroke.POINT_STRIDE)
                 for (v in s.points) out.writeFloat(v)
             }
-        }
+        } }
     }
 
     // ---------------------------------------------------------------- riwayat versi (FL-07)
 
     /** Salin keadaan tersimpan saat ini sebagai versi. [auto] = dibuat otomatis per sesi. */
-    fun createVersion(id: String, label: String? = null, auto: Boolean = false): String? {
+    fun createVersion(id: String, label: String? = null, auto: Boolean = false): String? = writing(id) {
         val base = dir(id)
-        if (!File(base, META).exists()) return null
+        if (!File(base, META).exists()) return@writing null
         val ts = System.currentTimeMillis()
         val vdir = File(base, "versions/$ts")
         vdir.mkdirs()
@@ -297,7 +303,7 @@ class ArtworkStore(val root: File) {
         // Simpan paling banyak 20 versi otomatis.
         val autos = listVersionDirs(id).filter { File(it, "auto.txt").exists() }
         autos.dropLast(20).forEach { it.deleteRecursively() }
-        return ts.toString()
+        ts.toString()
     }
 
     private fun listVersionDirs(id: String) = File(dir(id), "versions").listFiles().orEmpty()
@@ -309,9 +315,9 @@ class ArtworkStore(val root: File) {
     }
 
     /** Kembalikan karya ke versi (keadaan sekarang disimpan dulu sebagai versi). */
-    fun restoreVersion(id: String, versionId: String) {
+    fun restoreVersion(id: String, versionId: String) = writing(id) {
         val vdir = File(dir(id), "versions/$versionId")
-        if (!File(vdir, META).exists()) return
+        if (!File(vdir, META).exists()) return@writing
         createVersion(id, tr("Sebelum pemulihan"))
         val base = dir(id)
         File(base, "layers").deleteRecursively()
@@ -353,13 +359,13 @@ class ArtworkStore(val root: File) {
 
     // ---------------------------------------------------------------- umum
 
-    fun rename(id: String, name: String) {
+    fun rename(id: String, name: String) = writing(id) {
         writeMeta(id, readMeta(id).copy(name = name, updatedAt = System.currentTimeMillis()))
     }
 
     fun duplicate(id: String): String {
         val newId = UUID.randomUUID().toString()
-        dir(id).copyRecursively(dir(newId))
+        reading(id) { dir(id).copyRecursively(dir(newId)) }
         File(dir(newId), "versions").deleteRecursively()
         File(dir(newId), "timelapse").deleteRecursively()
         val meta = readMeta(newId)
@@ -373,7 +379,9 @@ class ArtworkStore(val root: File) {
         val to = dir(newId)
         try {
             val skip = setOf("versions", "timelapse", "sync_base.zip", "remote_ops.jsonl")
-            dir(id).listFiles().orEmpty().filter { it.name !in skip }.forEach { check(it.copyRecursively(File(to, it.name))) { "Gagal menyalin halaman" } }
+            reading(id) {
+                dir(id).listFiles().orEmpty().filter { it.name !in skip }.forEach { check(it.copyRecursively(File(to, it.name))) { "Gagal menyalin halaman" } }
+            }
             File(to, PAGE_MARK).writeText(notebookId)
         } catch (e: Exception) {
             to.deleteRecursively(); throw e
@@ -410,7 +418,19 @@ class ArtworkStore(val root: File) {
         if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
     }
 
+    // ---------------------------------------------------------------- satu penulis per karya
+
+    /**
+     * Simpanan editor, salinan untuk sinkron, dan penggantian isi halaman memakai file yang sama. Kalau berjalan
+     * bersamaan hasilnya campuran, jadi yang menulis menunggu yang lain selesai; yang hanya membaca boleh bersamaan.
+     */
+    fun <T> writing(id: String, block: () -> T): T = lock(id).write(block)
+    fun <T> reading(id: String, block: () -> T): T = lock(id).read(block)
+    private fun lock(id: String) = LOCKS.getOrPut(dir(id).path) { ReentrantReadWriteLock() }
+
     companion object {
+        /** Untuk semua ArtworkStore: layar, sinkron, dan pekerja latar masing-masing membuat miliknya sendiri. */
+        private val LOCKS = ConcurrentHashMap<String, ReentrantReadWriteLock>()
         const val META = "meta.json"
         /** Penanda halaman buku catatan; halaman tidak tampil sebagai karya di galeri. */
         const val PAGE_MARK = "page.txt"

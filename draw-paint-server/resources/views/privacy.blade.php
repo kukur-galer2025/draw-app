@@ -22,8 +22,9 @@
   <ul>
     <li><strong>Akun:</strong> nama, alamat email, kata sandi (disimpan sebagai hash, tidak bisa dibaca), dan warna avatar.</li>
     <li><strong>Isi buku yang disinkron:</strong> halaman, gambar pratinjau halaman, teks PDF dan tulisan tangan yang sudah dikenali (untuk pencarian), daftar isi, tautan antarhalaman, rekaman suara, transkrip, dan komentar.</li>
-    <li><strong>Data pribadi Anda di buku:</strong> favorit, folder, tag, tab yang terbuka, selotip, kartu hafalan, tanda penting di rekaman, tanggal ujian, template kertas buatan sendiri, dan jumlah kartu yang diulang per hari. Hanya Anda yang melihatnya.</li>
+    <li><strong>Data pribadi Anda di buku:</strong> favorit, folder, tag, tab yang terbuka, selotip, kartu hafalan, tanda penting di rekaman, tanggal ujian, template kertas buatan sendiri, serta jumlah kartu yang diulang dan menit belajar per hari. Hanya Anda yang melihatnya.</li>
     <li><strong>Kolaborasi:</strong> daftar anggota buku, link undangan, dan halaman yang sedang dibuka anggota (hanya selama terhubung, tidak disimpan). Komentar yang menyebut atau membalas Anda dicatat sebagai notifikasi selama 90 hari.</li>
+    <li><strong>PowerPoint dan Word yang Anda impor:</strong> dikirim ke server kami untuk diubah ke PDF, lalu langsung dihapus begitu PDF-nya diterima aplikasi, atau paling lama {{ $convertHours }} jam kemudian. Isinya tidak dibaca atau dibagikan ke siapa pun.</li>
     <li><strong>Data teknis:</strong> alamat IP dan waktu akses di log server untuk keamanan dan pembatasan penyalahgunaan.</li>
   </ul>
   <p>Data dikirim lewat koneksi terenkripsi (HTTPS/WSS). Anggota buku bersama bisa melihat isi buku itu sesuai perannya (pemilik, editor, atau pembaca).</p>
@@ -39,7 +40,7 @@
   <h2>Izin aplikasi</h2>
   <ul>
     <li><strong>Mikrofon:</strong> hanya saat Anda menekan rekam.</li>
-    <li><strong>Notifikasi dan alarm:</strong> untuk pengingat jadwal kuliah, komentar baru, dan rekaman yang sedang berjalan.</li>
+    <li><strong>Notifikasi dan alarm:</strong> untuk pengingat jadwal kuliah, komentar baru, timer fokus, dan rekaman yang sedang berjalan.</li>
     <li><strong>Internet:</strong> untuk sinkron, kolaborasi, dan unduhan model pengenal.</li>
   </ul>
 

@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AlertController;
 use App\Http\Controllers\Api\AssetController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CommentController;
+use App\Http\Controllers\Api\ConversionController;
 use App\Http\Controllers\Api\InviteController;
 use App\Http\Controllers\Api\MetaController;
 use App\Http\Controllers\Api\NotebookController;
@@ -55,6 +56,14 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::post('templates', [PaperTemplateController::class, 'store'])->name('templates.store');
         Route::get('templates/{template}/image', [PaperTemplateController::class, 'image'])->name('templates.image');
         Route::delete('templates/{template}', [PaperTemplateController::class, 'destroy'])->name('templates.destroy');
+
+        Route::middleware('throttle:uploads')->prefix('conversions')->name('conversions.')->group(function () {
+            Route::post('/', [ConversionController::class, 'store'])->name('store');
+            Route::put('{conversion}/content', [ConversionController::class, 'content'])->name('content');
+            Route::get('{conversion}', [ConversionController::class, 'show'])->name('show');
+            Route::get('{conversion}/pdf', [ConversionController::class, 'pdf'])->name('pdf');
+            Route::delete('{conversion}', [ConversionController::class, 'destroy'])->name('destroy');
+        });
 
         Route::get('notebooks', [NotebookController::class, 'index'])->name('notebooks.index');
         Route::post('notebooks', [NotebookController::class, 'store'])->name('notebooks.store');

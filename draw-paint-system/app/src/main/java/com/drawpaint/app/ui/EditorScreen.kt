@@ -239,6 +239,9 @@ fun EditorScreen(
     var pickTarget by remember { mutableStateOf(PickTarget.PLACE) }
     var pendingFile by remember { mutableStateOf(FileKind.PSD) }
     var busy by remember { mutableStateOf<String?>(null) }
+    val importTask = rememberImportTask()
+    val focusState by com.drawpaint.app.FocusTimer.state.collectAsState()
+    var showFocus by remember { mutableStateOf(false) }
 
     // ================================================================ mode catatan (NT)
     val noteMode = note != null
@@ -443,10 +446,14 @@ fun EditorScreen(
         val strokes = e.takeStrokeLog()
         unsaved = false
         e.save { data ->
-            DrawPaintApp.ioScope.launch {
+            DrawPaintApp.saves.submit {
+                // Tulisan yang baru selesai dipindah atau ditempel dilaporkan engine sesaat sebelum simpanan ini.
+                val moved = withContext(Dispatchers.Main) { if (loadedPage == artworkId) e.takeStrokeLog() else emptyList() }
                 runCatching {
+                    // Sejak simpanan ini dikirim, isi halaman bisa saja sudah diganti gabungan dengan kolaborator.
+                    if (sync?.canSave(artworkId) == false) return@runCatching
                     store.save(artworkId, data)
-                    store.appendStrokes(artworkId, strokes)
+                    store.appendStrokes(artworkId, strokes + moved)
                 }.onFailure { withContext(Dispatchers.Main) { toast(context, tr("Gagal menyimpan: %1\$s", it.message)) } }
                 withContext(Dispatchers.Main) { after?.invoke() }
             }
@@ -460,8 +467,13 @@ fun EditorScreen(
         sync?.saver = { done -> saveRef(done) }
     }
     DisposableEffect(sync) { onDispose { sync?.engine = null; sync?.saver = null } }
+    /** Simpan sebelum meninggalkan halaman; tempelan atau tulisan yang masih melayang dipasang dulu supaya tidak hilang. */
+    fun leaveAfterSave(after: () -> Unit) {
+        if (doc.transforming) { engine?.commitTransform(); if (tool == Tool.TRANSFORM) tool = Tool.BRUSH }
+        saveNow(after)
+    }
     val initialClose = remember { closeRequest }
-    LaunchedEffect(closeRequest) { if (closeRequest != initialClose) saveNow { onBack() } }
+    LaunchedEffect(closeRequest) { if (closeRequest != initialClose) leaveAfterSave { onBack() } }
 
     LaunchedEffect(engine) {
         while (true) {
@@ -865,6 +877,22 @@ fun EditorScreen(
         DrawPaintApp.ioScope.launch { s.notebooks.save(nb) }
         s.onNotebook(nb, s.pageIndex)
     }
+    /** Audio dari luar menjadi rekaman buku ini. */
+    fun importAudio(uri: Uri) {
+        val s = note ?: return
+        if (readOnly) { toast(context, tr("Kamu hanya bisa melihat buku ini")); return }
+        val now = System.currentTimeMillis()
+        val file = s.notebooks.audioFile(s.notebook, now.toString())
+        importTask.start(tr("Mengimpor audio…"), work = { com.drawpaint.app.data.AudioImport.import(context, uri, file) { importTask.progress = it } }) { a ->
+            val cur = latestNote ?: return@start
+            val nb = cur.notebook.copy(recordings = cur.notebook.recordings + Recording(now.toString(), a.name, now, a.durationMs))
+            DrawPaintApp.ioScope.launch { cur.notebooks.save(nb) }
+            cur.onNotebook(nb, cur.pageIndex)
+            panel = Panel.RECORD
+            toast(context, tr("Audio %1\$s masuk ke rekaman buku ini", formatMs(a.durationMs)))
+        }
+    }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) importAudio(uri) }
     // Rekaman yang dihentikan dari notifikasi (atau saat editor tertutup) belum punya durasi: ambil dari file audionya,
     // supaya bisa ditranskrip dan ikut tersinkron.
     LaunchedEffect(note?.notebook?.id, recActive == null) {
@@ -1008,7 +1036,7 @@ fun EditorScreen(
     fun goToPage(i: Int) {
         val s = note ?: return
         if (i !in s.notebook.pages.indices || i == s.pageIndex) return
-        saveNow { s.onPage(i) }
+        leaveAfterSave { s.onPage(i) }
     }
     // Putar ulang tulisan: sorot tulisan pada detik yang sedang diputar dan pindah ke halamannya.
     LaunchedEffect(engine, playback.recordingId, playback.positionMs, playback.playing, marks, note?.pageId, followPlayback) {
@@ -1067,7 +1095,7 @@ fun EditorScreen(
                 }
             }
         }
-        if (saveFirst) saveNow { run() } else { unsaved = false; run() }
+        if (saveFirst) leaveAfterSave { run() } else { unsaved = false; run() }
     }
 
     // Permintaan dari notifikasi komentar atau catatan cepat.
@@ -1076,6 +1104,7 @@ fun EditorScreen(
         if (loadedPage == null) return@LaunchedEffect
         when (r) {
             is NoteRequest.Blank -> changeNotebook({ nb -> com.drawpaint.app.data.QuickNote.prepare(store, note.notebooks, settings).takeIf { it.first.id == nb.id } ?: (nb to nb.pages.lastIndex) })
+            is NoteRequest.Audio -> importAudio(r.uri)
             is NoteRequest.Thread -> {
                 if (sync == null) return@LaunchedEffect
                 // Komentar dan halamannya baru ada setelah buku ini tersinkron.
@@ -1122,31 +1151,31 @@ fun EditorScreen(
             }
         }
     }
-    // Sisipkan halaman dari PDF setelah halaman ini.
-    fun insertPdfFrom(uri: Uri, what: String) {
-        val s = note ?: return
-        busy = tr("Membaca %1\$s…", what)
-        saveNow {
-            DrawPaintApp.ioScope.launch {
-                val r = runCatching {
-                    PdfImport.insertPages(context, store, s.notebooks, s.notebook, s.pageIndex, uri) { done, total ->
-                        busy = tr("Menyisipkan %1\$s… halaman %2\$s dari %3\$s", what, done, total)
+    // Sisipkan halaman dari PDF, PowerPoint, atau Word setelah halaman ini.
+    fun insertDoc(uri: Uri) {
+        if (note == null) return
+        leaveAfterSave {
+            importTask.start(tr("Membaca dokumen…"), work = { say ->
+                com.drawpaint.app.data.cloud.DocImport.open(context, com.drawpaint.app.data.cloud.Cloud.get(context), uri, say).use { doc ->
+                    // Dibaca setelah dokumennya siap: selama itu buku bersama bisa berubah oleh anggota lain.
+                    val s = withContext(Dispatchers.Main) { latestNote } ?: throw kotlinx.coroutines.CancellationException()
+                    val before = s.notebook.pages.size
+                    val (nb, first) = PdfImport.insertPages(context, store, s.notebooks, s.notebook, s.pageIndex, doc.uri) { done, total ->
+                        importTask.progress = done.toFloat() / total
+                        say(tr("Menyisipkan halaman %1\$s dari %2\$s…", done, total))
                     }
+                    Triple(nb, first, nb.pages.size - before)
                 }
-                withContext(Dispatchers.Main) {
-                    busy = null
-                    r.onSuccess { (nb, first) ->
-                        pageRefresh++
-                        toast(context, tr("%1\$s halaman disisipkan", nb.pages.size - s.notebook.pages.size))
-                        s.onNotebook(nb, first)
-                    }.onFailure { toast(context, PdfImport.message(it)) }
-                }
+            }) { (nb, first, added) ->
+                pageRefresh++
+                toast(context, tr("%1\$s halaman disisipkan", added))
+                latestNote?.onNotebook?.invoke(nb, first)
             }
         }
     }
-    val insertPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) insertPdfFrom(uri, "PDF") }
+    val insertPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) insertDoc(uri) }
     val scanInsert = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-        com.drawpaint.app.data.DocScanner.pdf(res.data)?.let { insertPdfFrom(it, "pindaian") }
+        com.drawpaint.app.data.DocScanner.pdf(res.data)?.let { insertDoc(it) }
     }
     fun savePdf(all: Boolean) = buildPdf(all) { f, _ -> pendingPdf = f; createPdf.launch(f.name) }
     fun sharePdf(all: Boolean) = buildPdf(all) { f, _ -> context.startActivity(Exporter.shareFile(context, f, "application/pdf")) }
@@ -1214,7 +1243,7 @@ fun EditorScreen(
     BackHandler {
         when {
             doc.placingImage -> engine?.cancelPlace()
-            doc.transforming -> engine?.cancelTransform()
+            doc.transforming -> { engine?.cancelTransform(); if (tool == Tool.TRANSFORM) tool = Tool.BRUSH }
             doc.filtering -> { engine?.cancelFilter(); panel = null }
             panel != null -> panel = null
             zoomOn -> zoomOn = false
@@ -1291,6 +1320,27 @@ fun EditorScreen(
         }
     }
 
+    // Salin tulisan terpilih supaya bisa ditempel di halaman atau buku lain.
+    fun copySelection(cut: Boolean) {
+        val e = engine ?: return
+        e.copySelected(pxPerMm) { clip ->
+            if (clip == null) { toast(context, tr("Tidak ada tulisan di dalam seleksi")); return@copySelected }
+            InkClipboard.put(clip)
+            if (cut) e.clearSelected()
+            e.deselect()
+            if (tool == Tool.SELECT) { tool = Tool.BRUSH; if (panel == Panel.SELECT) panel = null }
+        }
+    }
+    fun pasteInk() {
+        val e = engine ?: return
+        val clip = InkClipboard.clip ?: return
+        if (doc.placingImage || !doc.ready) return
+        if (!e.beginPaste(clip, pxPerMm)) { toast(context, tr("Tidak bisa menempel di halaman ini: layernya terkunci atau disembunyikan")); return }
+        InkClipboard.dismiss()
+        panel = null
+        if (clip.image == null) tool = Tool.TRANSFORM else { placeName = tr("Tulisan"); placeOpacity = 1f }
+    }
+
     // Brush yang sedang diatur slider cepat, tergantung alat.
     val activeBrush = when (tool) {
         Tool.ERASER -> eraser
@@ -1324,7 +1374,7 @@ fun EditorScreen(
     }
 
     fun action(id: String): Action? = when (id) {
-        "gallery" -> Action("gallery", tr("Rak")) { saveNow { onBack() } }
+        "gallery" -> Action("gallery", tr("Rak")) { leaveAfterSave { onBack() } }
         "share" -> note?.onShare?.let { open -> Action("share", tr("Bagikan")) { saveNow { open() } } }
         "search" -> if (note != null) Action("search", tr("Cari"), selected = showSearch) { saveNow { showSearch = true } } else null
         "totext" -> if (note != null) Action("totext", tr("Ke teks"), selected = toText) {
@@ -1361,6 +1411,8 @@ fun EditorScreen(
             if (splitRef != null) splitRef = null
             else { zoomOn = false; splitRef = SplitView.initial(note.notebook, note.pageIndex) }
         } else null
+        "paste" -> if (InkClipboard.clip != null && !readOnly) Action("paste", tr("Tempel tulisan")) { pasteInk() } else null
+        "focus" -> if (note != null) Action("focus", tr("Timer fokus"), selected = focusState != null) { showFocus = true } else null
         "stickers" -> Action("stickers", tr("Stiker")) {
             if (readOnly) toast(context, tr("Kamu hanya bisa melihat buku ini")) else showStickers = true
         }
@@ -1405,6 +1457,10 @@ fun EditorScreen(
     val menus: @Composable (MenuKind) -> Unit = { kind ->
         when (kind) {
             MenuKind.IMPORT -> DropdownMenu(expanded = importMenu, onDismissRequest = { importMenu = false }) {
+                if (InkClipboard.clip != null && !readOnly) {
+                    DropdownMenuItem(text = { Text(tr("Tempel tulisan yang disalin")) }, onClick = { importMenu = false; pasteInk() })
+                    HorizontalDivider()
+                }
                 DropdownMenuItem(text = { Text(tr("Dari galeri")) }, onClick = { importMenu = false; pickImage(PickTarget.PLACE) })
                 DropdownMenuItem(text = { Text(tr("Dari galeri + potong")) }, onClick = { importMenu = false; pickImage(PickTarget.CROP) })
                 DropdownMenuItem(text = { Text(tr("Beberapa gambar (jadi layer)")) }, onClick = {
@@ -1417,7 +1473,7 @@ fun EditorScreen(
                     cameraUri = uri
                     camera.launch(uri)
                 })
-                DropdownMenuItem(text = { Text(tr("Tempel dari clipboard")) }, onClick = { importMenu = false; importClipboard() })
+                DropdownMenuItem(text = { Text(tr("Tempel gambar dari clipboard")) }, onClick = { importMenu = false; importClipboard() })
                 DropdownMenuItem(text = { Text(tr("Gambar referensi melayang")) }, onClick = { importMenu = false; pickImage(PickTarget.REFERENCE) })
             }
             MenuKind.EXPORT -> DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
@@ -1481,7 +1537,9 @@ fun EditorScreen(
     val selecting = tool == Tool.SELECT && doc.selectionActive && !doc.transforming
     val selectionBar: @Composable (Modifier) -> Unit = { mod ->
         SelectionBar(listOfNotNull(
-            Action("transform", tr("Pindah")) { tool = Tool.TRANSFORM; engine?.beginTransform() },
+            if (readOnly) null else Action("transform", tr("Pindah")) { tool = Tool.TRANSFORM; engine?.beginTransform() },
+            Action("copy", tr("Salin")) { copySelection(cut = false) },
+            if (readOnly) null else Action("cut", tr("Potong")) { copySelection(cut = true) },
             if (noteMode) selectionActions.recolorStrokes?.let { Action("color", tr("Warnai"), colorDot = color, onClick = it) }
             else Action("fill", tr("Isi")) { selectionActions.fillInside() },
             if (noteMode) action("totext") else null,
@@ -1511,7 +1569,7 @@ fun EditorScreen(
     }
     Column(Modifier.fillMaxSize()) {
     EditorTopBar(
-        title = note?.notebook?.name ?: artworkName, backLabel = tr("Kembali ke rak"), onBack = { saveNow { onBack() } }, wide = wideTop,
+        title = note?.notebook?.name ?: artworkName, backLabel = tr("Kembali ke rak"), onBack = { leaveAfterSave { onBack() } }, wide = wideTop,
         pageNav = if (note == null) null else ({
             PageNav(note.pageIndex, note.notebook.pages.size, canAdd = !readOnly,
                 onPrev = { goToPage(note.pageIndex - 1) }, onNext = { goToPage(note.pageIndex + 1) },
@@ -1678,8 +1736,9 @@ fun EditorScreen(
             )
         }
         // Rekaman diputar dengan panel tertutup: kendalinya tetap ada.
-        if (note != null && playback.recordingId != null && panel == null && !doc.placingImage && !doc.transforming) {
-            val recordingHere = recActive?.notebookId == note.notebook.id
+        val recordingHere = note != null && recActive?.notebookId == note.notebook.id
+        val playerShown = note != null && playback.recordingId != null && panel == null && !doc.placingImage && !doc.transforming
+        if (note != null && playerShown) {
             MiniPlayer(
                 playback, playSpeed,
                 onPlay = { note.notebook.recordings.firstOrNull { it.id == playback.recordingId }?.let { playRecording(it) } },
@@ -1701,6 +1760,17 @@ fun EditorScreen(
                     TextButton(onClick = { pendingFront = null }) { Text(tr("Batal")) }
                 }
             }
+        }
+        focusState?.takeIf { note != null && !zoomOn }?.let { f ->
+            // Di layar sempit pil rekaman dan pemutar memenuhi lebar layar, jadi timernya naik ke atasnya.
+            val above = if (expanded) 0.dp else (if (recordingHere) 56.dp else 0.dp) + (if (playerShown) 56.dp else 0.dp)
+            FocusPill(f, Modifier.align(if (expanded && left) Alignment.BottomStart else Alignment.BottomEnd)
+                .padding(start = railStart + splitW + 10.dp, end = railEnd + 10.dp, bottom = (if (expanded) 0.dp else BarHeight) + 10.dp + above)) { showFocus = true }
+        }
+        if (showFocus) FocusDialog { showFocus = false }
+        if (InkClipboard.offered && InkClipboard.clip != null && !readOnly && !zoomOn && !doc.transforming && !doc.placingImage && !selecting) {
+            PasteOffer(onPaste = { pasteInk() }, onClose = { InkClipboard.dismiss() },
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = overviewH + splitH + 68.dp, start = railStart + splitW, end = railEnd))
         }
         if (tapToPlay) {
             Surface(
@@ -1826,7 +1896,7 @@ fun EditorScreen(
                                 onDelete = { deletePages(it) }, onSend = { ids, to, move -> sendPages(ids, to, move) }, onPdf = { ids, share -> pagesPdf(ids, share) },
                             ),
                             onMove = { d -> changeNotebook({ nb -> note.notebooks.movePage(nb, note.pageIndex, d) to note.pageIndex + d }) },
-                            onInsertPdf = if (readOnly) null else ({ insertPdf.launch(arrayOf("application/pdf")) }),
+                            onInsertPdf = if (readOnly) null else ({ insertPdf.launch(com.drawpaint.app.data.cloud.DocImport.MIME) }),
                             onExtendBoard = if (readOnly || !note.paper.size.board) null else ({ right ->
                                 val next = com.drawpaint.app.data.PaperSize.extendBoard(doc.width, doc.height, right)
                                 when {
@@ -1890,6 +1960,7 @@ fun EditorScreen(
                             skipSilence = skipSilence,
                             quietMs = quiet?.let { com.drawpaint.app.data.Silence.total(it) },
                             onSkipSilence = { changeSkipSilence(it) },
+                            onImport = if (readOnly) null else ({ audioPicker.launch(com.drawpaint.app.data.AudioImport.MIME) }),
                             onDelete = { r ->
                                 if (playback.recordingId == r.id) closePlayer()
                                 changeNotebook({ nb -> note.notebooks.deleteRecording(nb, r.id) to note.pageIndex }, saveFirst = false)
@@ -2039,6 +2110,7 @@ fun EditorScreen(
             }
         }
 
+        ImportDialog(importTask)
         busy?.let { msg ->
             Surface(Modifier.align(Alignment.Center), color = Color(0xE6000000), shape = RoundedCornerShape(12.dp)) {
                 Text(msg, color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp))

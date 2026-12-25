@@ -10,6 +10,7 @@ Route::get('/', fn () => view('home'));
 Route::get('/privasi', fn () => view('privacy', [
     'contact' => config('collab.privacy_contact'),
     'trashDays' => config('collab.trash_days'),
+    'convertHours' => config('collab.convert.keep_hours'),
 ]))->name('privacy');
 Route::redirect('/privacy', '/privasi', 301);
 

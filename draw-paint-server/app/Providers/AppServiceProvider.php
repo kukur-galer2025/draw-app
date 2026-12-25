@@ -2,10 +2,12 @@
 
 namespace App\Providers;
 
+use App\Models\User;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -36,7 +38,12 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('password', fn (Request $r) => Limit::perMinute(6)->by('pw:'.$key($r)));
         RateLimiter::for('invite-preview', fn (Request $r) => Limit::perMinute(30)->by('inv:'.$r->ip()));
 
-        ResetPassword::createUrlUsing(fn ($user, string $token) => config('collab.public_url')
-            .'/reset-password/'.$token.'?email='.urlencode($user->email));
+        ResetPassword::toMailUsing(fn (User $user, string $token) => (new MailMessage)
+            ->subject('Atur ulang kata sandi Draw Paint')
+            ->action('Buat kata sandi baru', config('collab.public_url').'/reset-password/'.$token.'?email='.urlencode($user->email))
+            ->view(['mail.reset-password', 'mail.reset-password-text'], [
+                'name' => $user->name,
+                'minutes' => config('auth.passwords.'.config('auth.defaults.passwords').'.expire'),
+            ]));
     }
 }

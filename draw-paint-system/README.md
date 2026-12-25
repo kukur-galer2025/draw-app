@@ -1,4 +1,4 @@
-# Draw Paint System — v0.9 (melukis + buku catatan + cloud)
+# Draw Paint System — v0.10 (melukis + buku catatan + cloud)
 
 Aplikasi melukis dan mencatat native untuk HP dan tablet Android 10 ke atas (prosesor ARM). Tata letaknya menyesuaikan ukuran layar; pen tidak wajib.
 
@@ -53,7 +53,7 @@ Fitur lain: seleksi (kotak, elips, lasso, tongkat ajaib, kuas; tambah/kurangi/ir
 | 5 | Stabilo lembut | Ada | Layer Stabilo (multiply) di bawah tinta: warna lembut, tulisan tetap tajam. 6 warna pastel |
 | 6 | Teks dengan banyak font | Ada | ±1.500 Google Fonts (Tinos = ukuran sama dengan Times New Roman, Arimo = Arial, dll.), impor .ttf/.otf sendiri; ukuran dalam pt, B/I/U, rata kiri/tengah/kanan |
 | 7 | PDF, print, GoodNotes | Ada / sebagian | Simpan & bagikan PDF semua halaman atau halaman ini; print lewat layanan print Android. PDF hasil ekspor bisa dicari dan teksnya bisa disalin (teks asli PDF impor + tulisan tangan yang sudah dikenali). Format .goodnotes tertutup, jadi dikirim sebagai PDF (GoodNotes bisa membuka dan mencoret PDF, tapi goresan sudah jadi gambar) |
-| 8 | Kolaborasi lewat link | Ada (server belum dipasang) | Lihat bagian "Kolaborasi & sinkron cloud" di bawah |
+| 8 | Kolaborasi lewat link | Ada (server: `draw.amania.id`) | Lihat bagian "Kolaborasi & sinkron cloud" di bawah |
 | 9 | Rekam suara sambil mencatat | Ada | Rekam (tetap jalan saat layar terkunci), tulisan tersambung ke waktu rekaman, "Ketuk tulisan untuk memutar". Saat rekaman diputar, tulisan yang sedang dibuat pada detik itu disorot dan halaman ikut berpindah. Di buku bersama, rekaman ikut tersinkron ke anggota lain, termasuk saat masih merekam |
 | 10 | Zoom untuk menulis | Ada | Jendela zoom: pratinjau halaman di atas, tulis besar di bawah, geser otomatis dan baris baru |
 
@@ -185,6 +185,18 @@ Penghapus menghapus Tinta; aktifkan "Hapus stabilo" di panel penghapus untuk men
 
 **Ganti kata sandi:** rak → ikon akun → Ganti kata sandi. Perangkat lain otomatis keluar.
 
+### Fitur v0.10
+
+**Salin dan tempel tulisan:** pilih tulisan dengan Seleksi → Salin atau Potong, buka halaman atau buku lain, lalu Tempel (tawaran di atas kanvas, atau Lainnya → Tempel tulisan). Stabilo ikut. Ukurannya di kertas tetap sama walau resolusi atau ukuran halamannya berbeda, dan tetap tinta vektor. Isi layer biasa (karya, halaman lama) ditempel sebagai gambar.
+
+**Impor audio:** panel Rekam → Impor audio…, atau bagikan pesan suara/rekaman dari WhatsApp dan aplikasi lain ke Draw Paint, lalu pilih bukunya. Menerima MP3, M4A/AAC, OGG/Opus, WAV, dan format lain yang bisa dibaca Android. Hasilnya sama seperti rekaman sendiri: bisa diputar, ditranskrip, dan ikut tersinkron.
+
+**Impor PowerPoint dan Word:** PPTX, PPT, DOCX, DOC, ODP, dan ODT lewat jalur yang sama dengan impor PDF (rak → Baru, "Buka dengan", bagikan, atau Halaman → + Sisipkan). Server mengubahnya ke PDF, jadi perlu masuk akun dan internet; dokumennya dihapus dari server begitu selesai. Animasi slide tidak ikut, dan font yang tidak ada di server diganti yang mirip.
+
+**Timer fokus:** Hari ini atau Lainnya → Timer fokus. Sesi 25 menit (bisa 15, 45, atau 60), lalu istirahat 5 menit (10 menit setelah sesi 45 dan 60); sisa waktunya tampil di kanvas dan di notifikasi, dan tetap berjalan saat aplikasi ditutup. Menit fokus masuk statistik belajar, juga kalau dihentikan lebih awal.
+
+**Lupa sandi:** rak → ikon akun → Lupa sandi mengirim tautan ke email (server perlu SMTP, lihat README server).
+
 ### Tata letak antarmuka
 
 - **Rak:** tab Catatan dan Karya, satu tombol **Baru**, dan menu ⋮ di tiap kartu (isinya sama dengan tahan lama). Cari, urutkan, dan filter baru muncul kalau bukunya lebih dari 4 atau sudah diberi folder/tag/favorit.
@@ -247,6 +259,9 @@ Cara kerja singkat: pen, pensil, stabilo, dan penghapus dikirim sebagai data gor
 - Menyalin atau memindah halaman tidak membawa rekaman suaranya. Halaman yang punya goresan teman yang belum dimuat harus dibuka dulu sekali.
 - Kartu di buku yang terkunci tidak muncul di "Hari ini".
 - PDF hasil ekspor menampilkan isi halaman tanpa selotip, jadi jawaban yang ditutup ikut terlihat.
+- Tulisan yang disalin hilang saat aplikasi ditutup, dan tidak bisa ditempel di aplikasi lain.
+- Impor audio menyimpan suara sebagai AAC mono; rekaman yang diimpor tidak tersambung ke tulisan karena tidak ada catatan waktunya.
+- Impor PowerPoint/Word hanya tersedia kalau layanan konversinya dipasang di server (lihat README server); tanpa itu aplikasi hanya menerima PDF.
 - Selotip dan tab tersinkron dengan aturan "yang terbaru menang" per buku/akun: mengubahnya di dua perangkat sekaligus membuat salah satu perubahan hilang. Buku yang sedang dibuka baru mengirim selotipnya setelah ditutup.
 - Beberapa merek tablet (termasuk Xiaomi/POCO) bisa menunda alarm aplikasi yang dibatasi baterainya. Kalau pengingat jadwal tidak muncul, atur Penghemat baterai aplikasi ke "Tanpa batasan".
 
@@ -279,7 +294,7 @@ Toolchain: AGP 9.5.0, Gradle 9.6.0, Kotlin 2.5.0, compileSdk/targetSdk 37, minSd
 |---|---|---|---|
 | Nama, alamat email, ID pengguna | Ya, opsional (hanya kalau membuat akun cloud) | Tidak | Fungsi aplikasi, pengelolaan akun |
 | Rekaman suara | Ya, opsional (hanya buku yang disinkron) | Tidak* | Fungsi aplikasi |
-| Foto/file (halaman, gambar, PDF) | Ya, opsional (hanya buku yang disinkron) | Tidak | Fungsi aplikasi |
+| Foto/file (halaman, gambar, PDF, dokumen PowerPoint/Word yang diimpor) | Ya, opsional (buku yang disinkron; dokumen impor dihapus setelah diubah ke PDF) | Tidak | Fungsi aplikasi |
 | Konten buatan pengguna lain (komentar, transkrip, teks halaman) | Ya, opsional | Tidak | Fungsi aplikasi |
 | Log crash | Tidak otomatis (pengguna mengirim sendiri lewat email/bagikan) | Tidak | — |
 | Lokasi, kontak, keuangan, riwayat browsing | Tidak | Tidak | — |
@@ -330,6 +345,12 @@ Toolchain: AGP 9.5.0, Gradle 9.6.0, Kotlin 2.5.0, compileSdk/targetSdk 37, minSd
 40. Dua akun di dua perangkat: sebut @nama di komentar, tutup aplikasi penerima, lalu tunggu notifikasinya (15 menit atau lebih) dan ketuk.
 41. Nyalakan "Lewati bagian hening" pada rekaman kuliah sungguhan: ujung kalimat tidak boleh terpotong.
 42. Tambah halaman di buku cloud, tulis, langsung tutup bukunya; halamannya harus muncul di penampil web dalam setengah menit.
+43. Salin rumus berisi tulisan dan stabilo, tempel di buku lain yang kertasnya berbeda, putar 90° dan ubah ukurannya; tebal stabilonya harus sama dengan pratinjaunya.
+44. Bagikan pesan suara WhatsApp dan rekaman 1–2 jam ke Draw Paint, pilih buku, putar, lalu buat transkripnya.
+45. Impor PPTX dan DOCX sungguhan dari dosen lewat rak dan lewat "Buka dengan": urutan halaman, gambar, dan tabelnya harus benar. Coba juga tombol Batal di tengah proses.
+46. Mulai timer fokus 25 menit, kunci layar, dan buka aplikasi lain: notifikasinya harus muncul tepat waktu dan menitnya tercatat di Hari ini.
+47. Mulai merekam saat halaman di-zoom: posisi halaman tidak boleh berubah dan layar tidak boleh berkedip.
+48. Rak → ikon akun → Lupa sandi: emailnya sampai (cek juga folder spam), tautannya membuka halaman ganti sandi, dan sandi barunya bisa dipakai.
 
 ## Mengukur jeda (gerbang M0)
 
@@ -347,6 +368,7 @@ app/src/main/java/com/drawpaint/app/
 ├── MainActivity.kt, DrawPaintApp.kt
 ├── RecordingService.kt      Rekam suara (foreground service mikrofon)
 ├── ClassReminders.kt        Alarm + notifikasi jadwal kuliah, receiver boot/jam berubah
+├── FocusTimer.kt            Timer fokus: alarm, notifikasi, tetap jalan saat aplikasi ditutup
 ├── data/
 │   ├── ArtworkStore.kt      Karya di disk: tile 256 px, mask, vektor, versi, frame timelapse
 │   ├── AppSettings.kt       Preferensi, profil tekanan, toolbar, workspace, palet, brush kustom
@@ -363,6 +385,10 @@ app/src/main/java/com/drawpaint/app/
 │   ├── Today.kt             Ringkasan "Hari ini"
 │   ├── StudyStats.kt        Statistik belajar per perangkat
 │   ├── Silence.kt           Bagian hening di rekaman
+│   ├── Focus.kt             Aturan timer fokus
+│   ├── AudioPcm.kt, AudioImport.kt  File audio apa pun → PCM → rekaman AAC
+│   ├── SaveQueue.kt         Simpanan halaman berurutan, tidak saling menimpa
+│   ├── cloud/DocImport.kt   PowerPoint/Word → PDF lewat server
 │   ├── QuickNote.kt         Halaman catatan cepat
 │   ├── AppUpdate.kt         Cek versi baru
 │   ├── PageTemplates.kt     Template kertas buatan sendiri
@@ -380,6 +406,7 @@ app/src/main/java/com/drawpaint/app/
 │   ├── Document.kt          Layer, grup, mask, adjustment, goresan vektor, undo
 │   ├── CanvasSurfaceView.kt Mencegah thread GL macet saat ukuran layar berubah cepat (Android 14+)
 │   ├── SharpZoom.kt         Zoom tajam dan proyeksi layar
+│   ├── InkClip.kt           Tulisan yang disalin (ukuran tetap dalam mm)
 │   ├── Selection.kt         Mask seleksi, flood fill dengan tutup celah
 │   ├── Guides.kt            Stabilizer, simetri, pola, perspektif, QuickShape
 │   └── ImageLoader.kt
@@ -394,6 +421,10 @@ app/src/main/java/com/drawpaint/app/
     ├── TrashUi.kt, TodayUi.kt  Layar Sampah dan Hari ini
     ├── AlertsUi.kt, MentionField.kt, StudyStatsUi.kt  Notifikasi, saran @nama, statistik
     ├── PageSelectUi.kt      Pilih banyak halaman
+    ├── InkPaste.kt          Papan klip tulisan dan tawaran Tempel
+    ├── ImportUi.kt          Kemajuan impor dokumen, pilih buku untuk audio
+    ├── FocusUi.kt           Timer fokus di Hari ini, dialog, dan kanvas
+    ├── SteadyInsets.kt      Isi layar tidak bergeser saat bilah sistem muncul sebentar
     ├── PlaybackUi.kt        Kontrol putar rekaman dan pemutar kecil
     ├── MomentUi.kt, ExamUi.kt  Tanda ★ rekaman, tanggal ujian
     ├── GalleryScreen.kt     Galeri, impor PSD/ORA, pulihkan cadangan

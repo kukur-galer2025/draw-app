@@ -89,6 +89,17 @@ return [
         'url_minutes' => 30,
     ],
 
+    /*
+    | PowerPoint and Word to PDF. The address of the sandboxed LibreOffice service, e.g.
+    | unix:///run/drawpaint-konversi.sock. Empty = the feature is off.
+    */
+    'convert' => [
+        'address' => env('COLLAB_CONVERT_ADDRESS', ''),
+        'max_mb' => (int) env('COLLAB_CONVERT_MAX_MB', 100),
+        'timeout' => (int) env('COLLAB_CONVERT_TIMEOUT', 180),
+        'keep_hours' => 6,
+    ],
+
     'invites' => [
         'default_days' => 7,
         'max_days' => 365,

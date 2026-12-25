@@ -144,7 +144,7 @@ object PageArchive {
     /** Ikut dikirim: log goresan dan indeks teks supaya tulisan kolaborator bisa dicari. */
     private val KEEP = setOf("meta.json", "thumb.png", "strokes.bin", "text.json", PdfText.FILE)
 
-    fun zip(store: ArtworkStore, pageId: String, out: File) {
+    fun zip(store: ArtworkStore, pageId: String, out: File) = store.reading(pageId) {
         val base = store.dir(pageId)
         ZipOutputStream(out.outputStream().buffered()).use { zip ->
             base.walkTopDown().filter { it.isFile }.forEach { f ->
@@ -176,15 +176,17 @@ object PageArchive {
                 }
             }
             require(File(staging, "meta.json").exists()) { "Snapshot rusak" }
-            val oldName = runCatching { store.meta(pageId).name }.getOrNull()
-            base.mkdirs()
-            File(base, "layers").deleteRecursively()
-            File(staging, "layers").takeIf { it.exists() }?.renameTo(File(base, "layers"))
-            listOf("meta.json", "thumb.png", "strokes.bin", "text.json", PdfText.FILE).forEach { n ->
-                val src = File(staging, n)
-                if (src.exists()) { File(base, n).delete(); src.renameTo(File(base, n)) }
+            store.writing(pageId) {
+                val oldName = runCatching { store.meta(pageId).name }.getOrNull()
+                base.mkdirs()
+                File(base, "layers").deleteRecursively()
+                File(staging, "layers").takeIf { it.exists() }?.renameTo(File(base, "layers"))
+                listOf("meta.json", "thumb.png", "strokes.bin", "text.json", PdfText.FILE).forEach { n ->
+                    val src = File(staging, n)
+                    if (src.exists()) { File(base, n).delete(); src.renameTo(File(base, n)) }
+                }
+                if (oldName != null) store.rename(pageId, oldName)
             }
-            if (oldName != null) store.rename(pageId, oldName)
         } finally {
             staging.deleteRecursively()
         }

@@ -6,6 +6,7 @@ use App\Collab\Purger;
 use App\Collab\Realtime;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
+use App\Models\Conversion;
 use App\Models\PaperTemplate;
 use App\Models\User;
 use Illuminate\Auth\Events\PasswordReset;
@@ -191,6 +192,7 @@ class AuthController extends Controller
             app(Purger::class)->purge($notebook);
         }
         Storage::disk(config('collab.assets.disk'))->deleteDirectory(PaperTemplate::folderFor($user));
+        Conversion::where('user_id', $user->id)->get()->each->delete();
         $user->tokens()->delete();
         $user->delete();
 
@@ -200,8 +202,9 @@ class AuthController extends Controller
     public function forgotPassword(Request $request): JsonResponse
     {
         $request->validate(['email' => ['required', 'email']]);
-        // Same answer whether or not the address exists.
-        Password::sendResetLink(['email' => Str::lower($request->string('email'))]);
+        // Same answer, equally fast, whether or not the address exists: the mail goes out after the response.
+        $email = Str::lower($request->string('email'));
+        defer(fn () => Password::sendResetLink(['email' => $email]));
 
         return response()->json(['message' => 'Kalau email terdaftar, tautan reset sudah dikirim.']);
     }

@@ -1,0 +1,32 @@
+# Dibuat dari deploy/cloudpanel/konversi. Dokumen datang dari orang lain, jadi LibreOffice dikurung:
+# user sementara, tanpa jaringan, tidak bisa melihat /home (situs dan .env), memori dan waktunya dibatasi.
+[Unit]
+Description=Draw Paint: konversi PowerPoint dan Word
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/lib/drawpaint-konversi/ubah.sh
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+DynamicUser=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=1200M
+TasksMax=256
+CPUQuota=100%
+Nice=10
+LimitFSIZE=1G
+LimitCORE=0
+RuntimeMaxSec=170

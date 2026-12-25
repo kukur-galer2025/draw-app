@@ -8,7 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
-/** Study statistics of the signed-in user, kept per device and added up by the app. */
+/** Study statistics of the signed-in user, kept per device and added up by the app: [reviewed, remembered, focus minutes?]. */
 class StudyDaysController extends Controller
 {
     public const MAX_DAYS = 400;
@@ -29,12 +29,13 @@ class StudyDaysController extends Controller
         ]);
         $days = [];
         foreach ($data['days'] as $day => $n) {
-            $valid = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $day) && is_array($n) && count($n) === 2
-                && is_int($n[0] ?? null) && is_int($n[1] ?? null) && $n[1] >= 0 && $n[0] >= $n[1] && $n[0] <= 100000;
+            $valid = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $day) && is_array($n) && in_array(count($n), [2, 3], true)
+                && is_int($n[0] ?? null) && is_int($n[1] ?? null) && $n[1] >= 0 && $n[0] >= $n[1] && $n[0] <= 100000
+                && is_int($n[2] ?? 0) && ($n[2] ?? 0) >= 0 && ($n[2] ?? 0) <= 1440;
             if (! $valid) {
                 throw ValidationException::withMessages(['days' => 'Statistik belajar tidak valid.']);
             }
-            $days[$day] = [$n[0], $n[1]];
+            $days[$day] = array_values($n);
         }
 
         $user = $request->user();

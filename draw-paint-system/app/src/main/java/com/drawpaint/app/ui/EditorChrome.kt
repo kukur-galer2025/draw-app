@@ -79,8 +79,8 @@ internal object ToolLayout {
     fun groups(): List<Pair<String, List<String>>> = listOf(
         tr("Alat") to listOf("pen", "pencil", "brushpen", "highlighter", "brush", "eraser", "color", "select", "shape", "text", "transform",
             "eyedropper", "smudge", "blur", "fill", "gradient", "liquify", "vector", "guides", "adjust", "layers"),
-        tr("Sisipkan") to listOf("image", "stickers", "import", "reference"),
-        tr("Belajar") to listOf("record", "cards", "tape", "totext", "search"),
+        tr("Sisipkan") to listOf("paste", "image", "stickers", "import", "reference"),
+        tr("Belajar") to listOf("record", "cards", "tape", "focus", "totext", "search"),
         tr("Tampilan halaman") to listOf("pages", "zoombox", "split"),
         tr("Bagikan & simpan") to listOf("share", "comments", "export", "settings"),
     )

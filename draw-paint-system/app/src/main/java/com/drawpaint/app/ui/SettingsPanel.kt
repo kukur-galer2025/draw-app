@@ -71,7 +71,7 @@ val ACTION_LABELS = mapOf(
     "pen" to tr("Pulpen"), "pencil" to tr("Pensil"), "brushpen" to "Brush pen", "highlighter" to tr("Stabilo"), "image" to tr("Gambar"),
     "zoombox" to tr("Zoom tulis"), "record" to tr("Rekam"), "pages" to tr("Semua halaman"),
     "search" to tr("Cari tulisan"), "totext" to tr("Ke teks"), "share" to tr("Bagikan"), "comments" to tr("Komentar"), "stickers" to tr("Stiker"), "tape" to tr("Selotip"),
-    "cards" to tr("Kartu"), "split" to tr("Berdampingan"),
+    "cards" to tr("Kartu"), "split" to tr("Berdampingan"), "paste" to tr("Tempel tulisan"), "focus" to tr("Timer fokus"),
 )
 
 @OptIn(ExperimentalLayoutApi::class)

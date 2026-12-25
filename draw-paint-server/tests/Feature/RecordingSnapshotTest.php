@@ -76,8 +76,8 @@ class RecordingSnapshotTest extends TestCase
         $nb = $this->notebookOf($owner);
         $this->share($nb, $viewer, Role::Viewer);
         $base = "/api/v1/notebooks/{$nb->id}/recordings";
-        $first = $this->asset($nb, 'audio', random_bytes(2048), 'seg0.aac');
-        $second = $this->asset($nb, 'audio', random_bytes(2048), 'seg1.aac');
+        $first = $this->asset($nb, 'audio', "\xFF\xF1\x50\x80".random_bytes(2044), 'seg0.aac');
+        $second = $this->asset($nb, 'audio', "\xFF\xF1\x50\x80".random_bytes(2044), 'seg1.aac');
         $image = $this->asset($nb, 'image', $this->pngBytes(4), 'i.png');
 
         $rec = $this->as($owner)->postJson($base, ['title' => 'Kuliah langsung', 'client_ref' => 'live-1'])->assertCreated()->json('data.id');

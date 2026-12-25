@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +98,9 @@ fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Noteb
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = ZonedDateTime.now() } }
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    val stats by produceState<com.drawpaint.app.data.StudySummary?>(null, version, now.toLocalDate()) {
+    // Sesi fokus yang selesai menambah menit hari ini.
+    val focusing = com.drawpaint.app.FocusTimer.state.collectAsState().value?.phase
+    val stats by produceState<com.drawpaint.app.data.StudySummary?>(null, version, now.toLocalDate(), focusing) {
         value = withContext(Dispatchers.IO) { runCatching { com.drawpaint.app.data.StudyStats.of(context).summary(now.toLocalDate()) }.getOrNull() }
     }
 
@@ -142,13 +145,14 @@ fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Noteb
                     }
                     if (t.exams.isEmpty()) Hint(tr("Belum ada ujian. Tambahkan lewat menu ⋮ di kartu buku → Tanggal ujian."))
                 }
+                Section(tr("Timer fokus")) { FocusCard() }
                 Section(tr("Kartu hafalan")) {
                     if (t.decks.isEmpty()) Hint(tr("Tidak ada kartu yang perlu diulang sekarang."))
                     if (t.decks.size > 1) Button(onClick = { study(t, null) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = AccentFill, contentColor = OnAccent)) { Text(tr("Ulang semua (%1\$s kartu)", t.dueCount), fontSize = 15.sp) }
                     t.decks.forEach { d -> TodayRow("cards", d.book.name, tr("%1\$s kartu perlu diulang", d.due.size), action = tr("Latihan")) { study(t, d.book) } }
                 }
-                stats?.takeIf { it.total > 0 }?.let { s -> Section(tr("Statistik belajar")) { StudyStatsCard(s) } }
+                stats?.takeIf { it.best > 0 }?.let { s -> Section(tr("Statistik belajar")) { StudyStatsCard(s) } }
                 t.last?.let { nb ->
                     Section(tr("Lanjutkan")) { TodayRow("book", name(nb), tr("%1\$s halaman", nb.pages.size)) { onOpen(nb) } }
                 }

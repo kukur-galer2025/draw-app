@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Collab\AppRelease;
+use App\Collab\OfficeConverter;
 use App\Http\Controllers\Controller;
+use App\Models\Conversion;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +43,8 @@ class MetaController extends Controller
             // Latest Android app on /unduh, or null when none is published there.
             'app' => ($release = AppRelease::current()) ? $release + ['url' => route('download')] : null,
             'op_types' => config('collab.ops.types'),
+            // PowerPoint and Word import, or null when this server cannot convert them.
+            'convert' => OfficeConverter::enabled() ? ['extensions' => Conversion::EXTENSIONS, 'max_mb' => config('collab.convert.max_mb')] : null,
             'google_login' => (bool) config('collab.google.client_ids'),
             'server_time' => now()->toIso8601String(),
         ]);

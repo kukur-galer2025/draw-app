@@ -7,9 +7,10 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
-/** Kartu yang diulang pada satu hari dan berapa yang masih diingat. */
-data class StudyDay(val reviewed: Int, val remembered: Int) {
-    operator fun plus(o: StudyDay) = StudyDay(reviewed + o.reviewed, remembered + o.remembered)
+/** Kartu yang diulang pada satu hari, berapa yang masih diingat, dan menit fokus dari timer. */
+data class StudyDay(val reviewed: Int, val remembered: Int, val focus: Int = 0) {
+    operator fun plus(o: StudyDay) = StudyDay(reviewed + o.reviewed, remembered + o.remembered, focus + o.focus)
+    val studied get() = reviewed > 0 || focus > 0
 }
 
 /** Ringkasan untuk layar "Hari ini". */
@@ -23,11 +24,11 @@ data class StudySummary(
     val month: StudyDay,
     val total: Int,
 ) {
-    val studiedToday get() = today.reviewed > 0
+    val studiedToday get() = today.studied
 }
 
 /**
- * Jumlah kartu hafalan yang diulang per hari. Tiap perangkat hanya menambah hitungannya sendiri, dan hitungan semua
+ * Jumlah kartu hafalan yang diulang dan menit fokus per hari. Tiap perangkat hanya menambah hitungannya sendiri, dan hitungan semua
  * perangkat dijumlahkan saat ditampilkan, jadi belajar di HP dan tablet pada hari yang sama tidak saling menimpa.
  */
 class StudyStats(private val file: File) {
@@ -52,10 +53,15 @@ class StudyStats(private val file: File) {
     }
 
     /** Satu kartu selesai dinilai. */
-    fun record(remembered: Boolean, day: LocalDate = LocalDate.now()) = synchronized(LOCK) {
+    fun record(remembered: Boolean, day: LocalDate = LocalDate.now()) = add(StudyDay(1, if (remembered) 1 else 0), day)
+
+    /** Menit dari sesi fokus yang selesai atau dihentikan. */
+    fun recordFocus(minutes: Int, day: LocalDate = LocalDate.now()) = add(StudyDay(0, 0, minutes), day)
+
+    private fun add(more: StudyDay, day: LocalDate) = synchronized(LOCK) {
         val d = load()
         val key = day.toString()
-        val now = (d.own[key] ?: StudyDay(0, 0)) + StudyDay(1, if (remembered) 1 else 0)
+        val now = ((d.own[key] ?: StudyDay(0, 0)) + more).let { it.copy(focus = it.focus.coerceAtMost(MINUTES_PER_DAY)) }
         save(Data(d.device, (d.own + (key to now)).toSortedMap().entries.toList().takeLast(MAX_DAYS).associate { it.key to it.value }, d.others, d.user))
     }
 
@@ -84,6 +90,7 @@ class StudyStats(private val file: File) {
         private val LOCK = Any()
         private const val PATH = "/api/v1/me/study-days"
         const val MAX_DAYS = 400
+        private const val MINUTES_PER_DAY = 1440
 
         fun of(context: android.content.Context) = StudyStats(File(context.filesDir, "study_days.json"))
 
@@ -91,11 +98,16 @@ class StudyStats(private val file: File) {
             o ?: return emptyMap()
             return o.keys().asSequence().mapNotNull { k ->
                 val a = o.optJSONArray(k) ?: return@mapNotNull null
-                if (runCatching { LocalDate.parse(k) }.isFailure || a.optInt(0) <= 0) null else k to StudyDay(a.optInt(0), a.optInt(1).coerceIn(0, a.optInt(0)))
+                val cards = a.optInt(0).coerceAtLeast(0)
+                StudyDay(cards, a.optInt(1).coerceIn(0, cards), a.optInt(2).coerceAtLeast(0))
+                    .takeIf { it.studied && runCatching { LocalDate.parse(k) }.isSuccess }?.let { k to it }
             }.toMap()
         }
 
-        private fun daysJson(days: Map<String, StudyDay>) = JSONObject().apply { days.forEach { (k, v) -> put(k, JSONArray().put(v.reviewed).put(v.remembered)) } }
+        private fun daysJson(days: Map<String, StudyDay>) = JSONObject().apply {
+            // Angka ketiga hanya bila ada, supaya server lama tetap menerima hari tanpa sesi fokus.
+            days.forEach { (k, v) -> put(k, JSONArray().put(v.reviewed).put(v.remembered).apply { if (v.focus > 0) put(v.focus) }) }
+        }
 
         fun summarize(devices: List<Map<String, StudyDay>>, today: LocalDate): StudySummary {
             val all = HashMap<LocalDate, StudyDay>()

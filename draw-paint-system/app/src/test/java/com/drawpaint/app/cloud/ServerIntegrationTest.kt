@@ -28,6 +28,8 @@ import com.drawpaint.app.data.cloud.TabSync
 import com.drawpaint.app.data.cloud.CloudSync
 import com.drawpaint.app.data.cloud.CloudUser
 import com.drawpaint.app.data.cloud.Comments
+import com.drawpaint.app.data.cloud.DocImport
+import com.drawpaint.app.data.cloud.DocImportException
 import com.drawpaint.app.data.cloud.NoteComment
 import com.drawpaint.app.data.cloud.RealtimeClient
 import com.drawpaint.app.data.cloud.StrokeCodec
@@ -450,6 +452,9 @@ class ServerIntegrationTest {
         assertEquals(StudyDay(3, 2), StudyStats(hp).summary().today); assertEquals(StudyDay(3, 2), StudyStats(tablet).summary().today)
         StudyStats(hp).sync(a.api, uid)
         assertEquals("sinkron ulang tidak menggandakan", 3, StudyStats(hp).summary().total)
+        StudyStats(hp).recordFocus(25); StudyStats(tablet).recordFocus(15)
+        StudyStats(hp).sync(a.api, uid); StudyStats(tablet).sync(a.api, uid); StudyStats(hp).sync(a.api, uid)
+        assertEquals("menit fokus ikut tersinkron", StudyDay(3, 2, 40), StudyStats(hp).summary().today)
         StudyStats(hp).forgetOthers(uid + 1); assertEquals(1, StudyStats(hp).summary().total)
         hp.delete(); tablet.delete()
 
@@ -688,6 +693,32 @@ class ServerIntegrationTest {
         // Buku milik akun yang dihapus hilang juga dari daftar anggota.
         val left = b.api.get("/api/v1/notebooks").getJSONArray("data").objects().map { it.getString("id") }
         assertTrue(nbId !in left)
+    }
+
+    /** Dokumen Word → server (LibreOffice sungguhan) → PDF, lalu tidak ada yang tersisa. Dilewati bila konversi tidak aktif. */
+    @Test fun officeDocumentBecomesPdf() = runBlocking<Unit> {
+        val a = newUser("Dokumen Sinta")
+        assumeTrue(a.api.get("/api/v1/config").optJSONObject("convert") != null)
+        val doc = File.createTempFile("laporan", ".docx"); val pdf = File.createTempFile("laporan", ".pdf")
+        try {
+            ZipOutputStream(doc.outputStream()).use { z ->
+                fun add(name: String, text: String) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
+                add("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>""")
+                add("_rels/.rels", """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>""")
+                add("word/document.xml", """<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Halo dari tes</w:t></w:r></w:p></w:body></w:document>""")
+                // Lebih besar dari satu potongan unggahan.
+                z.putNextEntry(ZipEntry("customXml/isi.bin")); z.write(java.util.Random(1).let { r -> ByteArray(5 * 1024 * 1024).also(r::nextBytes) }); z.closeEntry()
+            }
+            val said = ArrayList<String>()
+            DocImport.convert(a.api, doc, "docx", pdf) { said += it }
+            assertTrue(pdf.readBytes().let { String(it, 0, 5) == "%PDF-" && it.size > 1000 })
+            assertTrue(said.toString(), said.count { it.startsWith("Mengirim") } == 2)
+
+            doc.writeText("ini bukan dokumen Word")
+            try { DocImport.convert(a.api, doc, "docx", pdf) {}; fail("harus ditolak") } catch (e: DocImportException) { assertTrue(e.message!!, e.message!!.contains("bukan dokumen")) }
+            // Batas 3 dokumen sekaligus tidak tercapai karena yang selesai dan gagal langsung dihapus.
+            repeat(4) { a.api.delete("/api/v1/conversions/" + a.api.post("/api/v1/conversions", JSONObject().put("extension", "pptx").put("size", 10)).getString("id")) }
+        } finally { doc.delete(); pdf.delete() }
     }
 
     @Test fun badLoginAndExpiredSession() = runBlocking {

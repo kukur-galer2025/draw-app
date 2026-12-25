@@ -26,7 +26,11 @@ import com.drawpaint.app.tr
 import java.time.format.TextStyle
 import kotlin.math.roundToInt
 
-/** Hari belajar berturut-turut, tujuh hari terakhir, dan jumlah kartu yang diulang. */
+/** "45 menit" atau "2 jam 5 menit". */
+internal fun focusTime(minutes: Int): String =
+    if (minutes < 60) tr("%1\$s menit", minutes) else tr("%1\$s jam %2\$s menit", minutes / 60, minutes % 60)
+
+/** Hari belajar berturut-turut, tujuh hari terakhir, jumlah kartu yang diulang, dan waktu fokus. */
 @Composable
 internal fun StudyStatsCard(s: StudySummary) {
     Column(
@@ -37,8 +41,11 @@ internal fun StudyStatsCard(s: StudySummary) {
             Text(if (s.streak == 0) tr("Mulai lagi hari ini") else tr("%1\$s hari berturut-turut", s.streak), color = TextPrimary, fontSize = 22.sp, fontFamily = DisplayFont)
             Text(
                 when {
-                    s.studiedToday -> tr("%1\$s kartu diulang hari ini", s.today.reviewed)
-                    s.streak > 0 -> tr("Ulang satu kartu hari ini supaya tidak terputus")
+                    s.studiedToday -> listOfNotNull(
+                        tr("%1\$s kartu diulang", s.today.reviewed).takeIf { s.today.reviewed > 0 },
+                        tr("fokus %1\$s", focusTime(s.today.focus)).takeIf { s.today.focus > 0 },
+                    ).joinToString(" · ", prefix = tr("Hari ini: "))
+                    s.streak > 0 -> tr("Ulang satu kartu atau jalankan satu sesi fokus hari ini supaya tidak terputus")
                     else -> tr("Rekor Anda %1\$s hari berturut-turut", s.best)
                 }, color = TextSecondary, fontSize = 13.sp,
             )
@@ -46,15 +53,16 @@ internal fun StudyStatsCard(s: StudySummary) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             s.week.forEachIndexed { i, (date, day) ->
                 val name = date.dayOfWeek.getDisplayName(TextStyle.SHORT, I18n.locale)
-                val spoken = tr("%1\$s: %2\$s kartu", date.dayOfWeek.getDisplayName(TextStyle.FULL, I18n.locale), day.reviewed)
+                val spoken = tr("%1\$s: %2\$s kartu", date.dayOfWeek.getDisplayName(TextStyle.FULL, I18n.locale), day.reviewed) +
+                    (if (day.focus > 0) ", " + tr("fokus %1\$s", focusTime(day.focus)) else "")
                 Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = spoken }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val shape = RoundedCornerShape(10.dp)
-                    val studied = day.reviewed > 0
+                    val studied = day.studied
                     Box(
                         Modifier.fillMaxWidth().height(36.dp).clip(shape)
                             .then(if (studied) Modifier.background(AccentFill) else Modifier.border(1.dp, ChromeBorder, shape)),
                         contentAlignment = Alignment.Center,
-                    ) { if (studied) Text(if (day.reviewed > 999) "999+" else day.reviewed.toString(), color = OnAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                    ) { if (studied) Text(if (day.reviewed > 999) "999+" else if (day.reviewed == 0) "✓" else day.reviewed.toString(), color = OnAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
                     Text(name, color = if (i == s.week.lastIndex) TextPrimary else TextSecondary, fontSize = 11.sp, maxLines = 1,
                         fontWeight = if (i == s.week.lastIndex) FontWeight.SemiBold else FontWeight.Normal)
                 }
@@ -63,7 +71,8 @@ internal fun StudyStatsCard(s: StudySummary) {
         val percent = if (s.month.reviewed > 0) (s.month.remembered * 100f / s.month.reviewed).roundToInt() else 0
         Text(listOfNotNull(
             tr("30 hari: %1\$s kartu, %2\$s%% diingat", s.month.reviewed, percent).takeIf { s.month.reviewed > 0 },
-            tr("Rekor %1\$s hari", s.best), tr("Total %1\$s kartu", s.total),
+            tr("Fokus 30 hari: %1\$s", focusTime(s.month.focus)).takeIf { s.month.focus > 0 },
+            tr("Rekor %1\$s hari", s.best), tr("Total %1\$s kartu", s.total).takeIf { s.total > 0 },
         ).joinToString(" · "), color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
     }
 }

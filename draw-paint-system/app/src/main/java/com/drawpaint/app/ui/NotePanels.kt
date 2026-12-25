@@ -101,6 +101,8 @@ sealed interface NoteRequest {
     data class Thread(override val bookId: String, val threadId: String) : NoteRequest
     /** Siapkan halaman kosong untuk catatan cepat. */
     data class Blank(override val bookId: String) : NoteRequest
+    /** Masukkan audio kiriman aplikasi lain sebagai rekaman. */
+    data class Audio(override val bookId: String, val uri: android.net.Uri) : NoteRequest
 }
 
 class NoteSession(
@@ -256,7 +258,7 @@ fun PagesPanel(
             if (custom != null && onAddTemplate != null) onAddTemplate(custom) else onAdd(nb.paper.copy(pattern = newPattern))
         }
         if (onSaveTemplate != null) ToolButton(tr("Simpan halaman ini sebagai template…"), Modifier.fillMaxWidth()) { namingTemplate = true }
-        if (onInsertPdf != null) ToolButton(tr("+ Sisipkan halaman dari PDF"), Modifier.fillMaxWidth(), onClick = onInsertPdf)
+        if (onInsertPdf != null) ToolButton(tr("+ Sisipkan PDF, PowerPoint, atau Word"), Modifier.fillMaxWidth(), onClick = onInsertPdf)
         if (onScan != null) ToolButton(tr("📷 Sisipkan pindaian dokumen"), Modifier.fillMaxWidth(), onClick = onScan)
         if (onExtendBoard != null) {
             SubTitle(tr("Papan tulis"))
@@ -379,6 +381,7 @@ fun RecordPanel(
     /** Lama bagian hening di rekaman yang diputar; null = masih dicari. */
     quietMs: Long? = null,
     onSkipSilence: (Boolean) -> Unit = {},
+    onImport: (() -> Unit)? = null,
     transcriptSlot: @Composable (Recording) -> Unit = {},
 ) {
     var deleting by remember { mutableStateOf<Recording?>(null) }
@@ -394,6 +397,10 @@ fun RecordPanel(
             Text(tr("Tulisan yang dibuat sekarang tersambung ke rekaman. Rekaman tetap jalan saat layar terkunci."), color = TextSecondary, fontSize = 11.sp)
         } else {
             ToolButton(tr("● Mulai rekam"), Modifier.fillMaxWidth(), selected = true, onClick = onRecord)
+            if (onImport != null) {
+                ToolButton(tr("Impor audio…"), Modifier.fillMaxWidth(), onClick = onImport)
+                if (recordings.isEmpty()) Text(tr("Rekaman dari HP lain, WhatsApp, atau MP3. Bisa ditranskrip seperti rekaman biasa."), color = TextSecondary, fontSize = 11.sp)
+            }
         }
         SwitchRow(tr("Ketuk tulisan untuk memutar rekamannya"), tapToPlay, onTapToPlay)
         SwitchRow(tr("Saat diputar, sorot tulisan dan ikuti halamannya"), follow, onFollow)

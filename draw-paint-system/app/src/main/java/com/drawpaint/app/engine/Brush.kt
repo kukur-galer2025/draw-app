@@ -2,6 +2,7 @@ package com.drawpaint.app.engine
 
 import com.drawpaint.app.tr
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
@@ -64,6 +65,21 @@ data class BrushSettings(
     }
 
     fun alphaFor(p: Float): Float = if (pressureOpacity) flow * (0.1f + 0.9f * p) else flow
+
+    /**
+     * Brush untuk goresan yang diputar atau dicerminkan: ujung pipihnya ikut, supaya stabilo dan kaligrafi tidak berubah
+     * tebal. [map] mengubah sebuah arah (x, y) di dokumen seperti goresannya.
+     */
+    fun turned(map: (FloatArray) -> Unit): BrushSettings {
+        if (aspect >= 1f && tipId == null) return this
+        val a = Math.toRadians(angle.toDouble())
+        val dir = floatArrayOf(cos(a).toFloat(), sin(a).toFloat())
+        map(dir)
+        // Ujung pipih sama saja setelah diputar 180°, gambar tip tidak.
+        val turn = if (tipId == null) 180.0 else 360.0
+        val deg = Math.toDegrees(atan2(dir[1], dir[0]).toDouble())
+        return copy(angle = ((deg % turn + turn) % turn).toFloat())
+    }
 }
 
 /** IN-05: profil kalibrasi tekanan per pen. */

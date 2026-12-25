@@ -42,7 +42,7 @@ PHP 8.4 di Laragon tidak memuat OPcache sehingga setiap request ±400 ms. Untuk 
 ## Tes
 
 ```bash
-$PHP artisan test                    # 95 tes, SQLite di memori
+$PHP artisan test                    # 125 tes, SQLite di memori
 DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/phpunit   # sama, di MySQL
 ```
 
@@ -50,14 +50,18 @@ DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/
 
 | Metode | Path | Fungsi |
 |---|---|---|
-| GET | `/config` | Info server untuk aplikasi: alamat websocket, key, batas, jenis op, dan `app` = versi aplikasi yang tersedia di `/unduh` (atau null) (publik) |
+| GET | `/config` | Info server untuk aplikasi: alamat websocket, key, batas, jenis op, `app` = versi aplikasi yang tersedia di `/unduh` (atau null), dan `convert` = `{extensions, max_mb}` impor PowerPoint/Word (atau null) (publik) |
 | GET | `/health` | Status database, cache, realtime |
 | POST | `/auth/register`, `/auth/login`, `/auth/google` | Dapat `token` (+ `device_name`) |
 | POST | `/auth/forgot-password`, `/auth/reset-password` | Reset password lewat email |
 | POST | `/auth/logout` | Cabut token perangkat ini |
 | GET/PATCH/DELETE | `/me` | Profil, ubah nama/warna, hapus akun. `open_tabs` (maks 8 id buku) + `open_tabs_updated_at` (ms) = tab buku terbuka, disinkron antar perangkat pengguna; perubahan yang lebih lama diabaikan. Hanya terlihat oleh pengguna itu sendiri |
 | PUT | `/me/password` | Ganti password (perangkat lain ikut keluar) |
-| GET/PUT | `/me/study-days` | Statistik belajar `{device, days:{"2026-12-25":[diulang, diingat]}}`, disimpan per perangkat (maks. 20 perangkat, 400 hari) dan dijumlahkan aplikasi |
+| GET/PUT | `/me/study-days` | Statistik belajar `{device, days:{"2026-12-25":[diulang, diingat, menit fokus]}}` (angka ketiga boleh tidak ada), disimpan per perangkat (maks. 20 perangkat, 400 hari) dan dijumlahkan aplikasi |
+| POST | `/conversions` | PowerPoint/Word → PDF: `{extension, size}` (pptx, ppt, docx, doc, odp, odt; maks. 100 MB, 3 sekaligus) |
+| PUT | `/conversions/{id}/content?offset=N` | Isi file mentah berurutan, maks. 8 MB per potongan. Mengulang potongan aman; potongan terakhir memulai konversi |
+| GET/DELETE | `/conversions/{id}` | `status` (`uploading`, `queued`, `running`, `done`, `failed`), `ahead`, `error` / hapus dokumen dan hasilnya |
+| GET | `/conversions/{id}/pdf` | Hasilnya. Yang tidak dihapus aplikasi dibersihkan server |
 | GET | `/alerts?after=&unread=` | 50 notifikasi komentar terbaru dan jumlah `unread` |
 | POST | `/alerts/read` | Tandai dibaca: `{ids:[...]}`, `{thread_id}`, atau `{all:true}` |
 | GET/DELETE | `/me/sessions[/{id}]` | Perangkat yang login |
@@ -126,7 +130,15 @@ Untuk VPS yang juga dipakai situs lain. Skripnya tidak mengubah Nginx, firewall,
    ```bash
    bash /home/amania-draw/draw-app/draw-paint-server/deploy/cloudpanel/layanan-root.sh
    ```
-7. Isi `PRIVACY_CONTACT` dan `MAIL_*` di `.env`, lalu `php8.4 artisan config:cache`. Tanpa SMTP, email lupa sandi tidak terkirim.
+7. Email lupa sandi lewat Gmail, sebagai user situs. App password diketik di terminal, dicoba, lalu disimpan di `.env`:
+   ```bash
+   bash ~/draw-app/draw-paint-server/deploy/cloudpanel/email.sh
+   ```
+8. Impor PowerPoint dan Word (opsional), sekali sebagai root. Memasang LibreOffice sebagai layanan terkurung: tanpa jaringan, tidak bisa membaca `/home`, memori dan waktu dibatasi, hanya hidup saat ada dokumen. `--hapus` mematikannya lagi:
+   ```bash
+   bash /home/amania-draw/draw-app/draw-paint-server/deploy/cloudpanel/konversi-root.sh
+   ```
+9. Isi `PRIVACY_CONTACT` di `.env`, lalu `php8.4 artisan config:cache`.
 
 Memperbarui: push ke GitHub, lalu jalankan `pasang.sh` lagi. Skrip yang sama mengambil APK dari branch `release` (kalau ada) untuk halaman `/unduh`. Kalau gagal di tengah jalan, versi lama dipasang kembali. Cadangan harian ada di `~/drawpaint-backups` (7 hari).
 
@@ -164,7 +176,7 @@ Kalau pengguna bertambah banyak:
 1. Pindahkan file ke object storage (Cloudflare R2 tidak memungut biaya egress).
 2. Aktifkan `REVERB_SCALING_ENABLED=true` (Redis pub/sub) dan jalankan beberapa proses Reverb, atau beberapa VPS di belakang load balancer.
 3. Pasang ekstensi `uv` (pecl) untuk Reverb di atas ±1.000 koneksi bersamaan.
-4. Set `COLLAB_BROADCAST_NOW=false` supaya broadcast lewat antrean saat beban sangat tinggi.
+4. Set `COLLAB_BROADCAST_NOW=false` supaya broadcast lewat antrean saat beban sangat tinggi. Jalankan worker tersendiri untuk antrean `broadcasts`, karena satu konversi PowerPoint/Word bisa menahan worker `default` sampai tiga menit.
 5. Pisahkan MySQL ke server sendiri atau managed database.
 
 ## Batasan yang diketahui

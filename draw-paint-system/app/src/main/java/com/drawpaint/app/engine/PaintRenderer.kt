@@ -91,7 +91,12 @@ sealed interface Command {
     /** [alsoIds] = layer lain yang isinya di dalam seleksi ikut bergerak (stabilo bersama tinta). */
     class TransformBegin(val layerId: String, val bounds: FloatArray, val useSelection: Boolean, val alsoIds: List<String> = emptyList()) : Command
     class TransformUpdate(val mesh: Mesh) : Command
-    data object TransformCommit : Command
+    /** [moved] menerima goresan yang dipindah atau ditempel, per layer, di posisi barunya (thread GL). */
+    class TransformCommit(val moved: (List<Pair<String, VectorStroke>>) -> Unit = {}) : Command
+    /** Salin isi seleksi dari [layerIds] (layer vektor sebagai goresan, lainnya sebagai gambar). */
+    class CopySelection(val layerIds: List<String>, val callback: (Map<String, List<VectorStroke>>, Bitmap?, FloatArray?) -> Unit) : Command
+    /** Goresan yang ditempel melayang dulu seperti transform; baru masuk ke layernya saat [TransformCommit]. */
+    class PasteBegin(val strokes: Map<String, List<VectorStroke>>, val bounds: FloatArray) : Command
     data object TransformCancel : Command
     class FilterBegin(val layerId: String) : Command
     class FilterUpdate(val type: FilterType, val p: FloatArray) : Command
@@ -248,7 +253,8 @@ class PaintRenderer(
     /** Warna di sekitar kertas (ikut tema terang/gelap). */
     @Volatile var surround = 0xFF1F1F22.toInt()
 
-    private class FloatPart(val layer: Layer, val src: GlLayer, val rest: GlLayer, val preview: GlLayer)
+    /** [added] = goresan yang ditempel dan belum ada di layernya; null = isi layer yang sedang dipindah. */
+    private class FloatPart(val layer: Layer, val src: GlLayer, val rest: GlLayer, val preview: GlLayer, val added: List<VectorStroke>? = null)
     /** Layer yang sedang melayang bersama; kosong = tidak ada transform. */
     private var floats: List<FloatPart> = emptyList()
     private var floatMesh: Mesh? = null
@@ -695,10 +701,10 @@ class PaintRenderer(
             val cmd = commands.poll() ?: break
             val quiet = cmd is Command.DirectStamps || cmd is Command.PlaceUpdate || cmd is Command.Sample ||
                 cmd is Command.TransformUpdate || cmd is Command.FilterUpdate || cmd is Command.Snapshot ||
-                cmd is Command.ReadPixels || cmd is Command.LoadTip
+                cmd is Command.ReadPixels || cmd is Command.LoadTip || cmd is Command.CopySelection
             if (!quiet) changed = true
             if (docW == 0 && cmd !is Command.Open && cmd !is Command.LoadTip) continue
-            if (cmd !is Command.Sample && cmd !is Command.Snapshot && cmd !is Command.ReadPixels &&
+            if (cmd !is Command.Sample && cmd !is Command.Snapshot && cmd !is Command.ReadPixels && cmd !is Command.CopySelection &&
                 cmd !is Command.Save && cmd !is Command.Export && cmd !is Command.LoadTip) compositeDirty = true
             when (cmd) {
                 is Command.Open -> open(cmd.data)
@@ -777,7 +783,9 @@ class PaintRenderer(
                 Command.PlaceCancel -> { placeImage?.release(); placeImage = null }
                 is Command.TransformBegin -> transformBegin(cmd)
                 is Command.TransformUpdate -> { floatMesh = cmd.mesh; floatDirty = true }
-                Command.TransformCommit -> transformCommit()
+                is Command.TransformCommit -> transformCommit(cmd.moved)
+                is Command.CopySelection -> copySelection(cmd)
+                is Command.PasteBegin -> pasteBegin(cmd)
                 Command.TransformCancel -> releaseFloat()
                 is Command.FilterBegin -> filterBegin(cmd.layerId)
                 is Command.FilterUpdate -> filterUpdate(cmd.type, cmd.p)
@@ -1083,6 +1091,11 @@ class PaintRenderer(
         val layer = find(layerId) ?: return
         if (record) undo.push(VectorEdit(layer.id, ArrayList(layer.strokes)))
         else undo.patchVectorSnapshots(layer.id, strokes, emptySet())
+        appendVector(layer, strokes)
+        revision++
+    }
+
+    private fun appendVector(layer: Layer, strokes: List<VectorStroke>) {
         layer.strokes.addAll(strokes)
         layer.gl.bind()
         val keys = HashSet<Long>()
@@ -1093,7 +1106,6 @@ class PaintRenderer(
         GlUtil.normalBlend()
         markDirty(layer, keys, false)
         layer.strokesDirty = true
-        revision++
     }
 
     private fun strokeNear(s: VectorStroke, x: Float, y: Float, radius: Float): Boolean {
@@ -1466,6 +1478,65 @@ class PaintRenderer(
         return FloatPart(layer, src, rest, GlLayer(docW, docH))
     }
 
+    /** Tulisan tempelan digambar di teksturnya sendiri; layernya belum berubah sampai transform diterapkan. */
+    private fun pasteBegin(cmd: Command.PasteBegin) {
+        releaseFloat()
+        floats = cmd.strokes.mapNotNull { (id, list) ->
+            val layer = find(id)?.takeIf { it.type != LayerType.ADJUST } ?: return@mapNotNull null
+            val src = GlLayer(docW, docH)
+            src.bind()
+            for (s in list) drawVector(s)
+            GlUtil.normalBlend()
+            val rest = GlLayer(docW, docH)
+            copyInto(layer.gl.texture, rest)
+            FloatPart(layer, src, rest, GlLayer(docW, docH), added = list)
+        }
+        if (floats.isEmpty()) return
+        System.arraycopy(cmd.bounds, 0, floatBounds, 0, 4)
+        floatMesh = Mesh.identity(cmd.bounds, 1)
+        floatDirty = true
+    }
+
+    private fun copySelection(cmd: Command.CopySelection) {
+        val mask = selMask ?: return cmd.callback(emptyMap(), null, null)
+        val list = cmd.layerIds.mapNotNull { find(it) }.sortedBy { layers.indexOf(it) }
+        val strokes = LinkedHashMap<String, List<VectorStroke>>()
+        for (l in list) if (l.type == LayerType.VECTOR) {
+            l.strokes.filter { strokeInMask(it, mask) }.takeIf { picked -> picked.any { !it.erase } }?.let { strokes[l.name] = it }
+        }
+        InkClip.boundsOf(strokes.values.flatten().filter { !it.erase })?.let { return cmd.callback(strokes, null, it) }
+
+        // Layer piksel: gabungkan isi seleksinya, lalu ambil kotak yang benar-benar berisi.
+        val raster = list.filter { it.type != LayerType.VECTOR && it.type != LayerType.ADJUST }
+        if (raster.isEmpty()) return cmd.callback(emptyMap(), null, null)
+        val tmpL = GlLayer(docW, docH)
+        tmpL.bind()
+        GlUtil.normalBlend()
+        for (l in raster) {
+            maskedShader.use(canvasMvp).tex("u_src", 0, l.gl.texture).tex("u_mask", 1, selTex).f("u_alpha", l.opacity).f("u_invert", 0f)
+            maskedShader.drawDoc(docW, docH)
+        }
+        val b = SelectionOps.bounds(mask, docW, docH)
+        if (b == null) { tmpL.release(); return cmd.callback(emptyMap(), null, null) }
+        val w = (b[2] - b[0]).coerceIn(1, docW - b[0]); val h = (b[3] - b[1]).coerceIn(1, docH - b[1])
+        val buf = GlUtil.byteBuffer(w * h * 4)
+        tmpL.read(b[0], docH - b[1] - h, w, h, buf)
+        tmpL.release()
+        val px = ByteArray(w * h * 4).also { buf.get(it) }
+        var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+        for (y in 0 until h) for (x in 0 until w) if (px[((h - 1 - y) * w + x) * 4 + 3].toInt() != 0) {
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
+        }
+        if (x1 < 0) return cmd.callback(emptyMap(), null, null)
+        val cw = x1 - x0 + 1; val ch = y1 - y0 + 1
+        val out = java.nio.ByteBuffer.allocateDirect(cw * ch * 4)
+        for (y in y0..y1) out.put(px, ((h - 1 - y) * w + x0) * 4, cw * 4)
+        out.rewind()
+        val bmp = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(out) }
+        val l = (b[0] + x0).toFloat(); val t = (b[1] + y0).toFloat()
+        cmd.callback(emptyMap(), bmp, floatArrayOf(l, t, l + cw, t + ch))
+    }
+
     private fun buildFloatPreview() {
         val mesh = floatMesh ?: return
         val tri = mesh.triangles(docW, docH)
@@ -1478,30 +1549,31 @@ class PaintRenderer(
         }
     }
 
-    private fun transformCommit() {
+    private fun transformCommit(moved: (List<Pair<String, VectorStroke>>) -> Unit) {
+        val log = ArrayList<Pair<String, VectorStroke>>()
         val mesh = floatMesh
         if (mesh != null && floats.isNotEmpty()) {
             if (floats.any { it.layer.type != LayerType.VECTOR }) buildFloatPreview()
-            val edits = floats.map { commitPart(it, mesh) }
+            val edits = floats.map { commitPart(it, mesh, log) }
             undo.push(edits.singleOrNull() ?: CompoundEdit(edits))
             revision++
         }
         releaseFloat()
+        if (log.isNotEmpty()) moved(log)
     }
 
-    private fun commitPart(part: FloatPart, mesh: Mesh): Edit {
+    private fun commitPart(part: FloatPart, mesh: Mesh, log: MutableList<Pair<String, VectorStroke>>): Edit {
         val layer = part.layer
         if (layer.type == LayerType.VECTOR) {
             // Layer vektor: goresannya yang dipindah (bukan piksel), supaya tetap bisa diedit dan tidak hilang saat digambar ulang.
             val mask = floatSelMask
-            val sc = mesh.areaScale()
-            val p = FloatArray(2)
             val before = VectorEdit(layer.id, ArrayList(layer.strokes))
-            val moved = layer.strokes.map { s ->
-                if (!strokeInMask(s, mask)) s
-                else s.mapPoints { q -> mesh.map(q[0], q[1], p); q[0] = p[0]; q[1] = p[1] }
-                    .let { it.copy(brush = it.brush.copy(size = (it.brush.size * sc).coerceIn(0.5f, 2000f))) }
+            fun move(s: VectorStroke) = moveStroke(s, mesh).also { log.add(layer.id to it) }
+            if (part.added != null) {
+                appendVector(layer, part.added.map(::move))
+                return before
             }
+            val moved = layer.strokes.map { s -> if (!strokeInMask(s, mask)) s else move(s) }
             layer.strokes.clear(); layer.strokes.addAll(moved)
             rasterize(layer)
             return before
@@ -1514,7 +1586,14 @@ class PaintRenderer(
         capture(layer.gl, keys, before)
         copyInto(part.preview.texture, layer.gl)
         markDirty(layer, keys, false)
+        part.added?.forEach { log.add(layer.id to moveStroke(it, mesh)) }
         return PixelEdit(layer.id, before.values.toList())
+    }
+
+    private fun moveStroke(s: VectorStroke, mesh: Mesh): VectorStroke {
+        val p = FloatArray(2)
+        return s.mapPoints { q -> mesh.map(q[0], q[1], p); q[0] = p[0]; q[1] = p[1] }
+            .let { it.copy(brush = it.brush.copy(size = (it.brush.size * mesh.areaScale()).coerceIn(0.5f, 2000f)).turned(mesh::turn)) }
     }
 
     private fun releaseFloat() {
@@ -1724,7 +1803,10 @@ class PaintRenderer(
                     s.mapPoints { p ->
                         val x = p[0]; val y = p[1]
                         p[0] = m[0] * x + m[1] * y + m[2]; p[1] = m[3] * x + m[4] * y + m[5]
-                    }.let { it.copy(brush = it.brush.copy(size = it.brush.size * sc)) }
+                    }.let { it.copy(brush = it.brush.copy(size = it.brush.size * sc).turned { v ->
+                        val x = v[0]; val y = v[1]
+                        v[0] = m[0] * x + m[1] * y; v[1] = m[3] * x + m[4] * y
+                    }) }
                 }
                 l.strokes.clear(); l.strokes.addAll(moved)
             }

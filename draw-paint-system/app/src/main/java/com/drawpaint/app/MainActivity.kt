@@ -9,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,10 +34,13 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import com.drawpaint.app.data.NotebookStore
+import com.drawpaint.app.data.PdfImport
+import com.drawpaint.app.data.cloud.DocImport
 import com.drawpaint.app.data.SampleBook
 import com.drawpaint.app.ui.DrawPaintRoot
 import com.drawpaint.app.ui.Onboarding
 import com.drawpaint.app.ui.inviteTokenFrom
+import com.drawpaint.app.ui.steadySafePadding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,8 +52,10 @@ class MainActivity : ComponentActivity() {
     private var crashReport by mutableStateOf<String?>(null)
     /** Token dari link undangan kolaborasi (drawpaint://invite/… atau https://draw.amania.id/i/…). */
     private var incomingInvite by mutableStateOf<String?>(null)
-    /** PDF dari "Buka dengan" / share: diimpor jadi buku catatan. */
-    private var incomingPdf by mutableStateOf<Uri?>(null)
+    /** PDF, PowerPoint, atau Word dari "Buka dengan" / share: diimpor jadi buku catatan. */
+    private var incomingDoc by mutableStateOf<Uri?>(null)
+    /** Audio dari share (mis. WhatsApp): masuk ke buku pilihan sebagai rekaman. */
+    private var incomingAudio by mutableStateOf<Uri?>(null)
     private var incomingNotebook by mutableStateOf<String?>(null)
     /** Komentar dari notifikasi, dan catatan cepat dari ikon aplikasi atau Setelan Cepat. */
     private var incomingComment by mutableStateOf<CommentTarget?>(null)
@@ -112,7 +116,7 @@ class MainActivity : ComponentActivity() {
                 applySystemNightMode(mode)
             }) {
             MaterialTheme(colorScheme = DrawPaintColorScheme, typography = com.drawpaint.app.ui.DrawPaintTypography) {
-                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Box(Modifier.fillMaxSize().steadySafePadding()) {
                     if (onboarding) {
                         var preparing by remember { mutableStateOf(false) }
                         Onboarding(busy = preparing) { sample ->
@@ -142,8 +146,10 @@ class MainActivity : ComponentActivity() {
                         },
                         incomingInvite = incomingInvite,
                         onInviteHandled = { incomingInvite = null },
-                        incomingPdf = incomingPdf,
-                        onPdfHandled = { incomingPdf = null },
+                        incomingDoc = incomingDoc,
+                        onDocHandled = { incomingDoc = null },
+                        incomingAudio = incomingAudio,
+                        onAudioHandled = { incomingAudio = null },
                         incomingNotebook = incomingNotebook,
                         onNotebookHandled = { incomingNotebook = null },
                         incomingComment = incomingComment,
@@ -172,9 +178,13 @@ class MainActivity : ComponentActivity() {
         val invite = inviteFrom(intent)
         if (invite != null) { incomingInvite = invite; return }
         val uri = imageFrom(intent) ?: return
-        val type = intent?.type ?: contentResolver.getType(uri)
-        if (type == "application/pdf" || uri.path?.endsWith(".pdf", ignoreCase = true) == true) incomingPdf = uri
-        else incomingImage = uri
+        val type = intent?.type?.takeIf { '*' !in it } ?: contentResolver.getType(uri)
+        val name = PdfImport.displayName(this, uri)
+        when {
+            type?.startsWith("audio/") == true || type == "application/ogg" -> incomingAudio = uri
+            type == "application/pdf" || name?.endsWith(".pdf", ignoreCase = true) == true || DocImport.extension(name, type) != null -> incomingDoc = uri
+            else -> incomingImage = uri
+        }
     }
 
     private fun inviteFrom(intent: Intent?): String? {

@@ -313,8 +313,8 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
             "fill", "guides", "adjust", "import", "export", "undo", "redo", "settings",
         )
         val NOTE_ACTIONS = listOf(
-            "gallery", "pen", "pencil", "brushpen", "highlighter", "eraser", "select", "shape", "text", "image", "stickers", "tape", "cards",
-            "color", "zoombox", "split", "record", "pages", "layers", "transform", "eyedropper", "export", "reference",
+            "gallery", "pen", "pencil", "brushpen", "highlighter", "eraser", "select", "shape", "text", "image", "stickers", "paste", "tape", "cards",
+            "color", "zoombox", "split", "record", "focus", "pages", "layers", "transform", "eyedropper", "export", "reference",
             "guides", "search", "totext", "share", "comments", "undo", "redo", "settings",
         )
         val DEFAULT_NOTE_TOOLBAR = listOf(

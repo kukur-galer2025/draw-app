@@ -117,6 +117,8 @@ fun GalleryScreen(
     cloud: Cloud? = null,
     externalRefresh: Int = 0,
     onAccount: () -> Unit = {},
+    /** PDF, PowerPoint, atau Word menjadi buku catatan (tiap halamannya bisa dicoret); nama null = nama filenya. */
+    onImportDoc: (Uri, String?) -> Unit = { _, _ -> },
     onJoin: () -> Unit = {},
     onCloudLibrary: () -> Unit = {},
     onSearch: () -> Unit = {},
@@ -236,30 +238,10 @@ fun GalleryScreen(
                 .onFailure { toast(tr("Gagal membuka: %1\$s", it.message)) }
         }
     }
-    // Impor PDF menjadi buku catatan (tiap halaman PDF bisa dicoret).
-    fun importPdf(uri: Uri, name: String? = null) {
-        busy = tr("Membaca PDF…")
-        scope.launch {
-            val r = withContext(Dispatchers.IO) {
-                runCatching {
-                    val info = PdfImport.info(context, uri)
-                    if (info.pages > PdfImport.MAX_PAGES) withContext(Dispatchers.Main) {
-                        toast(tr("PDF berisi %1\$s halaman. Hanya %2\$s halaman pertama yang diimpor.", info.pages, PdfImport.MAX_PAGES))
-                    }
-                    PdfImport.createNotebook(context, store, notebooks, uri, name ?: info.name) { done, total ->
-                        busy = tr("Mengimpor PDF… halaman %1\$s dari %2\$s", done, total)
-                    }
-                }
-            }
-            busy = null
-            r.onSuccess { nb -> toast(tr("%1\$s halaman diimpor", nb.pages.size)); refresh++; onOpenNotebook(nb) }
-                .onFailure { toast(PdfImport.message(it)) }
-        }
-    }
-    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) importPdf(uri) }
+    val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) onImportDoc(uri, null) }
     // Pindai dokumen dengan kamera: hasil PDF jadi buku catatan baru.
     val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-        DocScanner.pdf(res.data)?.let { importPdf(it, DocScanner.defaultName()) }
+        DocScanner.pdf(res.data)?.let { onImportDoc(it, DocScanner.defaultName()) }
     }
     fun scan() = DocScanner.start(context, { scanLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(it).build()) }, { toast(it) })
     // FL-08: pulihkan dari file cadangan .zip.
@@ -289,9 +271,8 @@ fun GalleryScreen(
             if (nb == null) toast(tr("Gagal membuat buku catatan")) else { refresh++; onOpenNotebook(nb) }
         }
     }
-    fun pickPdf() = pdfPicker.launch(arrayOf("application/pdf"))
     val blankBook = ShelfOption("book", tr("Buku kosong")) { creatingNotebook = true }
-    val importBook = ShelfOption("pdf", tr("Dari PDF")) { pickPdf() }
+    val importBook = ShelfOption("pdf", tr("Dari PDF, PowerPoint, Word")) { docPicker.launch(com.drawpaint.app.data.cloud.DocImport.MIME) }
     val scanBook = ShelfOption("scan", tr("Pindai dokumen")) { scan() }
     val blankArt = ShelfOption("palette", tr("Kanvas kosong")) { creating = true }
     val artFromImage = ShelfOption("image", stringResource(R.string.from_image)) {
@@ -670,8 +651,11 @@ fun DrawPaintRoot(
     onCrashHandled: (send: Boolean) -> Unit,
     incomingInvite: String? = null,
     onInviteHandled: () -> Unit = {},
-    incomingPdf: Uri? = null,
-    onPdfHandled: () -> Unit = {},
+    /** PDF, PowerPoint, atau Word dari aplikasi lain. */
+    incomingDoc: Uri? = null,
+    onDocHandled: () -> Unit = {},
+    incomingAudio: Uri? = null,
+    onAudioHandled: () -> Unit = {},
     incomingNotebook: String? = null,
     onNotebookHandled: () -> Unit = {},
     incomingComment: com.drawpaint.app.CommentTarget? = null,
@@ -785,10 +769,10 @@ fun DrawPaintRoot(
         }
     }
     /** Buka buku; buku terkunci minta sidik jari / kunci layar dulu. */
-    fun openBookChecked(book: Notebook, page: Int = 0, focus: Pair<String, FloatArray>? = null) {
+    fun openBookChecked(book: Notebook, page: Int = 0, focus: Pair<String, FloatArray>? = null, onDenied: () -> Unit = {}) {
         val fresh = runCatching { notebooks.load(book.id) }.getOrDefault(book)
         if (!fresh.locked || openNotebook?.id == fresh.id) { openBook(fresh, page, focus); return }
-        BookLock.authenticate(context, tr("Buka \"%1\$s\"", fresh.name)) { ok -> if (ok) openBook(fresh, page, focus) }
+        BookLock.authenticate(context, tr("Buka \"%1\$s\"", fresh.name)) { ok -> if (ok) openBook(fresh, page, focus) else onDenied() }
     }
     fun afterClose() {
         pendingNotebook?.let {
@@ -859,26 +843,45 @@ fun DrawPaintRoot(
     LaunchedEffect(incomingQuickNote) { if (incomingQuickNote) { onQuickNoteHandled(); quickNote() } }
     waiting?.let { msg -> AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text(msg) }) }
 
-    // PDF dari aplikasi lain: impor jadi buku catatan lalu buka.
-    var pdfBusy by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(incomingPdf) {
-        val uri = incomingPdf ?: return@LaunchedEffect
-        onPdfHandled()
-        pdfBusy = tr("Membaca PDF…")
-        val r = withContext(Dispatchers.IO) {
-            runCatching {
-                val info = PdfImport.info(context, uri)
-                PdfImport.createNotebook(context, store, notebooks, uri, info.name) { done, total ->
-                    pdfBusy = tr("Mengimpor PDF… halaman %1\$s dari %2\$s", done, total)
+    // Dokumen pilihan pengguna atau kiriman aplikasi lain: impor jadi buku catatan lalu buka.
+    val importTask = rememberImportTask()
+    /** Dokumen terakhir dan namanya; dilanjutkan sendiri kalau ternyata pengguna harus masuk dulu. */
+    var docWaiting by remember { mutableStateOf<Pair<Uri, String?>?>(null) }
+    fun importDoc(uri: Uri, name: String? = null) {
+        docWaiting = uri to name
+        importTask.importBook(context, cloud, store, notebooks, uri, name) { nb ->
+            docWaiting = null
+            galleryRefresh++
+            Toast.makeText(context, tr("%1\$s halaman diimpor", nb.pages.size), Toast.LENGTH_SHORT).show()
+            openBook(nb)
+        }
+    }
+    LaunchedEffect(incomingDoc) { incomingDoc?.let { onDocHandled(); importDoc(it) } }
+    var signingInForDoc by remember { mutableStateOf(false) }
+    LaunchedEffect(cloudUser?.id, accountOpen) {
+        if (!signingInForDoc) return@LaunchedEffect
+        if (cloudUser != null) { signingInForDoc = false; accountOpen = false; docWaiting?.let { (uri, name) -> importDoc(uri, name) } }
+        else if (!accountOpen) signingInForDoc = false
+    }
+    ImportDialog(importTask) { signingInForDoc = true; accountOpen = true }
+
+    // Audio dari aplikasi lain (mis. pesan suara WhatsApp): pilih bukunya, lalu editor buku itu yang mengimpornya.
+    var audioFor by remember { mutableStateOf<Uri?>(null) }
+    LaunchedEffect(incomingAudio) { incomingAudio?.let { onAudioHandled(); audioFor = it } }
+    audioFor?.let { uri ->
+        val fileName = remember(uri) { PdfImport.displayName(context, uri).orEmpty() }
+        AudioTargetDialog(fileName, openNotebook?.id, store, notebooks, onDismiss = { audioFor = null }) { target ->
+            audioFor = null
+            scope.launch {
+                val book = withContext(Dispatchers.IO) {
+                    runCatching { target.notebookId?.let { notebooks.load(it) } ?: notebooks.create(target.newName.orEmpty(), com.drawpaint.app.data.PaperSpec()) }.getOrNull()
                 }
+                if (book == null) { Toast.makeText(context, tr("Gagal membuat buku catatan"), Toast.LENGTH_SHORT).show(); return@launch }
+                galleryRefresh++
+                request = NoteRequest.Audio(book.id, uri)
+                openBookChecked(book, book.pages.lastIndex.coerceAtLeast(0), onDenied = { request = null })
             }
         }
-        pdfBusy = null
-        r.onSuccess { nb ->
-            galleryRefresh++
-            Toast.makeText(context, tr("%1\$s halaman PDF diimpor", nb.pages.size), Toast.LENGTH_SHORT).show()
-            openBook(nb)
-        }.onFailure { Toast.makeText(context, PdfImport.message(it), Toast.LENGTH_LONG).show() }
     }
     // Ketuk pengingat jadwal kuliah: buka buku mata kuliahnya di halaman terakhir.
     LaunchedEffect(incomingNotebook) {
@@ -888,7 +891,6 @@ fun DrawPaintRoot(
         if (book == null) Toast.makeText(context, tr("Buku catatan itu sudah tidak ada"), Toast.LENGTH_SHORT).show()
         else openBookChecked(book, book.pages.lastIndex.coerceAtLeast(0))
     }
-    pdfBusy?.let { msg -> AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text(msg) }) }
 
     LaunchedEffect(incomingInvite) {
         val t = incomingInvite ?: return@LaunchedEffect
@@ -989,6 +991,7 @@ fun DrawPaintRoot(
             cloud = cloud,
             externalRefresh = galleryRefresh,
             onAccount = { accountOpen = true },
+            onImportDoc = { uri, name -> importDoc(uri, name) },
             onJoin = { joinToken = "" },
             onCloudLibrary = { if (cloudUser == null) accountOpen = true else libraryOpen = true },
             onSearch = { searching = true },

@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
-import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.Build
@@ -27,7 +26,6 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
@@ -173,82 +171,25 @@ object SpeechTranscriber {
         } ?: run { extractor.release(); throw TranscribeException(tr("Rekaman tidak berisi audio.")) }
         extractor.selectTrack(track)
         val format = extractor.getTrackFormat(track)
-        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-        codec.configure(format, null, null, 0)
-        codec.start()
-
-        var inRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-        var floatPcm = false
         val frameSamples = SAMPLE_RATE * TranscriptChunker.FRAME_MS / 1000
         val rms = FloatArrayBuilder()
         var sumSq = 0.0; var inFrame = 0
-        // Resampling linear: posisi sampel keluaran berikutnya, dalam satuan sampel masukan.
-        var pos = 0.0; var prev = 0f; var index = 0L
-
         val sink = out?.let { BufferedOutputStream(it.outputStream(), 1 shl 16) }
         fun emit(v: Float) {
-            val s = (v.coerceIn(-1f, 1f) * 32767f).toInt()
-            if (sink != null) { sink.write(s and 0xFF); sink.write((s shr 8) and 0xFF) }
+            if (sink != null) { val s = (v * 32767f).toInt(); sink.write(s and 0xFF); sink.write((s shr 8) and 0xFF) }
             sumSq += (v * v).toDouble(); inFrame++
             if (inFrame == frameSamples) { rms.add(sqrt(sumSq / inFrame).toFloat()); sumSq = 0.0; inFrame = 0 }
         }
 
         try {
-            val info = MediaCodec.BufferInfo()
-            var inputDone = false
-            while (true) {
-                if (!keepGoing()) throw kotlinx.coroutines.CancellationException()
-                if (!inputDone) {
-                    val i = codec.dequeueInputBuffer(10_000)
-                    if (i >= 0) {
-                        val buf = codec.getInputBuffer(i)!!
-                        val n = extractor.readSampleData(buf, 0)
-                        if (n < 0) {
-                            codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
-                    }
-                }
-                val o = codec.dequeueOutputBuffer(info, 10_000)
-                when {
-                    o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val f = codec.outputFormat
-                        inRate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        floatPcm = f.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
-                            f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                    }
-                    o >= 0 -> {
-                        val buf = codec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)
-                        buf.position(info.offset); buf.limit(info.offset + info.size)
-                        val step = inRate.toDouble() / SAMPLE_RATE
-                        while (buf.remaining() >= channels * (if (floatPcm) 4 else 2)) {
-                            var mono = 0f
-                            repeat(channels) { mono += if (floatPcm) buf.float else buf.short / 32768f }
-                            mono /= channels
-                            // Keluarkan semua sampel 16 kHz yang jatuh di antara sampel masukan sebelumnya dan ini.
-                            while (pos <= index) {
-                                val frac = (pos - (index - 1)).toFloat()
-                                emit(prev + (mono - prev) * frac)
-                                pos += step
-                            }
-                            prev = mono
-                            index++
-                        }
-                        codec.releaseOutputBuffer(o, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                    }
-                }
+            var rate = 0; var resampler: MonoResampler? = null
+            AudioPcm.decode(extractor, format, keepGoing) { mono, n, inRate ->
+                val r = resampler?.takeIf { rate == inRate } ?: MonoResampler(inRate, SAMPLE_RATE, ::emit).also { resampler = it; rate = inRate }
+                for (i in 0 until n) r.push(mono[i])
             }
             if (inFrame > 0) rms.add(sqrt(sumSq / inFrame).toFloat())
         } finally {
             sink?.close()
-            runCatching { codec.stop() }
-            codec.release()
             extractor.release()
         }
         return rms.toArray()
