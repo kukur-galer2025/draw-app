@@ -1,5 +1,6 @@
 // Penampil web Draw Paint: masuk, daftar buku, lihat halaman (gambar pratinjau dari aplikasi),
-// daftar isi, rekaman dengan sorotan tulisan dan transkrip, serta komentar. Menulis di halaman tetap di aplikasi Android.
+// daftar isi, rekaman dengan sorotan tulisan dan transkrip, komentar dengan @nama, notifikasi, serta akun.
+// Menulis di halaman tetap di aplikasi Android.
 // Semua teks dari server dipasang lewat textContent, tidak pernah lewat innerHTML.
 (() => {
   'use strict';
@@ -15,6 +16,7 @@
   let token = localStorage.getItem(TOKEN_KEY);
   let me = null;
   let cleanup = [];
+  let alerts = { data: [], unread: 0 };
   let socketId = null; // dikirim sebagai X-Socket-ID supaya perubahan kita sendiri tidak dipantulkan balik
   let realtimeConfig = null;
 
@@ -42,6 +44,14 @@
     back: 'M15 5l-7 7 7 7',
     menu: 'M4 7h16M4 12h16M4 17h10',
     comment: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
+    bell: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4',
+    minus: 'M6 12h12',
+    plus: 'M6 12h12M12 6v12',
+    close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
+    book: 'M6 4h12v16H7.5A1.5 1.5 0 0 1 6 18.5zM6 18.5A1.5 1.5 0 0 1 7.5 17H18',
+    pages: 'M8 4h11v13H8zM5 7.5V20h11',
+    list: 'M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01',
+    mic: 'M12 4a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 12 4zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3',
   };
 
   function icon(name) {
@@ -54,6 +64,25 @@
     svg.append(path);
     return svg;
   }
+
+  /** Lingkaran inisial; warna hurufnya dipilih supaya terbaca di warna apa pun. */
+  function avatar(user, small = false) {
+    const color = /^#[0-9a-f]{6}$/i.test(user?.color || '') ? user.color : '#56615a';
+    const [cr, cg, cb] = [1, 3, 5].map((i) => { const v = parseInt(color.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    const light = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+    const initials = (user?.name || '?').trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] || '').join('').toUpperCase();
+    return el('span', { class: `avatar${small ? ' small' : ''}`, 'aria-hidden': 'true', style: { background: color, color: light > 0.18 ? '#141a17' : '#ffffff' }, text: initials });
+  }
+
+  const when = (iso) => {
+    if (!iso) return '';
+    const min = Math.round((Date.now() - new Date(iso)) / 60000);
+    if (min < 1) return 'baru saja';
+    if (min < 60) return `${min} menit lalu`;
+    if (min < 60 * 24) return `${Math.floor(min / 60)} jam lalu`;
+    if (min < 60 * 24 * 7) return `${Math.floor(min / 1440)} hari lalu`;
+    return new Date(iso).toLocaleDateString('id-ID', { dateStyle: 'medium' });
+  };
 
   // Warna sampul kulit; dipilih dari judul dengan rumus yang sama dengan aplikasi (ui/BookCover.kt).
   const LEATHER = ['#1f4035', '#5a2328', '#22304a', '#6e4226', '#33393b'];
@@ -119,6 +148,8 @@
   }
 
   function signOutLocal() {
+    hub.close();
+    alerts = { data: [], unread: 0 };
     token = null;
     me = null;
     localStorage.removeItem(TOKEN_KEY);
@@ -132,13 +163,71 @@
     return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
   }
 
+  const wordmark = () => el('a', { class: 'wordmark', href: '#/', 'aria-label': 'Draw Paint, rak buku' }, el('img', { src: '/icon.svg', alt: '', width: 30, height: 30 }), el('span', { text: 'Draw Paint' }));
+
+  /** Bar atas: di rak dan akun menampilkan merek, di buku menampilkan tombol kembali dan judul. */
   function header(title, { back = true, actions = [] } = {}) {
-    return el('header', {},
-      back ? el('a', { href: '#/', class: 'btn small quiet', 'aria-label': 'Kembali ke rak buku' }, icon('back'), 'Rak') : null,
-      el('div', { class: 'title', text: title }),
+    return el('header', { class: 'bar' },
+      back ? el('a', { href: '#/', class: 'btn icon-btn quiet', 'aria-label': 'Kembali ke rak buku' }, icon('back')) : wordmark(),
+      el('div', { class: 'title', text: back ? title : '' }),
       ...actions,
-      me && !back ? el('button', { class: 'btn small quiet', onclick: logout }, 'Keluar') : null);
+      me ? bell() : null,
+      me ? el('a', { class: 'me', href: '#/akun', 'aria-label': `Akun ${me.name}`, title: me.name }, avatar(me)) : null);
   }
+
+  // ------------------------------------------------------------------ notifikasi komentar
+
+  const alertText = { mention: 'menyebut Anda', reply: 'membalas', comment: 'berkomentar' };
+
+  function bell() {
+    const badge = el('span', { class: 'badge' });
+    const panel = el('div', { class: 'panel', hidden: true, role: 'dialog', 'aria-label': 'Notifikasi' });
+    const btn = el('button', { class: 'btn icon-btn quiet', type: 'button', 'aria-expanded': 'false', onclick: () => toggle(panel.hidden) }, icon('bell'), badge);
+    const wrap = el('div', { class: 'bell' }, btn, panel);
+
+    function toggle(open) {
+      panel.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      if (open) loadAlerts();
+    }
+    wrap.render = () => {
+      badge.textContent = alerts.unread > 99 ? '99+' : String(alerts.unread || '');
+      badge.hidden = !alerts.unread;
+      btn.setAttribute('aria-label', alerts.unread ? `Notifikasi, ${alerts.unread} belum dibaca` : 'Notifikasi');
+      panel.replaceChildren(
+        el('div', { class: 'panel-head' }, el('h2', { text: 'Notifikasi' }),
+          alerts.unread ? el('button', { class: 'btn small quiet', type: 'button', onclick: () => readAlerts({ all: true }) }, 'Tandai semua dibaca') : null),
+        ...(alerts.data.length ? alerts.data.map((a) => el('a', {
+          class: `alert${a.read ? '' : ' unread'}`, href: `#/nb/${a.notebook.id}/c/${a.thread_id}`,
+          onclick: (e) => { toggle(false); if (!a.read) readAlerts({ ids: [a.id] }); if (location.hash === e.currentTarget.getAttribute('href')) route(); },
+        }, avatar(a.user, true), el('span', {},
+          el('span', {}, el('b', { text: a.user?.name || 'Anggota' }), ` ${alertText[a.kind] || 'berkomentar'} di `, el('b', { text: a.notebook.title })),
+          el('span', { class: 'quote', text: a.body }), el('small', { text: when(a.created_at) }))))
+          : [el('p', { class: 'empty', text: 'Belum ada notifikasi. Komentar, balasan, dan @nama Anda akan muncul di sini.' })]));
+    };
+    wrap.close = () => toggle(false);
+    wrap.render();
+    return wrap;
+  }
+  document.addEventListener('click', (e) => { const b = document.querySelector('.bell'); if (b && !b.contains(e.target)) b.close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('.bell')?.close(); });
+
+  function setAlerts(next) {
+    alerts = next;
+    document.querySelectorAll('.bell').forEach((b) => b.render());
+    document.title = `${alerts.unread ? `(${alerts.unread}) ` : ''}Draw Paint`;
+  }
+
+  async function loadAlerts() {
+    if (!token) return;
+    try { const res = await api('/alerts'); setAlerts({ data: res.data, unread: res.unread }); } catch { /* dicoba lagi nanti */ }
+  }
+
+  async function readAlerts(what) {
+    if (!alerts.unread) return;
+    try { await api('/alerts/read', { method: 'POST', body: what }); await loadAlerts(); } catch { /* tetap belum dibaca */ }
+  }
+  setInterval(() => { if (!document.hidden) loadAlerts(); }, 60000);
 
   async function logout() {
     try { await api('/auth/logout', { method: 'POST' }); } catch { /* token sudah tidak berlaku */ }
@@ -161,96 +250,135 @@
   // ------------------------------------------------------------------ realtime (Reverb, protokol Pusher)
 
   /**
-   * Berlangganan satu channel Reverb dengan token login yang sama. Tersambung ulang sendiri
-   * (jeda 1, 2, 4… sampai 30 detik). onEvent(nama, data) untuk event channel, onState(true/false)
-   * saat langganan aktif/putus. Event presence (pusher_internal:*) ikut diteruskan ke onEvent.
-   * Mengembalikan { stop, whisper(event, data) } — whisper mengirim client event ke anggota lain.
+   * Satu koneksi Reverb untuk semua channel (buku yang dibuka dan channel pribadi untuk notifikasi), dengan token
+   * login yang sama. Tersambung ulang sendiri (jeda 1, 2, 4… sampai 30 detik). join(channel, onEvent, onState)
+   * mengembalikan { stop, whisper(event, data) }; whisper mengirim client event ke anggota lain. Event presence
+   * (pusher_internal:*) ikut diteruskan ke onEvent.
    */
-  function subscribeLive(channel, onEvent, onState) {
+  const hub = (() => {
+    const channels = new Map(); // nama -> { onEvent, onState, on }
     let ws = null;
-    let stopped = false;
     let attempt = 0;
     let retry = null;
     let idle = null;
     let lastMessage = 0;
 
-    function schedule() {
-      if (stopped) return;
-      clearTimeout(retry);
-      retry = setTimeout(open, Math.min(30000, 1000 * 2 ** Math.min(attempt++, 5)));
+    const send = (msg) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
+    const setState = (c, on) => { if (c.on !== on) { c.on = on; c.onState(on); } };
+
+    function down() {
+      socketId = null;
+      clearInterval(idle);
+      channels.forEach((c) => setState(c, false));
     }
 
-    function send(event, data, toChannel) {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(toChannel ? { event, data, channel: toChannel } : { event, data }));
+    function close() {
+      clearTimeout(retry);
+      if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); ws = null; }
+      down();
     }
 
     async function open() {
-      if (stopped) return;
+      clearTimeout(retry);
+      if (ws || !token || !channels.size) return;
+      const again = () => { ws = null; down(); clearTimeout(retry); retry = setTimeout(open, Math.min(30000, 1000 * 2 ** Math.min(attempt++, 5))); };
       try {
         if (!realtimeConfig) realtimeConfig = (await api('/config')).realtime;
-      } catch { schedule(); return; }
+      } catch { again(); return; }
       const c = realtimeConfig;
-      if (!c || !c.key || !c.host) return; // realtime tidak diaktifkan di server: tetap memakai pengecekan berkala
-      const scheme = c.scheme === 'https' ? 'wss' : 'ws';
-      ws = new WebSocket(`${scheme}://${c.host}:${c.port}/app/${encodeURIComponent(c.key)}?protocol=7&client=drawpaint-web&version=1.0`);
+      if (ws || !c || !c.key || !c.host) return; // realtime tidak diaktifkan di server: tetap memakai pengecekan berkala
+      ws = new WebSocket(`${c.scheme === 'https' ? 'wss' : 'ws'}://${c.host}:${c.port}/app/${encodeURIComponent(c.key)}?protocol=7&client=drawpaint-web&version=1.0`);
+      const mine = ws;
       ws.onmessage = (m) => { lastMessage = Date.now(); handle(m.data); };
-      ws.onclose = () => { socketId = null; clearInterval(idle); onState(false); schedule(); };
-      ws.onerror = () => ws.close();
+      ws.onclose = () => { if (ws === mine) again(); };
+      ws.onerror = () => mine.close();
     }
 
-    async function handle(raw) {
+    async function subscribe(name) {
+      if (!socketId) return;
+      const forSocket = socketId;
+      try {
+        const res = await fetch(realtimeConfig.auth_endpoint, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ socket_id: forSocket, channel_name: name }),
+        });
+        if (res.status === 401 || res.status === 403) { leave(name); return; } // bukan anggota lagi / sesi habis
+        if (!res.ok) throw new Error(String(res.status));
+        const auth = await res.json();
+        if (socketId === forSocket && channels.has(name)) send({ event: 'pusher:subscribe', data: { channel: name, auth: auth.auth, channel_data: auth.channel_data } });
+      } catch {
+        ws?.close();
+      }
+    }
+
+    function handle(raw) {
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
       let data = msg.data;
       if (typeof data === 'string') { try { data = JSON.parse(data); } catch { /* bukan JSON */ } }
+      const target = channels.get(msg.channel);
       switch (msg.event) {
         case 'pusher:connection_established': {
           socketId = data.socket_id;
           const timeout = (data.activity_timeout || 30) * 1000;
           clearInterval(idle);
-          idle = setInterval(() => { if (Date.now() - lastMessage > timeout) send('pusher:ping', {}); }, timeout / 2);
-          try {
-            const res = await fetch(realtimeConfig.auth_endpoint, {
-              method: 'POST',
-              headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ socket_id: data.socket_id, channel_name: channel }),
-            });
-            if (res.status === 401 || res.status === 403) { stop(); return; } // bukan anggota lagi / sesi habis
-            if (!res.ok) throw new Error(String(res.status));
-            const auth = await res.json();
-            send('pusher:subscribe', { channel, auth: auth.auth, channel_data: auth.channel_data });
-          } catch {
-            ws.close();
-          }
+          idle = setInterval(() => { if (Date.now() - lastMessage > timeout) send({ event: 'pusher:ping', data: {} }); }, timeout / 2);
+          channels.forEach((_, name) => subscribe(name));
           break;
         }
         case 'pusher_internal:subscription_succeeded':
           attempt = 0;
-          onState(true);
-          onEvent(msg.event, data);
+          if (target) { setState(target, true); target.onEvent(msg.event, data); }
           break;
         case 'pusher:ping':
-          send('pusher:pong', {});
+          send({ event: 'pusher:pong', data: {} });
           break;
         default:
-          if (msg.channel === channel && !msg.event.startsWith('pusher:')) onEvent(msg.event, data);
+          if (target && !msg.event.startsWith('pusher:')) target.onEvent(msg.event, data);
       }
     }
 
-    function stop() {
-      stopped = true;
-      clearTimeout(retry);
-      clearInterval(idle);
-      if (ws) { ws.onclose = null; ws.close(); }
-      socketId = null;
-      onState(false);
+    function leave(name) {
+      const c = channels.get(name);
+      if (!c) return;
+      send({ event: 'pusher:unsubscribe', data: { channel: name } });
+      channels.delete(name);
+      setState(c, false);
     }
 
-    open();
-    return { stop, whisper: (event, data) => send(`client-${event}`, data, channel) };
+    function join(name, onEvent, onState = () => {}) {
+      const entry = { onEvent, onState, on: false };
+      channels.set(name, entry);
+      if (socketId) subscribe(name); else open();
+      return {
+        stop: () => { if (channels.get(name) === entry) leave(name); },
+        whisper: (event, data) => send({ event: `client-${event}`, data, channel: name }),
+      };
+    }
+
+    return { join, close, has: (name) => channels.has(name) };
+  })();
+
+  /** Channel pribadi: notifikasi baru langsung muncul di lonceng. */
+  function listenAlerts() {
+    const name = `private-App.Models.User.${me.id}`;
+    if (hub.has(name)) return;
+    hub.join(name, (event, data) => { if (event === 'user.notified' && data?.kind === 'alert') loadAlerts(); }, (on) => { if (on) loadAlerts(); });
   }
 
   // ------------------------------------------------------------------ masuk / daftar
+
+  /** Tombol Lihat/Tutup di kolom sandi. */
+  function revealButton(...inputs) {
+    const btn = el('button', { type: 'button', class: 'reveal', 'aria-pressed': 'false', 'aria-label': 'Lihat sandi', onclick: () => {
+      const on = inputs[0].type === 'password';
+      inputs.forEach((i) => { i.type = on ? 'text' : 'password'; });
+      btn.textContent = on ? 'Tutup' : 'Lihat';
+      btn.setAttribute('aria-pressed', String(on));
+    } }, 'Lihat');
+    return btn;
+  }
 
   function loginView(next, note) {
     let mode = 'login';
@@ -262,15 +390,7 @@
     const submit = el('button', { class: 'btn primary', type: 'submit' }, 'Masuk');
     const tabLogin = el('button', { type: 'button', 'aria-pressed': 'true' }, 'Masuk');
     const tabRegister = el('button', { type: 'button', 'aria-pressed': 'false' }, 'Daftar');
-    const reveal = el('button', { type: 'button', 'aria-pressed': 'false', onclick: () => {
-      const on = password.type === 'password';
-      password.type = on ? 'text' : 'password';
-      reveal.textContent = on ? 'Tutup' : 'Lihat';
-      reveal.setAttribute('aria-pressed', String(on));
-      password.focus();
-    } }, 'Lihat');
-    reveal.setAttribute('aria-label', 'Lihat password');
-
+    const reveal = revealButton(password);
     function setMode(m) {
       mode = m;
       tabLogin.setAttribute('aria-pressed', String(m === 'login'));
@@ -279,6 +399,8 @@
       name.required = m === 'register';
       password.autocomplete = m === 'login' ? 'current-password' : 'new-password';
       submit.textContent = m === 'login' ? 'Masuk' : 'Buat akun';
+      const h = app.querySelector('.gate h1');
+      if (h) h.textContent = m === 'login' ? 'Masuk ke catatan Anda' : 'Buat akun baru';
       msg.textContent = '';
     }
     tabLogin.addEventListener('click', () => setMode('login'));
@@ -305,15 +427,14 @@
       },
     }, el('div', { class: 'switch' }, tabLogin, tabRegister), nameRow,
       el('label', { class: 'field' }, 'Email', email),
-      el('div', { class: 'secret' }, el('label', { class: 'field' }, 'Password', password), reveal), msg, submit);
+      el('div', { class: 'secret' }, el('label', { class: 'field' }, 'Kata sandi', password), reveal), msg, submit);
     setMode('login');
 
-    show(el('div', { class: 'gate' },
-      el('div', { class: 'leather' }, el('span', { text: 'Draw Paint' })),
-      el('div', { class: 'form' },
-        el('h1', { text: 'Buka rak buku Anda' }),
-        el('p', { class: 'muted', text: note || 'Pakai akun yang sama dengan aplikasi Draw Paint di HP atau tablet.' }),
-        form)));
+    show(el('div', { class: 'gate' }, el('div', { class: 'form' },
+      el('a', { class: 'wordmark', href: '/' }, el('img', { src: '/icon.svg', alt: '', width: 30, height: 30 }), 'Draw Paint'),
+      el('h1', { text: 'Masuk ke catatan Anda' }),
+      el('p', { class: 'muted', text: note || 'Pakai akun yang sama dengan aplikasi di HP atau tablet.' }),
+      form)));
   }
 
   // ------------------------------------------------------------------ undangan
@@ -335,37 +456,127 @@
   // ------------------------------------------------------------------ daftar buku
 
   async function listView() {
-    const frame = (count, body) => show(header('Draw Paint', { back: false }), el('main', { class: 'shelf' },
-      el('div', { class: 'shelf-in' }, el('h1', { text: 'Rak buku' }), el('p', { class: 'muted count', text: count }), body)));
-    frame('Memuat…', '');
-    let books;
+    const body = el('div', {}, el('p', { class: 'muted', text: 'Memuat…' }));
+    const search = el('input', { type: 'search', placeholder: 'Cari judul buku', 'aria-label': 'Cari judul buku', maxlength: 80, oninput: () => render() });
+    const tabs = el('div', { class: 'seg-tabs', role: 'group', 'aria-label': 'Tampilkan' });
+    show(header('', { back: false }), el('main', { class: 'shelf' }, el('div', { class: 'shelf-in' },
+      el('div', { class: 'shelf-top' }, el('h1', { text: 'Rak buku' }), tabs, search), body)));
+    let books = [];
     try {
-      books = (await api('/notebooks')).data;
+      let cursor = null;
+      do { // rak besar datang per halaman
+        const res = await api(`/notebooks?per_page=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+        books = books.concat(res.data);
+        cursor = res.meta?.next_cursor || null;
+      } while (cursor && books.length < 1000);
     } catch (err) {
       if (err.status === 401) { loginView('#/'); return; }
       errorView(err.message);
       return;
     }
-    const roles = { owner: 'Pemilik', editor: 'Bisa mengedit', viewer: 'Hanya melihat' };
-    const grid = books.length
-      ? el('div', { class: 'grid' }, books.map((b) => el('a', { class: 'book', href: `#/nb/${b.id}`, 'aria-label': b.title },
-          el('span', { class: 'cover leather', ref: (n) => n.style.setProperty('--leather', leatherOf(b.title)) }, el('b', { text: b.title }), el('i')),
-          el('span', { class: 'meta' }, b.pages_count != null ? el('strong', { text: `${b.pages_count} halaman` }) : null, roles[b.role] || b.role))))
-      : el('p', { class: 'muted', text: 'Belum ada buku di sini. Di aplikasi, buka sebuah buku lalu ketuk Bagikan → Unggah ke cloud. Buku dari link undangan teman juga akan muncul di sini.' });
-    frame([me?.name, `${books.length} buku`].filter(Boolean).join(', '), grid);
+    const roles = { owner: null, editor: 'Bisa mengedit', viewer: 'Hanya melihat' };
+    const filters = { all: ['Semua', () => true], mine: ['Milik saya', (b) => b.role === 'owner'], shared: ['Dibagikan', (b) => b.role !== 'owner'] };
+    let filter = 'all';
+
+    const covers = new IntersectionObserver((entries) => entries.forEach(async (e) => {
+      if (!e.isIntersecting) return;
+      covers.unobserve(e.target);
+      try { e.target.append(el('img', { src: await assetUrl(e.target.dataset.nb, e.target.dataset.asset), alt: '' })); } catch { /* sampul tetap tampil tanpa gambar */ }
+    }), { rootMargin: '200px' });
+    cleanup.push(() => covers.disconnect());
+
+    const card = (b) => {
+      const leaf = el('span', { class: 'leaf' });
+      if (b.cover?.asset_id) { leaf.dataset.nb = b.id; leaf.dataset.asset = b.cover.asset_id; covers.observe(leaf); }
+      return el('a', { class: 'book', href: `#/nb/${b.id}` },
+        el('span', { class: 'cover leather', 'aria-hidden': 'true', ref: (n) => n.style.setProperty('--leather', leatherOf(b.title)) }, el('b', { text: b.title }), leaf),
+        el('span', { class: 'meta' }, el('strong', { text: b.title }),
+          [b.pages_count != null ? `${b.pages_count} halaman` : null, when(b.updated_at)].filter(Boolean).join(' · '),
+          roles[b.role] ? el('span', { class: 'from', text: `${b.owner?.name ? `Dari ${b.owner.name}, ` : ''}${roles[b.role].toLowerCase()}` }) : null));
+    };
+
+    function render() {
+      tabs.replaceChildren(...Object.entries(filters).map(([k, [label, fn]]) => el('button', {
+        type: 'button', 'aria-pressed': String(k === filter), onclick: () => { filter = k; render(); },
+      }, label, el('small', { text: String(books.filter(fn).length) }))));
+      const q = search.value.trim().toLowerCase();
+      const shown = books.filter(filters[filter][1]).filter((b) => b.title.toLowerCase().includes(q));
+      const empty = !books.length;
+      tabs.hidden = search.hidden = empty;
+      body.replaceChildren(shown.length ? el('div', { class: 'grid' }, shown.map(card)) : el('div', { class: 'blank' }, icon('book'),
+        el('h2', { text: empty ? 'Belum ada buku di sini' : 'Tidak ada buku yang cocok' }),
+        el('p', { class: 'muted', text: empty
+          ? 'Di aplikasi, buka sebuah buku lalu ketuk Bagikan → Unggah ke cloud. Buku dari link undangan teman juga muncul di sini.'
+          : 'Coba kata lain atau pilih Semua.' }),
+        empty ? el('a', { class: 'btn', href: '/unduh' }, 'Unduh aplikasi Android') : null));
+    }
+    render();
+  }
+
+  // ------------------------------------------------------------------ akun
+
+  function accountView() {
+    /** Formulir kecil dengan pesan hasil; send() mengirim, lalu pesannya tampil di bawah tombol. */
+    const block = (title, fields, action, send, danger = false) => {
+      const msg = el('p', { role: 'status', class: 'result' });
+      const submit = el('button', { class: `btn${danger ? '' : ' primary'}`, type: 'submit' }, action);
+      return el('section', {}, el('h2', { text: title }), el('form', {
+        onsubmit: async (e) => {
+          e.preventDefault();
+          submit.disabled = true;
+          msg.className = 'result';
+          msg.textContent = '';
+          try { msg.textContent = await send(e.target) || ''; msg.classList.add('good'); } catch (err) { msg.textContent = err.message; msg.classList.add('err'); }
+          submit.disabled = false;
+        },
+      }, ...fields, submit, msg));
+    };
+
+    const name = el('input', { type: 'text', autocomplete: 'name', maxlength: 80, required: true });
+    name.value = me.name;
+    const pw = (auto) => el('input', { type: 'password', autocomplete: auto, required: true, minlength: auto === 'new-password' ? 8 : null });
+    const [current, next, repeat] = [pw('current-password'), pw('new-password'), pw('new-password')];
+    const theme = el('select', { onchange: () => {
+      try { if (theme.value) localStorage.setItem('drawpaint.theme', theme.value); else localStorage.removeItem('drawpaint.theme'); } catch { /* penyimpanan diblokir */ }
+      if (theme.value) document.documentElement.dataset.theme = theme.value; else delete document.documentElement.dataset.theme;
+    } }, el('option', { value: '' }, 'Ikut perangkat'), el('option', { value: 'light' }, 'Terang'), el('option', { value: 'dark' }, 'Gelap'));
+    theme.value = document.documentElement.dataset.theme || '';
+
+    show(header('', { back: false }), el('main', { class: 'shelf' }, el('div', { class: 'account' },
+      el('a', { href: '#/', class: 'btn small quiet to-shelf' }, icon('back'), 'Rak buku'),
+      el('div', { class: 'who-am-i' }, avatar(me), el('div', {}, el('h1', { text: me.name }), el('p', { class: 'muted', text: me.email || '' }))),
+      block('Nama', [el('label', { class: 'field' }, 'Nama yang dilihat teman', name)], 'Simpan nama', async () => {
+        me = (await api('/me', { method: 'PATCH', body: { name: name.value.trim() } })).data;
+        app.querySelector('.who-am-i h1').textContent = me.name;
+        app.querySelectorAll('.me .avatar, .who-am-i .avatar').forEach((n) => n.replaceWith(avatar(me)));
+        return 'Nama disimpan.';
+      }),
+      block('Kata sandi', [
+        el('div', { class: 'secret' }, el('label', { class: 'field' }, 'Kata sandi sekarang', current), revealButton(current, next, repeat)),
+        el('label', { class: 'field' }, 'Kata sandi baru, minimal 8 karakter', next),
+        el('label', { class: 'field' }, 'Ulangi kata sandi baru', repeat),
+      ], 'Ganti kata sandi', async (form) => {
+        if (next.value !== repeat.value) throw new Error('Kata sandi baru dan ulangannya tidak sama.');
+        await api('/me/password', { method: 'PUT', body: { current_password: current.value, password: next.value } });
+        form.reset();
+        return 'Kata sandi diganti. Perangkat lain perlu masuk lagi dengan kata sandi baru.';
+      }),
+      el('section', {}, el('h2', { text: 'Tampilan' }), el('label', { class: 'field' }, 'Tema', theme)),
+      el('section', {}, el('h2', { text: 'Sesi ini' }), el('button', { class: 'btn', type: 'button', onclick: logout }, 'Keluar')))));
   }
 
   // ------------------------------------------------------------------ penampil buku
 
-  async function notebookView(id) {
+  async function notebookView(id, threadToOpen = null) {
     show(header('Memuat…'), el('div', { class: 'center' }, el('p', { class: 'muted', text: 'Memuat buku…' })));
-    let nb, pages, recordings, comments;
+    let nb, pages, recordings, comments, people;
     try {
-      [nb, pages, recordings, comments] = await Promise.all([
+      [nb, pages, recordings, comments, people] = await Promise.all([
         api(`/notebooks/${id}`).then((r) => r.data),
         api(`/notebooks/${id}/pages`).then((r) => r.data),
         api(`/notebooks/${id}/recordings`).then((r) => r.data),
         api(`/notebooks/${id}/comments`).then((r) => r.data),
+        api(`/notebooks/${id}/members`).then((r) => r.data.map((m) => m.user || m)).catch(() => []),
       ]);
     } catch (err) {
       if (err.status === 401) { loginView(`#/nb/${id}`); return; }
@@ -383,6 +594,7 @@
 
     const pagesMain = el('main', { class: 'pages', tabindex: '-1' });
     const zoomLabel = el('span', { 'aria-live': 'polite' });
+    const pageLabel = el('span', { class: 'at' });
     const setZoom = (z) => {
       zoom = Math.min(3, Math.max(0.4, z));
       zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
@@ -390,10 +602,10 @@
       loadVisible();
     };
     const zoomBar = el('div', { class: 'zoom', role: 'group', 'aria-label': 'Ukuran halaman' },
-      el('button', { class: 'btn small quiet', 'aria-label': 'Perkecil', onclick: () => setZoom(zoom - 0.2) }, '−'),
+      el('button', { class: 'btn small quiet', 'aria-label': 'Perkecil', onclick: () => setZoom(zoom - 0.2) }, icon('minus')),
       zoomLabel,
-      el('button', { class: 'btn small quiet', 'aria-label': 'Perbesar', onclick: () => setZoom(zoom + 0.2) }, '+'),
-      el('button', { class: 'btn small quiet', onclick: () => setZoom(1) }, 'Pas'));
+      el('button', { class: 'btn small quiet', 'aria-label': 'Perbesar', onclick: () => setZoom(zoom + 0.2) }, icon('plus')),
+      el('button', { class: 'btn small quiet', onclick: () => setZoom(1) }, 'Pas'), el('span', { class: 'sep' }), pageLabel);
 
     // Gambar halaman dimuat saat mendekati layar (dicek saat dibuka, digulir, di-zoom, dan ukuran jendela berubah).
     let loadQueued = false;
@@ -409,6 +621,7 @@
           if (r.bottom > view.top - 800 && r.top < view.bottom + 800) loadImage(pid);
         });
         const current = visiblePage();
+        if (current) pageLabel.textContent = `${pageIndex.get(current) + 1} / ${pages.length}`;
         pageButtons.forEach((btn, pid) => btn.setAttribute('aria-current', String(pid === current)));
       });
     }
@@ -476,9 +689,9 @@
       links = (Array.isArray(settings.links) ? settings.links : [])
         .filter((l) => pageIndex.has(l.page) && pageIndex.has(l.target) && Array.isArray(l.b) && l.b.length === 4);
       outlineBox.replaceChildren(
-        outline.length ? el('h2', { text: 'Daftar isi' }) : '',
         ...outline.map((e) => el('button', { class: `item${e.level === 1 ? ' sub' : ''}`, onclick: () => goTo(e.page) },
           e.title, ' ', el('small', { text: `hal. ${pageIndex.get(e.page) + 1}` }))));
+      syncTabs();
       pageNodes.forEach((_, pid) => drawLinks(pid));
     }
 
@@ -502,11 +715,17 @@
       document.getElementById(`page-${pageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
+    const tabButtons = {};
+    let tab = 'pages';
     const recList = el('div');
     const player = el('div', { class: 'player', hidden: true });
     const audio = el('audio', { controls: true, preload: 'auto' });
-    const recTitle = el('div', { style: { fontWeight: '600', whiteSpace: 'nowrap' } });
-    player.append(recTitle, audio);
+    const recTitle = el('div', { class: 'now' });
+    const speed = el('select', { 'aria-label': 'Kecepatan putar', onchange: () => { audio.playbackRate = Number(speed.value); } },
+      [0.75, 1, 1.25, 1.5, 1.75, 2].map((v) => el('option', { value: v }, `${String(v).replace('.', ',')}×`)));
+    speed.value = '1';
+    audio.addEventListener('loadedmetadata', () => { audio.playbackRate = Number(speed.value); });
+    player.append(recTitle, audio, speed, el('button', { class: 'btn icon-btn quiet', type: 'button', 'aria-label': 'Tutup pemutar', onclick: () => { audio.pause(); player.hidden = true; } }, icon('close')));
     cleanup.push(() => { audio.pause(); audio.removeAttribute('src'); });
 
     // ---- transkrip rekaman yang sedang dibuka (dibuat di aplikasi Android)
@@ -517,7 +736,7 @@
     const transcriptSearch = el('input', { type: 'search', placeholder: 'Cari di transkrip', 'aria-label': 'Cari di transkrip', maxlength: 80 });
     const transcriptList = el('div', { class: 'tlist' });
     const downloadTxt = el('button', { class: 'btn small', type: 'button', onclick: () => downloadTranscript() }, 'Unduh TXT');
-    transcriptBox.append(el('div', { class: 'h2row' }, el('h2', { text: 'Transkrip' }), downloadTxt), transcriptSearch, transcriptList);
+    transcriptBox.append(el('div', { class: 'h2row' }, el('h3', { text: 'Transkrip' }), downloadTxt), transcriptSearch, transcriptList);
 
     /** Transkrip sebagai teks biasa, formatnya sama dengan "Bagikan TXT" di aplikasi. */
     function downloadTranscript() {
@@ -541,7 +760,7 @@
       const q = transcriptSearch.value.trim().toLowerCase();
       const shown = q.length >= 2 ? transcript.filter((s) => s.text.toLowerCase().includes(q)) : transcript;
       transcriptList.replaceChildren(...(shown.length ? shown.map((s) => {
-        const seg = el('button', { class: 'seg', onclick: () => { audio.currentTime = Math.max(0, s.start_ms - 500) / 1000; audio.play(); } },
+        const seg = el('button', { class: 'seg', onclick: () => { player.hidden = false; audio.currentTime = Math.max(0, s.start_ms - 500) / 1000; audio.play(); } },
           el('small', { text: formatTime(s.start_ms) }), ' ', s.text);
         seg.dataset.start = s.start_ms;
         seg.dataset.end = s.end_ms;
@@ -584,11 +803,11 @@
     }
 
     function renderRecordings() {
-      recSection.hidden = !recordings.length;
+      syncTabs();
       recList.replaceChildren(...(recordings.length ? recordings.map((r) => el('button', {
         class: 'item', 'aria-current': String(activeRec?.id === r.id),
         onclick: () => openRecording(r),
-      }, r.title, el('br'), el('small', { text: `${formatTime(r.duration_ms)} · ${r.marks_count} tanda` })))
+      }, el('span', { class: 'line', text: r.title }), el('small', { text: `${formatTime(r.duration_ms)} · ${r.marks_count} tanda` })))
         : [el('p', { class: 'muted', style: { margin: '0 4px' }, text: 'Belum ada rekaman.' })]));
     }
 
@@ -661,8 +880,9 @@
     let showResolved = false;
     const myRole = nb.role;
     const commentList = el('div');
-    const placeBtn = el('button', { class: 'btn small', 'aria-pressed': 'false', onclick: () => { setPlacing(!placing); viewer.classList.remove('open'); } }, icon('comment'), 'Tambah');
-    const placeHint = el('p', { class: 'muted hint', hidden: true, text: 'Klik titik di halaman untuk menaruh komentar.' });
+    const placeBtn = el('button', { class: 'btn small', 'aria-pressed': 'false', onclick: () => { setPlacing(!placing); viewer.classList.remove('open'); } }, icon('comment'), el('span', { text: 'Komentari' }));
+    placeBtn.title = 'Tambah komentar di halaman';
+    const placeHint = el('div', { class: 'place-hint', hidden: true, role: 'status' }, 'Klik titik di halaman untuk menaruh komentar', el('button', { class: 'btn small', type: 'button', onclick: () => setPlacing(false) }, 'Batal'));
     const resolvedBox = el('input', { type: 'checkbox', onchange: (e) => { showResolved = e.target.checked; renderComments(); } });
     const dialog = el('dialog', { class: 'dlg' });
     cleanup.push(() => dialog.remove());
@@ -685,11 +905,12 @@
       const list = threads().filter((t) => showResolved || !t.root.resolved_at);
       commentList.replaceChildren(...(list.length ? list.map((t) => el('button', {
         class: 'item comment', onclick: () => { goTo(t.root.page_id); openThread(t.root.id); },
-      }, el('span', { class: 'dot', style: { background: t.root.user?.color || 'var(--control)' } }),
-        el('small', { text: `${t.root.user?.name || 'Anggota terhapus'} · hal. ${pageIndex.get(t.root.page_id) + 1}` }), el('br'),
-        el('span', { class: t.root.resolved_at ? 'muted' : null, text: t.root.body }),
+      }, avatar(t.root.user, true), el('span', { class: 'line' }, el('b', { text: t.root.user?.name || 'Anggota terhapus' }), el('small', { text: ` hal. ${pageIndex.get(t.root.page_id) + 1}` })),
+        el('span', { class: `body${t.root.resolved_at ? ' muted' : ''}` }, bodyParts(t.root)),
         (t.replies.length || t.root.resolved_at) ? el('small', { class: 'meta', text: [t.replies.length ? `${t.replies.length} balasan` : null, t.root.resolved_at ? '✓ selesai' : null].filter(Boolean).join(' · ') }) : null))
-        : [el('p', { class: 'muted', style: { margin: '0 4px' }, text: 'Belum ada komentar.' })]));
+        : [el('p', { class: 'muted hint', text: 'Belum ada komentar. Tekan Komentari di atas, lalu klik bagian halaman yang ingin ditanyakan.' })]));
+      const open = threads().filter((t) => !t.root.resolved_at).length;
+      tabButtons.comments?.querySelector('small')?.replaceChildren(open ? String(open) : '');
       pageNodes.forEach((_, pid) => drawPins(pid));
     }
 
@@ -718,13 +939,60 @@
       const y = ((e.clientY - r.top) / r.height) * node.preview.height;
       setPlacing(false);
       composeDialog({
-        title: 'Komentar baru', action: 'Kirim',
+        title: 'Komentar baru', action: 'Kirim', mention: true, hint: people.length > 1 ? 'Ketik @ untuk menyebut anggota. Mereka mendapat notifikasi.' : null,
         send: (body) => api(`/notebooks/${id}/comments`, { method: 'POST', body: { page_id: pageId, x, y, body } }),
       });
     }
 
+    /** Isi komentar dengan @nama yang disebut ditebalkan. */
+    function bodyParts(c) {
+      const names = (c.mentions || []).map((m) => m.name).concat(c.mentions?.length || c.body.includes('@') ? people.map((p) => p.name) : [])
+        .filter(Boolean).sort((a, b) => b.length - a.length);
+      if (!names.length) return [c.body];
+      const re = new RegExp(`(@(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}))(?![\\p{L}\\p{N}_])`, 'giu');
+      return c.body.split(re).map((part, i) => (i % 2 ? el('span', { class: 'at-name', text: part }) : part));
+    }
+
+    /** Saran nama anggota saat mengetik @; panah dan Enter untuk memilih. */
+    function withMentions(area) {
+      const box = el('div', { class: 'suggest', hidden: true, role: 'listbox', 'aria-label': 'Sebut anggota' });
+      let hits = [];
+      let pick = 0;
+      const query = () => area.value.slice(0, area.selectionStart).match(/(?:^|[\s(])@([^@\n]{0,40})$/);
+      const draw = () => {
+        box.hidden = !hits.length;
+        box.replaceChildren(...hits.map((p, i) => el('button', { type: 'button', role: 'option', 'aria-selected': String(i === pick), onmousedown: (e) => { e.preventDefault(); choose(p); } }, avatar(p, true), p.name)));
+      };
+      const update = () => {
+        const q = query();
+        const word = q?.[1].toLowerCase();
+        hits = q ? people.filter((p) => p.id !== me?.id && p.name && p.name.toLowerCase().includes(word) && p.name.toLowerCase() !== word.trimEnd()).slice(0, 6) : [];
+        pick = 0;
+        draw();
+      };
+      const choose = (p) => {
+        const q = query();
+        if (!q) return;
+        const end = area.selectionStart;
+        const start = end - q[1].length;
+        area.setRangeText(`${p.name} `, start, end, 'end');
+        hits = [];
+        draw();
+        area.focus();
+      };
+      area.addEventListener('input', update);
+      area.addEventListener('blur', () => { hits = []; draw(); });
+      area.addEventListener('keydown', (e) => {
+        if (!hits.length) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { pick = (pick + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length; draw(); e.preventDefault(); }
+        else if (e.key === 'Enter' || e.key === 'Tab') { choose(hits[pick]); e.preventDefault(); }
+        else if (e.key === 'Escape') { hits = []; draw(); e.preventDefault(); e.stopPropagation(); }
+      });
+      return el('div', { class: 'mention-box' }, area, box);
+    }
+
     /** Dialog tulis satu teks: komentar baru, ubah komentar, atau perbaiki kalimat transkrip. */
-    function composeDialog({ title, action, send, initial = '', allowEmpty = false, hint = null, after = reloadComments }) {
+    function composeDialog({ title, action, send, mention = false, initial = '', allowEmpty = false, hint = null, after = reloadComments }) {
       const text = el('textarea', { rows: 4, maxlength: MAX_COMMENT, 'aria-label': title });
       text.value = initial;
       const msg = el('p', { class: 'err', role: 'alert' });
@@ -745,7 +1013,7 @@
             submit.disabled = false;
           }
         },
-      }, el('h3', { text: title }), text, hint ? el('p', { class: 'muted', style: { margin: '6px 0 0', fontSize: '13px' }, text: hint }) : null, msg,
+      }, el('h3', { text: title }), mention ? withMentions(text) : text, hint ? el('p', { class: 'muted', style: { margin: '6px 0 0', fontSize: '13px' }, text: hint }) : null, msg,
         el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Batal'), submit));
       dialog.replaceChildren(form);
       if (!dialog.open) dialog.showModal();
@@ -766,13 +1034,13 @@
         try { await fn(); await reloadComments(); openThread(rootId); } catch (err) { msg.textContent = err.message; }
       };
       const entry = (c) => el('div', { class: 'entry' },
-        el('div', { class: 'who' }, el('span', { class: 'dot', style: { background: c.user?.color || 'var(--control)' } }),
+        el('div', { class: 'who' }, avatar(c.user, true),
           el('b', { text: c.user?.name || 'Anggota terhapus' }),
           el('small', { class: 'muted', text: c.created_at ? new Date(c.created_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : '' })),
-        el('p', { text: c.body }),
+        el('p', {}, bodyParts(c)),
         el('div', { class: 'row left' },
           c.user?.id === me?.id ? el('button', { class: 'btn small', type: 'button', onclick: () => composeDialog({
-            title: 'Ubah komentar', action: 'Simpan', initial: c.body,
+            title: 'Ubah komentar', action: 'Simpan', mention: true, initial: c.body,
             send: (body) => api(`/notebooks/${id}/comments/${c.id}`, { method: 'PATCH', body: { body } }),
           }) }, 'Ubah') : null,
           (c.user?.id === me?.id || myRole === 'owner') ? el('button', { class: 'btn small danger', type: 'button', onclick: () => {
@@ -784,7 +1052,7 @@
           e.preventDefault();
           if (reply.value.trim()) run(() => api(`/notebooks/${id}/comments`, { method: 'POST', body: { parent_id: root.id, body: reply.value.trim() } }));
         },
-      }, reply, el('div', { class: 'row' },
+      }, withMentions(reply), el('div', { class: 'row' },
         canResolve ? el('button', { class: 'btn', type: 'button', onclick: () => run(() => api(`/notebooks/${id}/comments/${root.id}`, { method: 'PATCH', body: { resolved: !root.resolved_at } })) },
           root.resolved_at ? 'Buka lagi' : '✓ Selesai') : null,
         el('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Tutup'),
@@ -792,6 +1060,7 @@
       dialog.replaceChildren(el('h3', { text: `Komentar · hal. ${pageIndex.get(root.page_id) + 1}` }),
         el('div', { class: 'thread' }, [root, ...t.replies].map(entry)), msg, form);
       if (!dialog.open) dialog.showModal();
+      readAlerts({ thread_id: rootId });
     }
 
     // ---- cari di buku: teks halaman (dikirim aplikasi bersama pratinjau) dan transkrip rekaman
@@ -808,6 +1077,7 @@
     async function runSearch() {
       const q = searchInput.value.trim();
       const seq = ++searchSeq;
+      aside.classList.toggle('searching', q.length >= 2);
       if (q.length < 2) { searchResults.replaceChildren(); return; }
       searchResults.replaceChildren(el('p', { class: 'muted hint', text: 'Mencari…' }));
       try {
@@ -816,9 +1086,9 @@
         const hits = res.data.filter((h) => h.type !== 'page' || pageIndex.has(h.page_id));
         searchResults.replaceChildren(...(hits.length ? hits.map((h) => h.type === 'page'
           ? el('button', { class: 'item', onclick: () => showHit(h) },
-              el('small', { text: `hal. ${pageIndex.get(h.page_id) + 1}` }), el('br'), h.text)
+              el('small', { text: `Halaman ${pageIndex.get(h.page_id) + 1}` }), el('span', { class: 'line', text: h.text }))
           : el('button', { class: 'item', onclick: () => playHit(h) },
-              el('small', { text: `${h.title}, ${formatTime(h.start_ms)}` }), el('br'), h.text))
+              el('small', { text: `${h.title}, ${formatTime(h.start_ms)}` }), el('span', { class: 'line', text: h.text })))
           : [el('p', { class: 'muted hint', text: 'Tidak ditemukan. Tulisan tangan hanya bisa dicari kalau sudah pernah dikenali di aplikasi (Cari atau Ke teks).' })]),
         res.truncated ? el('p', { class: 'muted hint', text: 'Hanya 200 hasil pertama yang ditampilkan.' }) : '');
       } catch (err) {
@@ -841,7 +1111,7 @@
       const rec = recordings.find((r) => r.id === h.recording_id);
       if (!rec) return;
       const seek = Math.max(0, h.start_ms - 500);
-      if (activeRec?.id === rec.id && audio.src) { audio.currentTime = seek / 1000; audio.play().catch(() => {}); return; }
+      if (activeRec?.id === rec.id && audio.src) { player.hidden = false; audio.currentTime = seek / 1000; audio.play().catch(() => {}); return; }
       openRecording(rec, seek).then(() => audio.play().catch(() => {}));
     }
 
@@ -849,18 +1119,17 @@
     const members = new Map(); // user id -> { name, color }
     const viewing = new Map(); // user id -> page id
     const pageButtons = new Map(); // page id -> tombol nomor halaman
-    const whoBox = el('div');
+    const whoBox = el('div', { class: 'people', role: 'group', 'aria-label': 'Sedang membuka' });
     let myPage = null;
 
     function renderPresence() {
       const others = [...members.entries()].filter(([uid]) => uid !== me?.id);
-      whoBox.replaceChildren(...(others.length ? [el('h2', { text: `Sedang membuka (${others.length})` }), ...others.map(([uid, m]) => {
+      whoBox.replaceChildren(...others.slice(0, 5).map(([uid, m]) => {
         const pid = viewing.get(uid);
         const on = pid && pageIndex.has(pid);
-        return el('button', { class: 'item who', disabled: !on, onclick: () => on && goTo(pid) },
-          el('span', { class: 'dot', style: { background: m.color || 'var(--control)' } }), ' ', m.name,
-          ' ', el('small', { text: on ? `hal. ${pageIndex.get(pid) + 1}` : 'belum membuka halaman' }));
-      })] : []));
+        const label = on ? `${m.name}, halaman ${pageIndex.get(pid) + 1}` : `${m.name}, belum membuka halaman`;
+        return el('button', { class: 'person', type: 'button', title: label, 'aria-label': label, onclick: () => on && goTo(pid) }, avatar(m), on ? el('small', { text: String(pageIndex.get(pid) + 1) }) : null);
+      }), others.length > 5 ? el('span', { class: 'more', text: `+${others.length - 5}` }) : '');
       pageButtons.forEach((btn, pid) => {
         const here = others.filter(([uid]) => viewing.get(uid) === pid);
         btn.querySelector('.dots')?.remove();
@@ -929,11 +1198,9 @@
     const marksBox = el('input', { type: 'checkbox', onchange: (e) => { showMarks = e.target.checked; pageNodes.forEach((_, pid) => drawMarks(pid)); } });
 
     const resolvedRow = el('label', { class: 'toggle' }, resolvedBox, 'Tampilkan yang sudah selesai');
-    const recSection = el('section', {},
-      el('h2', { text: 'Rekaman' }), recList,
+    const recSection = el('div', {}, recList,
       el('label', { class: 'toggle' }, followBox, 'Saat diputar, sorot tulisan dan ikuti halamannya'),
-      el('label', { class: 'toggle' }, marksBox, 'Tampilkan semua tulisan yang bisa diketuk'),
-      player,
+      el('label', { class: 'toggle' }, marksBox, 'Tampilkan semua tulisan yang bisa diklik'),
       transcriptBox);
 
     // Gambar kecil halaman; dimuat hanya saat terlihat di samping.
@@ -960,27 +1227,46 @@
       return btn;
     }));
 
-    const aside = el('aside', {},
-      searchInput, searchResults,
-      whoBox,
-      el('h2', { text: `${pages.length} halaman` }), thumbs,
-      outlineBox,
-      recSection,
-      el('div', { class: 'h2row' }, el('h2', { text: 'Komentar' }), placeBtn), placeHint,
-      resolvedRow,
-      commentList);
+    // Panel samping bertab; tab yang tidak ada isinya disembunyikan.
+    const panels = { pages: thumbs, outline: outlineBox, recordings: recSection, comments: el('div', {}, commentList, resolvedRow) };
+    const tabNames = { pages: ['pages', 'Halaman'], outline: ['list', 'Isi'], recordings: ['mic', 'Rekaman'], comments: ['comment', 'Komentar'] };
+    Object.entries(tabNames).forEach(([k, [ic, label]]) => {
+      tabButtons[k] = el('button', { type: 'button', role: 'tab', id: `tab-${k}`, 'aria-controls': `panel-${k}`, onclick: () => openTab(k) }, icon(ic), label, k === 'comments' ? el('small') : null);
+      panels[k].id = `panel-${k}`;
+      panels[k].setAttribute('role', 'tabpanel');
+      panels[k].setAttribute('aria-labelledby', `tab-${k}`);
+    });
+    function openTab(k) {
+      tab = k;
+      Object.keys(panels).forEach((x) => { panels[x].hidden = x !== k; tabButtons[x].setAttribute('aria-selected', String(x === k)); });
+    }
+    function syncTabs() {
+      if (!tabButtons.pages) return;
+      tabButtons.outline.hidden = !outline.length;
+      tabButtons.recordings.hidden = !recordings.length;
+      if (tabButtons[tab].hidden) openTab('pages');
+    }
+
+    const aside = el('aside', { 'aria-label': 'Isi buku' },
+      el('div', { class: 'side-top' }, searchInput, el('div', { class: 'tabs', role: 'tablist' }, Object.values(tabButtons))),
+      searchResults, el('div', { class: 'panels' }, Object.values(panels)));
     const viewer = el('div', { class: 'viewer' }, aside,
       el('button', { class: 'veil', 'aria-label': 'Tutup daftar', onclick: () => viewer.classList.remove('open') }),
-      el('div', { class: 'desk' }, pagesMain, zoomBar));
-    const menuBtn = el('button', { class: 'btn small quiet menu', 'aria-label': 'Halaman, rekaman, dan komentar', onclick: () => viewer.classList.toggle('open') }, icon('menu'));
+      el('div', { class: 'desk' }, placeHint, pagesMain, zoomBar, player));
+    const menuBtn = el('button', { class: 'btn icon-btn quiet menu', 'aria-label': 'Halaman, rekaman, dan komentar', onclick: () => viewer.classList.toggle('open') }, icon('menu'));
 
+    openTab('pages');
     renderRecordings();
     pagesMain.append(...pages.map(buildPage));
     readSettings();
-    show(header(nb.title, { actions: [liveBadge, menuBtn] }), viewer, dialog);
+    show(header(nb.title, { actions: [whoBox, liveBadge, placeBtn, menuBtn] }), viewer, dialog);
     pageButtons.forEach((btn) => thumbObserver.observe(btn));
     renderComments();
     setZoom(1);
+    if (threadToOpen) {
+      const t = threads().find((x) => x.root.id === threadToOpen);
+      if (t) { openTab('comments'); document.getElementById(`page-${t.root.page_id}`)?.scrollIntoView({ block: 'start' }); openThread(threadToOpen); }
+    }
 
     // Perubahan dari anggota lain: langsung lewat Reverb; pengecekan berkala tetap jalan sebagai cadangan
     // (tiap 20 detik saat tidak tersambung, tiap 60 detik saat tersambung).
@@ -990,7 +1276,7 @@
           api(`/notebooks/${id}/pages`).then((r) => r.data),
           api(`/notebooks/${id}/recordings`).then((r) => r.data),
         ]);
-        if (fresh.map((p) => p.id).join() !== pages.map((p) => p.id).join()) { notebookView(id); return; }
+        if (fresh.map((p) => p.id).join() !== pages.map((p) => p.id).join()) { if (!dialog.open) notebookView(id); return; }
         fresh.forEach((p) => {
           const node = pageNodes.get(p.id);
           if (!node || !p.preview || node.preview?.asset_id === p.preview.asset_id) return;
@@ -1044,14 +1330,14 @@
       const was = liveOn;
       liveOn = on;
       liveBadge.classList.toggle('on', on);
-      liveBadge.replaceChildren(el('span', { text: on ? 'Langsung' : 'Dicek tiap 20 detik' }));
+      liveBadge.replaceChildren(el('span', { text: on ? 'Langsung' : 'Tidak langsung' }));
       liveBadge.title = on ? 'Perubahan dari anggota lain muncul langsung.' : 'Tidak tersambung langsung; perubahan dicek tiap 20 detik.';
       if (on && !was) { refresh(); refreshSettings().catch(() => {}); } // kejar yang terlewat selama putus
     };
     setLive(false);
 
     let live = null;
-    live = subscribeLive(`presence-notebook.${id}`, (event, data) => {
+    live = hub.join(`presence-notebook.${id}`, (event, data) => {
       if (event !== 'notebook.changed') { onPresence(event, data); return; }
       if (!data) return;
       const d = data.data || {};
@@ -1083,12 +1369,15 @@
     const hash = location.hash || '#/';
     const invite = hash.match(/^#\/invite\/([A-Za-z0-9_-]+)$/);
     if (invite) { inviteView(invite[1]); return; }
-    if (!token || hash === '#/login') { loginView(hash === '#/login' ? '#/' : hash); return; }
+    if (token && hash === '#/login') { location.replace('#/'); return; }
+    if (!token) { loginView(hash === '#/login' ? '#/' : hash); return; }
     if (!me) {
       try { me = (await api('/me')).data ?? null; } catch (err) { if (err.status === 401) { loginView(hash); return; } }
     }
-    const nb = hash.match(/^#\/nb\/([A-Za-z0-9]+)$/);
-    if (nb) { notebookView(nb[1]); return; }
+    if (me) { listenAlerts(); loadAlerts(); }
+    const nb = hash.match(/^#\/nb\/([A-Za-z0-9]+)(?:\/c\/([A-Za-z0-9]+))?$/);
+    if (nb) { notebookView(nb[1], nb[2] || null); return; }
+    if (hash === '#/akun' && me) { accountView(); return; }
     listView();
   }
 

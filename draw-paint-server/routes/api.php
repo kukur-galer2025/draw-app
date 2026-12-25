@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\ActivityController;
+use App\Http\Controllers\Api\AlertController;
 use App\Http\Controllers\Api\AssetController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CommentController;
@@ -14,6 +15,7 @@ use App\Http\Controllers\Api\RecordingController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\SnapshotController;
 use App\Http\Controllers\Api\StudyController;
+use App\Http\Controllers\Api\StudyDaysController;
 use App\Http\Controllers\Api\TapeController;
 use App\Http\Controllers\Api\UploadController;
 use Illuminate\Support\Facades\Route;
@@ -37,10 +39,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('me', [AuthController::class, 'me'])->name('me');
         Route::patch('me', [AuthController::class, 'updateMe'])->name('me.update');
         Route::delete('me', [AuthController::class, 'destroy'])->name('me.destroy');
-        Route::put('me/password', [AuthController::class, 'changePassword'])->name('me.password');
+        Route::put('me/password', [AuthController::class, 'changePassword'])->middleware('throttle:password')->name('me.password');
+        Route::get('me/study-days', [StudyDaysController::class, 'show'])->name('me.study-days');
+        Route::put('me/study-days', [StudyDaysController::class, 'update'])->name('me.study-days.update');
         Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
         Route::get('me/sessions', [AuthController::class, 'sessions'])->name('sessions');
         Route::delete('me/sessions/{tokenId}', [AuthController::class, 'revokeSession'])->whereNumber('tokenId')->name('sessions.revoke');
+
+        Route::get('alerts', [AlertController::class, 'index'])->name('alerts.index');
+        Route::post('alerts/read', [AlertController::class, 'read'])->name('alerts.read');
 
         Route::post('invites/{token}/accept', [InviteController::class, 'accept'])->name('invites.accept');
 

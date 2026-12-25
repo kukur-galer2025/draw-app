@@ -14,6 +14,7 @@
     <a class="btn primary" id="open" href="{{ $intentUrl }}">Buka di aplikasi Draw Paint</a>
     <a class="btn" href="{{ $appUrl }}">Tidak terbuka? Coba link ini</a>
     <a class="btn" href="{{ route('viewer') }}#/invite/{{ $token }}">Tidak pakai Android? Lihat di browser</a>
+    <a class="btn" href="{{ route('download') }}">Belum punya aplikasinya? Unduh</a>
     </div>
     <small>Pastikan aplikasi Draw Paint sudah terpasang dan Anda sudah masuk. Di browser, catatan bisa dilihat dan rekamannya didengarkan, tapi belum bisa ditulisi. Link ini bersifat pribadi, jangan dibagikan ke orang yang tidak dikenal.</small>
     <script>

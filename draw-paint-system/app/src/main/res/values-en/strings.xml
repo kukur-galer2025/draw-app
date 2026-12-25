@@ -53,4 +53,5 @@
     <string name="w_first">✎ Create your first notebook</string>
     <string name="w_no_class">⏰ No more classes today</string>
     <string name="w_today">⏰ Today</string>
+    <string name="quick_note">Quick note</string>
 </resources>

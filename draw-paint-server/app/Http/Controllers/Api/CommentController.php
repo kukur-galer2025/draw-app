@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Collab\Activity;
+use App\Collab\Mentions;
 use App\Collab\Realtime;
 use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\CommentResource;
+use App\Models\Alert;
 use App\Models\Comment;
 use App\Models\Notebook;
 use Illuminate\Http\JsonResponse;
@@ -59,11 +61,13 @@ class CommentController extends Controller
             ...$attrs,
             'notebook_id' => $notebook->id,
             'user_id' => $request->user()->id,
-            'body' => trim($data['body']),
+            'body' => $body = trim($data['body']),
+            'mentions' => Mentions::in($body, $notebook, $request->user()->id) ?: null,
         ])->load('user');
 
         Activity::log($notebook, $request->user(), 'comment.created', ['comment_id' => $comment->id, 'page_id' => $comment->page_id]);
         $this->announce($notebook, $comment, $request);
+        $this->alert($notebook, $comment, Mentions::audience($comment, $notebook));
 
         return (new CommentResource($comment))->response()->setStatusCode(201);
     }
@@ -79,7 +83,10 @@ class CommentController extends Controller
 
         if (array_key_exists('body', $data)) {
             abort_unless($comment->user_id === $user->id, 403, 'Hanya penulis yang bisa mengubah komentar ini.');
+            $known = array_column($comment->mentions ?? [], 'id');
             $comment->body = trim($data['body']);
+            $comment->mentions = Mentions::in($comment->body, $notebook, $user->id) ?: null;
+            $added = array_diff(array_column($comment->mentions ?? [], 'id'), $known);
         }
         if (array_key_exists('resolved', $data)) {
             abort_unless($comment->isRoot(), 422, 'Hanya komentar utama yang bisa ditandai selesai.');
@@ -90,6 +97,8 @@ class CommentController extends Controller
         }
         $comment->save();
         $this->announce($notebook, $comment, $request);
+        // Someone mentioned while editing hears about it too.
+        $this->alert($notebook, $comment, array_fill_keys($added ?? [], Alert::MENTION));
 
         return new CommentResource($comment->load('user'));
     }
@@ -105,6 +114,19 @@ class CommentController extends Controller
         $this->announce($notebook, $comment, $request, deleted: true);
 
         return response()->json(['message' => 'Komentar dihapus.']);
+    }
+
+    /**
+     * @param  array<int, string>  $audience  user id => kind
+     */
+    private function alert(Notebook $notebook, Comment $comment, array $audience): void
+    {
+        foreach ($audience as $userId => $kind) {
+            // A mention added later upgrades the alert the person already had.
+            Alert::where(['user_id' => $userId, 'comment_id' => $comment->id])->delete();
+            Alert::create(['user_id' => $userId, 'notebook_id' => $notebook->id, 'comment_id' => $comment->id, 'kind' => $kind]);
+            Realtime::user($userId, 'alert', ['notebook_id' => $notebook->id, 'comment_id' => $comment->id, 'kind' => $kind]);
+        }
     }
 
     private function announce(Notebook $notebook, Comment $comment, Request $request, bool $deleted = false): void

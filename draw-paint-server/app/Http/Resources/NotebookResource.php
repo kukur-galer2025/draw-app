@@ -26,6 +26,8 @@ class NotebookResource extends JsonResource
             'version' => (int) $this->version,
             'members_count' => $this->whenCounted('members'),
             'pages_count' => $this->whenCounted('pages'),
+            // Picture of the first page, only in the list.
+            'cover' => $this->when(array_key_exists('first_preview', $this->resource->getAttributes()), fn () => json_decode((string) $this->first_preview, true)),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
             'deleted_at' => $this->when($this->deleted_at !== null, fn () => $this->deleted_at->toIso8601String()),

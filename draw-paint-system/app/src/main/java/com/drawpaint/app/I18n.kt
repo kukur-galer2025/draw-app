@@ -34,7 +34,7 @@ object I18n {
         return String.format(Locale.getDefault(), if (english) singular(s, args) else s, *args)
     }
 
-    private val PLURAL = Regex("""%(\d)\${'$'}s ((?:due |new |more )?(?:page|card|class|artwork|color|day|frame|image|item|layer|member|minute|point|recording|stroke|tag|tape|time))(?:es|s)\b""")
+    private val PLURAL = Regex("""%(\d)\${'$'}s ((?:due |new |more )?(?:page|card|class|comment|artwork|color|day|frame|image|item|layer|member|minute|point|recording|stroke|tag|tape|time))(?:es|s)\b""")
 
     /** "1 pages" → "1 page". Hanya mengubah teks terjemahan, bukan isi [args] (misalnya nama buku). */
     private fun singular(text: String, args: Array<out Any?>): String = PLURAL.replace(text) { m ->

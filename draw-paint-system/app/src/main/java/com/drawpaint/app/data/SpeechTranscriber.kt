@@ -161,8 +161,11 @@ object SpeechTranscriber {
 
     // ---------------------------------------------------------------- audio -> PCM 16 kHz mono
 
-    /** Decode [audio] ke PCM 16-bit 16 kHz mono di [out]. Mengembalikan RMS per [TranscriptChunker.FRAME_MS]. */
-    fun decode(audio: File, out: File): FloatArray {
+    /**
+     * Decode [audio] ke PCM 16-bit 16 kHz mono di [out] (null = tidak ditulis). Mengembalikan RMS per
+     * [TranscriptChunker.FRAME_MS]. Berhenti dengan CancellationException begitu [keepGoing] bernilai false.
+     */
+    fun decode(audio: File, out: File?, keepGoing: () -> Boolean = { true }): FloatArray {
         val extractor = MediaExtractor()
         extractor.setDataSource(audio.path)
         val track = (0 until extractor.trackCount).firstOrNull {
@@ -183,10 +186,10 @@ object SpeechTranscriber {
         // Resampling linear: posisi sampel keluaran berikutnya, dalam satuan sampel masukan.
         var pos = 0.0; var prev = 0f; var index = 0L
 
-        val sink = BufferedOutputStream(out.outputStream(), 1 shl 16)
+        val sink = out?.let { BufferedOutputStream(it.outputStream(), 1 shl 16) }
         fun emit(v: Float) {
             val s = (v.coerceIn(-1f, 1f) * 32767f).toInt()
-            sink.write(s and 0xFF); sink.write((s shr 8) and 0xFF)
+            if (sink != null) { sink.write(s and 0xFF); sink.write((s shr 8) and 0xFF) }
             sumSq += (v * v).toDouble(); inFrame++
             if (inFrame == frameSamples) { rms.add(sqrt(sumSq / inFrame).toFloat()); sumSq = 0.0; inFrame = 0 }
         }
@@ -195,6 +198,7 @@ object SpeechTranscriber {
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             while (true) {
+                if (!keepGoing()) throw kotlinx.coroutines.CancellationException()
                 if (!inputDone) {
                     val i = codec.dequeueInputBuffer(10_000)
                     if (i >= 0) {
@@ -242,7 +246,7 @@ object SpeechTranscriber {
             }
             if (inFrame > 0) rms.add(sqrt(sumSq / inFrame).toFloat())
         } finally {
-            sink.close()
+            sink?.close()
             runCatching { codec.stop() }
             codec.release()
             extractor.release()

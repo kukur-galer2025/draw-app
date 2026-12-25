@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\DownloadController;
 use App\Models\Invite;
 use Illuminate\Support\Facades\Route;
 
@@ -11,6 +12,10 @@ Route::get('/privasi', fn () => view('privacy', [
     'trashDays' => config('collab.trash_days'),
 ]))->name('privacy');
 Route::redirect('/privacy', '/privasi', 301);
+
+// Android app download.
+Route::get('/unduh', [DownloadController::class, 'page'])->name('download');
+Route::get('/unduh/draw-paint.apk', [DownloadController::class, 'apk'])->middleware('throttle:invite-preview')->name('download.apk');
 
 // Read-only notebook viewer for members without the Android app (iPhone, laptop).
 Route::view('/app', 'viewer')->name('viewer');

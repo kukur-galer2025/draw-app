@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.Playback
 
 @Composable
-private fun SpeedMenu(open: Boolean, speed: Float, onSpeed: (Float) -> Unit, onDismiss: () -> Unit) {
+private fun SpeedMenu(open: Boolean, speed: Float, onSpeed: (Float) -> Unit, skipSilence: Boolean? = null, onSkipSilence: (Boolean) -> Unit = {}, onDismiss: () -> Unit) {
     DropdownMenu(open, onDismiss, containerColor = if (AppTheme.dark) ChromeRaised else ChromeColor, shape = RoundedCornerShape(14.dp)) {
         Playback.SPEEDS.forEach { s ->
             DropdownMenuItem(
@@ -36,12 +36,16 @@ private fun SpeedMenu(open: Boolean, speed: Float, onSpeed: (Float) -> Unit, onD
                 onClick = { onDismiss(); onSpeed(s) },
             )
         }
+        if (skipSilence != null) DropdownMenuItem(
+            text = { Text((if (skipSilence) "✓ " else "") + tr("Lewati bagian hening"), color = if (skipSilence) Accent else TextPrimary, fontSize = 15.sp) },
+            onClick = { onDismiss(); onSkipSilence(!skipSilence) },
+        )
     }
 }
 
 /** Baris lompat 10 detik dan kecepatan di bawah garis waktu rekaman. */
 @Composable
-fun PlaybackControls(speed: Float, onSkip: (Long) -> Unit, onSpeed: (Float) -> Unit) {
+fun PlaybackControls(speed: Float, onSkip: (Long) -> Unit, onSpeed: (Float) -> Unit, skipSilence: Boolean = false, quietMs: Long? = null, onSkipSilence: (Boolean) -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
     val speedText = tr("Kecepatan %1\$s", Playback.label(speed))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -52,13 +56,20 @@ fun PlaybackControls(speed: Float, onSkip: (Long) -> Unit, onSpeed: (Float) -> U
             SpeedMenu(menu, speed, onSpeed) { menu = false }
         }
     }
+    SwitchRow(tr("Lewati bagian hening"), skipSilence, onSkipSilence)
+    if (skipSilence) Text(
+        when {
+            quietMs == null -> tr("Mencari bagian hening…")
+            quietMs < 1000 -> tr("Tidak ada bagian hening yang jelas di rekaman ini.")
+            else -> tr("%1\$s hening dilewati", formatMs(quietMs))
+        }, color = TextSecondary, fontSize = 11.sp)
 }
 
 /** Pemutar kecil di atas halaman saat panel Rekam ditutup: rekaman tetap bisa dijeda sambil membaca catatan. */
 @Composable
 fun MiniPlayer(
     playback: PlaybackState, speed: Float, onPlay: () -> Unit, onPause: () -> Unit, onSkip: (Long) -> Unit, onSpeed: (Float) -> Unit,
-    onClose: () -> Unit, modifier: Modifier = Modifier,
+    onClose: () -> Unit, modifier: Modifier = Modifier, skipSilence: Boolean = false, onSkipSilence: (Boolean) -> Unit = {},
 ) {
     var menu by remember { mutableStateOf(false) }
     Surface(modifier, color = Overlay, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, ChromeBorder)) {
@@ -71,7 +82,7 @@ fun MiniPlayer(
             Box {
                 val speedText = tr("Kecepatan %1\$s", Playback.label(speed))
                 TextButton(onClick = { menu = true }, Modifier.widthIn(min = 44.dp).semantics { contentDescription = speedText }) { Text(Playback.label(speed), color = Accent) }
-                SpeedMenu(menu, speed, onSpeed) { menu = false }
+                SpeedMenu(menu, speed, onSpeed, skipSilence, onSkipSilence) { menu = false }
             }
             IconAction("close", tr("Tutup pemutar"), onClick = onClose)
         }

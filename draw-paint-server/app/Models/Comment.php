@@ -20,6 +20,7 @@ class Comment extends Model
     protected function casts(): array
     {
         return [
+            'mentions' => 'array',
             'x' => 'float',
             'y' => 'float',
             'resolved_at' => 'datetime',

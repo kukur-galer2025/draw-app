@@ -1,5 +1,6 @@
 package com.drawpaint.app.ui
 
+import kotlinx.coroutines.launch
 import android.graphics.Bitmap
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.Image
@@ -142,6 +143,7 @@ fun FlashcardReview(
     /** Nama buku kartu ini, bila antrean berisi beberapa buku. */
     bookName: ((Flashcard) -> String?)? = null,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var pending by remember { mutableStateOf(queue) }
     var done by remember { mutableIntStateOf(0) }
     var revealed by remember { mutableStateOf(false) }
@@ -165,6 +167,8 @@ fun FlashcardReview(
         if (!revealed) return
         val next = Flashcards.review(c, g)
         onGrade(next)
+        val app = context.applicationContext
+        com.drawpaint.app.DrawPaintApp.ioScope.launch(Flashcards.writer) { com.drawpaint.app.data.quietly { com.drawpaint.app.data.StudyStats.of(app).record(g != Grade.AGAIN) } }
         done++
         revealed = false
         front = null; back = null

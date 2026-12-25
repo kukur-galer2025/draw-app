@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Collab\AppRelease;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
@@ -37,6 +38,8 @@ class MetaController extends Controller
                 'members_per_notebook' => config('collab.limits.members_per_notebook'),
                 'pages_per_notebook' => config('collab.limits.pages_per_notebook'),
             ],
+            // Latest Android app on /unduh, or null when none is published there.
+            'app' => ($release = AppRelease::current()) ? $release + ['url' => route('download')] : null,
             'op_types' => config('collab.ops.types'),
             'google_login' => (bool) config('collab.google.client_ids'),
             'server_time' => now()->toIso8601String(),

@@ -94,6 +94,15 @@ import java.util.Date
 import java.util.Locale
 
 /** Buku catatan yang sedang dibuka di editor. */
+/** Yang harus dilakukan editor begitu buku [bookId] terbuka. */
+sealed interface NoteRequest {
+    val bookId: String
+    /** Buka utas komentar (id server). */
+    data class Thread(override val bookId: String, val threadId: String) : NoteRequest
+    /** Siapkan halaman kosong untuk catatan cepat. */
+    data class Blank(override val bookId: String) : NoteRequest
+}
+
 class NoteSession(
     val notebook: Notebook,
     val pageIndex: Int,
@@ -109,6 +118,9 @@ class NoteSession(
     val onShare: (() -> Unit)? = null,
     /** Sorot area di halaman tertentu begitu dibuka (dari pencarian tulisan di galeri). */
     val focus: Pair<String, FloatArray>? = null,
+    /** Permintaan dari luar editor (notifikasi, catatan cepat) saat buku ini terbuka. */
+    val request: NoteRequest? = null,
+    val onRequestDone: () -> Unit = {},
 ) {
     val paper get() = notebook.paper
     val pxPerMm get() = notebook.paper.pxPerMm
@@ -363,6 +375,10 @@ fun RecordPanel(
     speed: Float = 1f,
     onSkip: (Long) -> Unit = {},
     onSpeed: (Float) -> Unit = {},
+    skipSilence: Boolean = false,
+    /** Lama bagian hening di rekaman yang diputar; null = masih dicari. */
+    quietMs: Long? = null,
+    onSkipSilence: (Boolean) -> Unit = {},
     transcriptSlot: @Composable (Recording) -> Unit = {},
 ) {
     var deleting by remember { mutableStateOf<Recording?>(null) }
@@ -405,7 +421,7 @@ fun RecordPanel(
                         )
                         Text(formatMs(playback.durationMs), color = TextSecondary, fontSize = 11.sp)
                     }
-                    PlaybackControls(speed, onSkip, onSpeed)
+                    PlaybackControls(speed, onSkip, onSpeed, skipSilence, quietMs, onSkipSilence)
                     if (speed != 1f && playback.playing) Text(tr("Sisa %1\$s pada kecepatan ini",
                         formatMs(com.drawpaint.app.data.Playback.remaining(playback.positionMs, playback.durationMs, speed))), color = TextSecondary, fontSize = 11.sp)
                 }

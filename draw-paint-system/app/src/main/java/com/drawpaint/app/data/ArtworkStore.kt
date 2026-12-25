@@ -392,6 +392,14 @@ class ArtworkStore(val root: File) {
 
     private fun summary(id: String, m: DocMeta) = ArtworkSummary(id, m.name, m.width, m.height, m.updatedAt, File(dir(id), "thumb.png"))
 
+    /** Belum ada tulisan atau gambar di halaman ini (layer kertas yang terkunci tidak dihitung). */
+    fun isBlank(id: String): Boolean = runCatching {
+        readMeta(id).layers.filterNot { it.locked }.all { l ->
+            val d = File(dir(id), "layers/${l.id}")
+            d.listFiles().orEmpty().none { it.isFile && it.extension == "bin" } && (l.type != LayerType.VECTOR || readVectors(File(d, VECTOR)).isEmpty())
+        }
+    }.getOrDefault(false)
+
     private fun readMeta(id: String): DocMeta = parseMeta(File(dir(id), META).readText())
 
     private fun writeMeta(id: String, m: DocMeta) {

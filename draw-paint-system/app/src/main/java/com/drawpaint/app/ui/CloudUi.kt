@@ -118,6 +118,16 @@ fun Avatar(name: String, color: String, size: Int = 28) {
 
 // ================================================================ akun
 
+/** Kolom kata sandi dengan tombol untuk melihat yang diketik. */
+@Composable
+private fun PasswordField(value: String, onChange: (String) -> Unit, label: String) {
+    var shown by remember { mutableStateOf(false) }
+    OutlinedTextField(value, { onChange(it.take(100)) }, singleLine = true, label = { Text(label) },
+        visualTransformation = if (shown) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = { TextButton(onClick = { shown = !shown }) { Text(if (shown) tr("Tutupi") else tr("Lihat")) } },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+}
+
 @Composable
 fun AccountDialog(cloud: Cloud, onDismiss: () -> Unit, onSyncNow: (() -> Unit)? = null) {
     val context = LocalContext.current
@@ -135,6 +145,8 @@ fun AccountDialog(cloud: Cloud, onDismiss: () -> Unit, onSyncNow: (() -> Unit)? 
     var info by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
+    var changing by remember { mutableStateOf(false) }
+    var newPassword by remember { mutableStateOf("") }
 
     fun run(block: suspend () -> Unit) {
         busy = true; error = null; info = null
@@ -163,15 +175,29 @@ fun AccountDialog(cloud: Cloud, onDismiss: () -> Unit, onSyncNow: (() -> Unit)? 
                     Text(tr("Buku catatan baru ikut diunggah, dan buku dari perangkat lain ikut diunduh. Gambar (mode melukis) tidak disinkronkan."),
                         fontSize = 12.sp, color = TextSecondary)
                     Text("Server: ${cloud.account.server}", fontSize = 11.sp, color = TextSecondary)
-                    if (!deleting) TextButton(onClick = { deleting = true; error = null }) { Text(tr("Hapus akun…"), color = Danger) }
+                    if (changing) {
+                        Text(tr("Ganti kata sandi"), fontWeight = FontWeight.Medium)
+                        PasswordField(password, { password = it }, tr("Kata sandi sekarang"))
+                        PasswordField(newPassword, { newPassword = it }, tr("Kata sandi baru, minimal 8 karakter"))
+                        Text(tr("Perangkat lain akan keluar dan perlu masuk lagi dengan kata sandi baru."), fontSize = 12.sp, color = TextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(enabled = !busy, onClick = { changing = false; password = ""; newPassword = ""; error = null }) { Text(tr("Batal")) }
+                            TextButton(enabled = !busy && password.isNotEmpty() && newPassword.length >= 8, onClick = {
+                                run {
+                                    cloud.changePassword(password, newPassword)
+                                    password = ""; newPassword = ""; changing = false
+                                    info = tr("Kata sandi sudah diganti.")
+                                }
+                            }) { Text(if (busy) tr("Tunggu…") else tr("Simpan")) }
+                        }
+                    } else if (!deleting) TextButton(onClick = { changing = true; password = ""; error = null; info = null }) { Text(tr("Ganti kata sandi")) }
+                    if (!deleting) TextButton(onClick = { deleting = true; changing = false; error = null }) { Text(tr("Hapus akun…"), color = Danger) }
                     else {
                         Text(tr("Hapus akun permanen?"), fontWeight = FontWeight.Medium, color = Danger)
                         Text(tr("Akun, buku yang Anda miliki di cloud (termasuk di perangkat anggota), rekaman, transkrip, dan komentar Anda ") +
                             tr("dihapus dari server dan tidak bisa dikembalikan. Buku di perangkat ini tetap ada, tapi tidak tersinkron lagi."),
                             fontSize = 12.sp, color = TextSecondary)
-                        OutlinedTextField(deletePassword, { deletePassword = it.take(100) }, singleLine = true, label = { Text(tr("Kata sandi untuk konfirmasi")) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                        PasswordField(deletePassword, { deletePassword = it }, tr("Kata sandi untuk konfirmasi"))
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(enabled = !busy, onClick = { deleting = false; deletePassword = "" }) { Text(tr("Batal")) }
                             TextButton(enabled = !busy && deletePassword.isNotEmpty(), onClick = {
@@ -193,9 +219,7 @@ fun AccountDialog(cloud: Cloud, onDismiss: () -> Unit, onSyncNow: (() -> Unit)? 
                     OutlinedTextField(email, { email = it.trim().take(120) }, singleLine = true, label = { Text("Email") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
                     if (mode != "forgot") {
-                        OutlinedTextField(password, { password = it.take(100) }, singleLine = true, label = { Text(tr("Kata sandi")) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                        PasswordField(password, { password = it }, tr("Kata sandi"))
                     }
                     if (mode == "register") Text(tr("Minimal 8 karakter."), fontSize = 11.sp, color = TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

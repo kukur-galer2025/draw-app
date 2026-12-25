@@ -18,6 +18,8 @@ data class NoteComment(
     val userColor: String,
     val resolved: Boolean,
     val createdAt: String,
+    /** Nama anggota yang disebut dengan @. */
+    val mentions: List<String> = emptyList(),
 ) {
     val isRoot get() = parentId == null
 
@@ -39,6 +41,7 @@ data class NoteComment(
                 userColor = user?.optString("color")?.takeIf { it.isNotEmpty() } ?: "#73737D",
                 resolved = str("resolved_at") != null,
                 createdAt = o.optString("created_at"),
+                mentions = o.optJSONArray("mentions")?.objects().orEmpty().map { it.optString("name") },
             )
         }
     }

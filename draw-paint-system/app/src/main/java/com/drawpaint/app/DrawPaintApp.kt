@@ -15,6 +15,8 @@ class DrawPaintApp : Application() {
         // Pengingat jadwal kuliah: pastikan alarm berikutnya terpasang (mis. setelah aplikasi diperbarui).
         com.drawpaint.app.data.NotebookStore.defaultVectorInk = com.drawpaint.app.data.AppSettings(this).vectorInk
         ioScope.launch { runCatching { ClassReminders.rescheduleAll(this@DrawPaintApp) } }
+        ioScope.launch { runCatching { QuickNoteEntry.publish(this@DrawPaintApp) } }
+        ioScope.launch { runCatching { CommentAlerts.schedule(this@DrawPaintApp, com.drawpaint.app.data.cloud.CloudAccount.get(this@DrawPaintApp).signedIn) } }
         // Isi Sampah yang lewat 30 hari dihapus permanen.
         ioScope.launch { runCatching { com.drawpaint.app.data.Trash(com.drawpaint.app.data.ArtworkStore(this@DrawPaintApp)).purge() } }
     }

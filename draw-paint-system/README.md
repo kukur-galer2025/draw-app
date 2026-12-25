@@ -1,4 +1,4 @@
-# Draw Paint System — v0.8 (melukis + buku catatan + cloud)
+# Draw Paint System — v0.9 (melukis + buku catatan + cloud)
 
 Aplikasi melukis dan mencatat native untuk HP dan tablet Android 10 ke atas (prosesor ARM). Tata letaknya menyesuaikan ukuran layar; pen tidak wajib.
 
@@ -171,6 +171,20 @@ Penghapus menghapus Tinta; aktifkan "Hapus stabilo" di panel penghapus untuk men
 
 **Hari ini:** strip di atas rak dan rak → ⋮ → Hari ini. Isinya kuliah hari ini, ujian terdekat, dan kartu yang perlu diulang dari semua buku; "Latihan" mengulang semuanya sekaligus.
 
+### Fitur v0.9
+
+**Catatan cepat:** tahan ikon aplikasi → Catatan cepat, ubin Setelan Cepat, atau rak → Baru → Catatan cepat. Langsung ke halaman kosong di buku "Catatan cepat"; halaman terakhir yang masih kosong dipakai lagi.
+
+**Notifikasi komentar dan @nama:** ketik `@` di komentar untuk menyebut anggota. Balasan, sebutan, dan komentar baru di buku milik sendiri masuk ke rak → ⋮ → Notifikasi dan ke notifikasi Android; mengetuknya membuka utasnya. Tanpa Firebase: saat aplikasi ditutup, WorkManager mengecek kira-kira tiap 15 menit, dan bisa lebih lama kalau Android sedang menghemat baterai.
+
+**Lewati bagian hening:** sakelar di panel Rekam atau menu kecepatan pemutar kecil. Jeda lebih dari 1,5 detik dilompati, ujung kalimatnya disisakan. Batas hening dihitung dari rekamannya sendiri; kalau suara dan jeda tidak bisa dibedakan, tidak ada yang dilewati. File rekaman tidak diubah.
+
+**Statistik belajar:** di Hari ini, sesudah kartu pertama diulang: hari berturut-turut, jumlah kartu tujuh hari terakhir, dan persentase diingat. Dijumlahkan dari semua perangkat di akun yang sama.
+
+**Pemberitahuan versi baru:** sekali sehari aplikasi mengecek `/api/v1/config` dan menampilkan kartu "Versi baru" di rak yang membuka `/unduh`. Tidak muncul kalau aplikasi dipasang dari Google Play.
+
+**Ganti kata sandi:** rak → ikon akun → Ganti kata sandi. Perangkat lain otomatis keluar.
+
 ### Tata letak antarmuka
 
 - **Rak:** tab Catatan dan Karya, satu tombol **Baru**, dan menu ⋮ di tiap kartu (isinya sama dengan tahan lama). Cari, urutkan, dan filter baru muncul kalau bukunya lebih dari 4 atau sudah diberi folder/tag/favorit.
@@ -201,6 +215,7 @@ Cara kerja singkat: pen, pensil, stabilo, dan penghapus dikirim sebagai data gor
 - **Rekaman suara ikut sinkron:** rekaman yang selesai diunggah (per potongan 4 MB untuk rekaman panjang) beserta tanda waktu tiap tulisan. Anggota lain mengunduhnya saat buku dibuka atau saat rekaman baru masuk, dan bisa memutarnya dengan mengetuk tulisan. Menghapus rekaman ikut menghapusnya di perangkat lain.
 - **Rekaman langsung:** selama merekam, audio dikirim per potongan sekitar 20 detik, berikut tanda waktu tulisan barunya. Anggota yang membuka buku bisa mendengarkan sampai potongan terakhir; pemutar memuat ulang saat potongan baru masuk tanpa kehilangan posisi.
 - **Data belajar ikut sinkron:** kartu hafalan, tanda ★, dan tanggal ujian buku cloud serta template buatan sendiri ikut ke perangkat lain di akun yang sama, tidak terlihat anggota lain. Perubahan dari dua perangkat digabung per kartu/tanda/tanggal, jadi tidak saling menimpa. Dikirim sesaat setelah buku ditutup dan saat rak disinkronkan.
+- **Pratinjau web:** gambar halaman dikirim setelah berhenti menulis 10 detik, saat pindah halaman, dan beberapa detik setelah buku ditutup (paling banyak 8 halaman per sinkron rak).
 - **Rak dan daftar isi ikut sinkron:** lihat bagian rak buku di atas.
 - **Penampil web untuk teman tanpa Android:** `https://draw.amania.id/app` (atau tombol "Lihat di browser" di halaman undangan). Isinya halaman, daftar isi, tautan, rekaman dengan sorotan tulisan dan transkrip, serta komentar (bisa ditambah dan dibalas dari browser). Halamannya sendiri tidak bisa ditulisi dari browser. Ada kolom Cari untuk teks halaman dan transkrip: teks asli PDF dan tulisan tangan yang sudah pernah dikenali (Cari atau Ke teks) ikut terkirim bersama pratinjau halaman, dan pratinjau dikirim ulang begitu tulisan baru dikenali. Hasil halaman disorot di halamannya, hasil transkrip langsung memutar rekaman dari detik itu. Browser juga menampilkan siapa sedang di halaman mana. Perubahan dari anggota lain (komentar, pratinjau halaman, rekaman, transkrip, daftar isi) muncul langsung lewat koneksi realtime yang sama dengan aplikasi; tanda "● Langsung" di kanan atas menunjukkan koneksinya aktif, dan kalau putus browser kembali mengecek tiap 20 detik. Gambar halaman dikirim otomatis sebagai pratinjau JPEG (sisi terpanjang 1.600 px): saat halaman ditutup, atau 10 detik setelah berhenti menulis, paling banyak 5 halaman per 30 detik. Hanya anggota yang bisa mengedit yang mengirim pratinjau.
 
@@ -255,6 +270,7 @@ Toolchain: AGP 9.5.0, Gradle 9.6.0, Kotlin 2.5.0, compileSdk/targetSdk 37, minSd
 - **Kunci upload:** `keystore/drawpaint-upload.jks` dan sandinya di `keystore.properties` (keduanya diabaikan `.gitignore`). **Simpan cadangan keduanya di tempat aman.** Pakai Play App Signing: kalau kunci upload hilang, bisa diganti lewat dukungan Google Play.
 - **Build:** `./gradlew assembleRelease` (APK) atau `./gradlew bundleRelease` (AAB untuk Play Store). R8 aktif (kode dan resource dikecilkan): APK rilis ±17 MB, versi debug ±49 MB. `app/build/outputs/mapping/release/mapping.txt` perlu diunggah ke Play Console supaya laporan crash terbaca. Nama enum dipertahankan karena tersimpan di file buku.
 - **Selalu buka APK rilis sebelum dibagikan.** R8 bisa membuang kelas yang dipanggil lewat refleksi tanpa ada error saat build (pernah terjadi: aplikasi crash saat dibuka karena konstruktor database WorkManager terbuang; aturannya ada di `app/proguard-rules.pro`).
+- **Membagikan APK lewat situs:** naikkan `versionCode`, lalu taruh `draw-paint.apk` dan `release.json` (`version_code`, `version_name`, `size`, `sha256`, `notes`) di branch `release` repo GitHub. `pasang.sh` di VPS memasangnya ke halaman `/unduh`, dan aplikasi lama menampilkan pemberitahuan versi baru.
 - **Kebijakan privasi:** `https://draw.amania.id/privasi` (setelah server dipasang). Isi `PRIVACY_CONTACT` di `.env` server supaya ada kontak.
 - **Penghapusan akun:** di aplikasi (Lainnya → Akun → Hapus akun…). URL untuk Play Console: `https://draw.amania.id/privasi#hapus-akun`.
 - **Jawaban formulir Data Safety** (sesuai kode saat ini):
@@ -310,6 +326,10 @@ Toolchain: AGP 9.5.0, Gradle 9.6.0, Kotlin 2.5.0, compileSdk/targetSdk 37, minSd
 36. Putar rekaman kuliah di 1,5× dan 2×, lompat ±10 detik, tutup panelnya: sorotan tulisan tetap cocok dengan suara.
 37. Pilih 3 halaman sekaligus: pindahkan ke buku lain, bagikan sebagai PDF, lalu hapus dan pulihkan.
 38. Isi jadwal, tanggal ujian, dan beberapa kartu di dua buku; cek "Hari ini", lalu Latihan dari sana.
+39. Buka catatan cepat dari ikon aplikasi (tahan) dan dari ubin Setelan Cepat, juga saat buku lain sedang terbuka.
+40. Dua akun di dua perangkat: sebut @nama di komentar, tutup aplikasi penerima, lalu tunggu notifikasinya (15 menit atau lebih) dan ketuk.
+41. Nyalakan "Lewati bagian hening" pada rekaman kuliah sungguhan: ujung kalimat tidak boleh terpotong.
+42. Tambah halaman di buku cloud, tulis, langsung tutup bukunya; halamannya harus muncul di penampil web dalam setengah menit.
 
 ## Mengukur jeda (gerbang M0)
 
@@ -341,6 +361,10 @@ app/src/main/java/com/drawpaint/app/
 │   ├── PageExtras.kt        Selotip, kartu, daftar isi, tautan per halaman; salin/pindah antarbuku
 │   ├── Playback.kt          Kecepatan putar dan lompatan rekaman
 │   ├── Today.kt             Ringkasan "Hari ini"
+│   ├── StudyStats.kt        Statistik belajar per perangkat
+│   ├── Silence.kt           Bagian hening di rekaman
+│   ├── QuickNote.kt         Halaman catatan cepat
+│   ├── AppUpdate.kt         Cek versi baru
 │   ├── PageTemplates.kt     Template kertas buatan sendiri
 │   ├── SampleBook.kt        Buku contoh
 │   ├── ClassSchedule.kt     Jadwal kuliah mingguan, waktu pengingat berikutnya
@@ -368,6 +392,7 @@ app/src/main/java/com/drawpaint/app/
     ├── ToolIcons.kt         Ikon garis semua alat
     ├── FullScreenDialog.kt  Dialog yang benar-benar menutupi layar (presentasi, latihan, potong gambar)
     ├── TrashUi.kt, TodayUi.kt  Layar Sampah dan Hari ini
+    ├── AlertsUi.kt, MentionField.kt, StudyStatsUi.kt  Notifikasi, saran @nama, statistik
     ├── PageSelectUi.kt      Pilih banyak halaman
     ├── PlaybackUi.kt        Kontrol putar rekaman dan pemutar kecil
     ├── MomentUi.kt, ExamUi.kt  Tanda ★ rekaman, tanggal ujian

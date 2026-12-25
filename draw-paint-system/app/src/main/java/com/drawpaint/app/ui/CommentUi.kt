@@ -17,10 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,7 +51,7 @@ import java.util.Locale
 
 private val timeFormat get() = DateTimeFormatter.ofPattern("d MMM HH:mm", com.drawpaint.app.I18n.locale)
 
-private fun commentTime(iso: String): String =
+internal fun commentTime(iso: String): String =
     runCatching { OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()).format(timeFormat) }.getOrDefault("")
 
 private fun toastShort(context: android.content.Context, t: String) =
@@ -99,7 +101,7 @@ fun CommentPanel(
                     Text(c.userName, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (allPages) Text(tr("hal. %1\$s", pages.indexOf(c.pageId) + 1), color = TextSecondary, fontSize = 11.sp)
                 }
-                Text(c.body, color = if (c.resolved) TextSecondary else TextPrimary, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(commentText(c.body, c.mentions), color = if (c.resolved) TextSecondary else TextPrimary, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 val meta = buildList {
                     if (th.replies.isNotEmpty()) add("${th.replies.size} balasan")
                     if (c.resolved) add(tr("✓ selesai"))
@@ -112,24 +114,23 @@ fun CommentPanel(
 
 /** Tulis komentar baru di titik yang diketuk. */
 @Composable
-fun NewCommentDialog(onDismiss: () -> Unit, onSend: suspend (String) -> Unit) {
+fun NewCommentDialog(members: List<com.drawpaint.app.data.cloud.OnlineMember>, onDismiss: () -> Unit, onSend: suspend (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var body by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf(TextFieldValue("")) }
     var sending by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!sending) onDismiss() },
         title = { Text(tr("Komentar baru")) },
         text = {
-            OutlinedTextField(body, { body = it.take(Comments.MAX_BODY) }, label = { Text(tr("Tulis komentar")) },
-                minLines = 3, modifier = Modifier.fillMaxWidth())
+            MentionField(body, { body = it }, tr("Tulis komentar"), members, minLines = 3)
         },
         confirmButton = {
-            TextButton(enabled = body.isNotBlank() && !sending, onClick = {
+            TextButton(enabled = body.text.isNotBlank() && !sending, onClick = {
                 sending = true
                 scope.launch {
                     try {
-                        onSend(body.trim()); onDismiss()
+                        onSend(body.text.trim()); onDismiss()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -150,10 +151,11 @@ fun CommentThreadDialog(session: SyncSession, rootId: String, pageNumber: Int, o
     val comments by session.comments.collectAsState()
     val role by session.role.collectAsState()
     val thread = Comments.threads(comments).firstOrNull { it.root.id == rootId }
-    var reply by remember { mutableStateOf("") }
+    var reply by remember { mutableStateOf(TextFieldValue("")) }
+    val members = rememberMentionable(session)
     var busy by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<NoteComment?>(null) }
-    var editText by remember { mutableStateOf("") }
+    var editText by remember { mutableStateOf(TextFieldValue("")) }
     val me = session.myId
 
     fun run(op: suspend () -> Unit) {
@@ -171,6 +173,8 @@ fun CommentThreadDialog(session: SyncSession, rootId: String, pageNumber: Int, o
         }
     }
 
+    // Juga saat balasan baru masuk ke utas yang sedang dibuka.
+    LaunchedEffect(rootId, thread?.replies?.size) { if (thread != null) session.markThreadRead(rootId) }
     if (thread == null) {
         // Utasnya dihapus (oleh kita atau anggota lain).
         AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("Komentar")) }, text = { Text(tr("Komentar ini sudah dihapus.")) },
@@ -195,17 +199,17 @@ fun CommentThreadDialog(session: SyncSession, rootId: String, pageNumber: Int, o
                                 Text(commentTime(c.createdAt), color = TextSecondary, fontSize = 11.sp)
                             }
                             if (editing?.id == c.id) {
-                                OutlinedTextField(editText, { editText = it.take(Comments.MAX_BODY) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                                MentionField(editText, { editText = it }, tr("Komentar"), members, minLines = 2)
                                 Row {
-                                    TextButton(enabled = !busy && editText.isNotBlank(), onClick = {
-                                        run { session.editComment(c.id, editText.trim()); editing = null }
+                                    TextButton(enabled = !busy && editText.text.isNotBlank(), onClick = {
+                                        run { session.editComment(c.id, editText.text.trim()); editing = null }
                                     }) { Text(tr("Simpan")) }
                                     TextButton(onClick = { editing = null }) { Text(tr("Batal")) }
                                 }
                             } else {
-                                Text(c.body, color = TextPrimary, fontSize = 13.sp)
+                                Text(commentText(c.body, c.mentions), color = TextPrimary, fontSize = 13.sp)
                                 Row {
-                                    if (Comments.canEdit(c, me)) TextButton(enabled = !busy, onClick = { editing = c; editText = c.body }) { Text(tr("Ubah")) }
+                                    if (Comments.canEdit(c, me)) TextButton(enabled = !busy, onClick = { editing = c; editText = TextFieldValue(c.body, TextRange(c.body.length)) }) { Text(tr("Ubah")) }
                                     if (Comments.canDelete(c, me, role)) TextButton(enabled = !busy, onClick = {
                                         run { session.deleteComment(c.id) }
                                     }) { Text(tr("Hapus"), color = Danger) }
@@ -214,10 +218,10 @@ fun CommentThreadDialog(session: SyncSession, rootId: String, pageNumber: Int, o
                         }
                     }
                 }
-                OutlinedTextField(reply, { reply = it.take(Comments.MAX_BODY) }, label = { Text(tr("Balas")) }, modifier = Modifier.fillMaxWidth())
+                MentionField(reply, { reply = it }, tr("Balas"), members)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ToolButton(tr("Kirim balasan"), Modifier.weight(1f), enabled = !busy && reply.isNotBlank()) {
-                        run { session.replyComment(root.id, reply.trim()); reply = "" }
+                    ToolButton(tr("Kirim balasan"), Modifier.weight(1f), enabled = !busy && reply.text.isNotBlank()) {
+                        run { session.replyComment(root.id, reply.text.trim()); reply = TextFieldValue("") }
                     }
                     if (Comments.canResolve(root, me, role)) {
                         ToolButton(if (root.resolved) tr("Buka lagi") else tr("✓ Selesai"), enabled = !busy) {

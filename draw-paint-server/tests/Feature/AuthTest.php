@@ -146,7 +146,7 @@ class AuthTest extends TestCase
             return true;
         });
 
-        $this->get('/reset-password/'.$token.'?email=lupa@example.com')->assertOk()->assertSee('Atur ulang password');
+        $this->get('/reset-password/'.$token.'?email=lupa@example.com')->assertOk()->assertSee('Atur ulang kata sandi');
         $this->postJson('/api/v1/auth/reset-password', ['token' => 'salah', 'email' => 'lupa@example.com', 'password' => 'baru12345'])
             ->assertUnprocessable();
         $this->postJson('/api/v1/auth/reset-password', ['token' => $token, 'email' => 'lupa@example.com', 'password' => 'baru12345'])

@@ -96,6 +96,11 @@ fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Noteb
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = ZonedDateTime.now() } }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val stats by produceState<com.drawpaint.app.data.StudySummary?>(null, version, now.toLocalDate()) {
+        value = withContext(Dispatchers.IO) { runCatching { com.drawpaint.app.data.StudyStats.of(context).summary(now.toLocalDate()) }.getOrNull() }
+    }
+
     fun study(t: TodayInfo, book: Notebook?) {
         val chosen = t.decks.filter { book == null || it.book.id == book.id }
         studying = chosen.map { it.book }
@@ -143,6 +148,7 @@ fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Noteb
                         colors = ButtonDefaults.buttonColors(containerColor = AccentFill, contentColor = OnAccent)) { Text(tr("Ulang semua (%1\$s kartu)", t.dueCount), fontSize = 15.sp) }
                     t.decks.forEach { d -> TodayRow("cards", d.book.name, tr("%1\$s kartu perlu diulang", d.due.size), action = tr("Latihan")) { study(t, d.book) } }
                 }
+                stats?.takeIf { it.total > 0 }?.let { s -> Section(tr("Statistik belajar")) { StudyStatsCard(s) } }
                 t.last?.let { nb ->
                     Section(tr("Lanjutkan")) { TodayRow("book", name(nb), tr("%1\$s halaman", nb.pages.size)) { onOpen(nb) } }
                 }

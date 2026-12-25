@@ -10,7 +10,8 @@ import androidx.compose.ui.graphics.Color
 
 /**
  * Palet bersama aplikasi Android dan web (draw-paint-server/resources/views/partials/theme.blade.php):
- * hijau botol dan kuningan, seperti buku kulit dengan judul foil. Ubah warna di kedua tempat bersamaan.
+ * hijau botol dan kuningan, seperti buku kulit dengan judul foil. Ubah aksen dan warna sampul di kedua tempat
+ * bersamaan; netral di web sengaja lebih terang.
  */
 object Palette {
     /** Kuningan: aksen tema gelap dan foil judul buku. */
@@ -113,6 +114,9 @@ val DrawPaintColorScheme: ColorScheme
         onPrimaryContainer = TextPrimary,
         secondary = AccentStrong,
         onSecondary = OnAccent,
+        // Sisa jalur slider dan chip terpilih; bawaan Material ungu.
+        secondaryContainer = ChromeBorder,
+        onSecondaryContainer = TextPrimary,
         background = AppBackground,
         onBackground = TextPrimary,
         surface = ChromeColor,

@@ -138,6 +138,10 @@ class AuthController extends Controller
             'current_password' => ['required', 'string', 'current_password:sanctum'],
             'password' => ['required', 'string', PasswordRule::min(8), 'different:current_password'],
             'logout_others' => ['sometimes', 'boolean'],
+        ], [
+            'current_password.current_password' => 'Kata sandi sekarang salah.',
+            'password.min' => 'Kata sandi baru minimal 8 karakter.',
+            'password.different' => 'Kata sandi baru harus berbeda dari yang sekarang.',
         ]);
         $user = $request->user();
         $user->forceFill(['password' => $data['password']])->save();

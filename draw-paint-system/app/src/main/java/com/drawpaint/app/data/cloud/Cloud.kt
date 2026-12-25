@@ -66,6 +66,11 @@ class Cloud(val account: AccountStore) {
     suspend fun forgotPassword(email: String): String =
         api.post("/api/v1/auth/forgot-password", JSONObject().put("email", email)).optString("message")
 
+    /** Ganti kata sandi; perangkat lain otomatis keluar, perangkat ini tetap masuk. */
+    suspend fun changePassword(current: String, new: String) {
+        api.put("/api/v1/me/password", JSONObject().put("current_password", current).put("password", new))
+    }
+
     suspend fun logout() {
         runCatching { api.post("/api/v1/auth/logout") }.onFailure { /* token tetap dihapus di perangkat */ }
         account.signOut()
@@ -271,6 +276,7 @@ object CloudSync {
             pages.add(local)
             link.pages[local] = rp.getString("id")
             rememberBase(store, link, local, rp)
+            if (!rp.isNull("preview")) PagePreview.version(store, local)?.let { link.previews[local] = it }
             base[rp.getString("id")] = rp.optJSONObject("snapshot")?.optLong("seq") ?: 0L
         }
         nb = nb.copy(pages = pages)
@@ -356,6 +362,11 @@ object CloudSync {
             runCatching { pushNewPages(cloud, store, notebooks, nb.id) }.onFailure { failed++ }
             runCatching { flushOutbox(cloud, store, notebooks, nb.id) }.onFailure { failed++ }
         }
+        var previews = MAX_PREVIEWS_PER_SYNC
+        for (nb in local) {
+            if (previews <= 0) break
+            if (nb.id != skipLocal) runCatching { previews -= flushPreviews(cloud, store, notebooks, nb.id, previews) }.onFailure { failed++ }
+        }
         // Rak dan daftar isi. Buku yang sedang dibuka ditangani SyncSession.
         val byId = remote.associateBy { it.id }
         var examsChanged = false
@@ -431,6 +442,40 @@ object CloudSync {
                 r
             }
         }
+    }
+
+    private const val MAX_PREVIEWS_PER_SYNC = 8
+
+    /**
+     * Kirim pratinjau web halaman yang berubah di buku yang tidak sedang dibuka, misalnya buku yang langsung ditutup
+     * setelah ditulisi. Paling banyak [limit] halaman; mengembalikan jumlah yang terkirim.
+     */
+    suspend fun flushPreviews(cloud: Cloud, store: ArtworkStore, notebooks: NotebookStore, nbId: String, limit: Int): Int {
+        val link = CloudLink.load(store, nbId) ?: return 0
+        if (!link.role.canEdit) return 0
+        val nb = runCatching { notebooks.load(nbId) }.getOrNull() ?: return 0
+        var sent = 0
+        for (page in nb.pages) {
+            if (sent >= limit) break
+            val remote = link.pages[page] ?: continue
+            val version = PagePreview.version(store, page) ?: continue
+            // Tulisan teman yang belum digambar di sini: gambarnya dikirim oleh perangkat yang menggambarnya.
+            if (link.previews[page] == version || PendingOps.has(store, page)) continue
+            try {
+                PagePreview.upload(cloud, store, link.remoteId, page, remote, version, File(System.getProperty("java.io.tmpdir")!!))
+                sent++
+            } catch (e: ApiException) {
+                if (e.status !in 400..499 || e.status == 401 || e.status == 429) throw e
+            } catch (e: OutOfMemoryError) {
+                // halaman terlalu besar untuk perangkat ini; dicoba lagi kalau berubah
+            }
+            link.previews[page] = version
+            // Baca ulang sebelum menyimpan: sesi yang baru ditutup bisa masih mencatat sesuatu di file yang sama.
+            val fresh = CloudLink.load(store, nbId) ?: return sent
+            fresh.previews[page] = version
+            CloudLink.save(store, nbId, fresh)
+        }
+        return sent
     }
 
     /** Kirim antrean buku yang tidak sedang dibuka (dipakai worker). */

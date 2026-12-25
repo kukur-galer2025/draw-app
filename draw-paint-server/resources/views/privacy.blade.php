@@ -1,9 +1,10 @@
 @extends('layout')
 @section('title', 'Kebijakan Privasi · Draw Paint')
 @section('card_class', 'doc')
+@section('public', '1')
 @section('content')
   <h1>Kebijakan Privasi</h1>
-  <p>Berlaku sejak 24 Desember 2026 untuk aplikasi Android Draw Paint dan server {{ parse_url(url('/'), PHP_URL_HOST) }}.</p>
+  <p>Berlaku sejak 25 Desember 2026 untuk aplikasi Android Draw Paint dan server {{ parse_url(url('/'), PHP_URL_HOST) }}.</p>
 
   <h2>Ringkasnya</h2>
   <p>Catatan dan gambar Anda tersimpan di perangkat Anda. Data baru dikirim ke server kami kalau Anda masuk akun cloud untuk sinkron atau kolaborasi. Kami tidak menjual data, tidak memasang iklan, dan tidak memakai pelacak pihak ketiga.</p>
@@ -15,12 +16,14 @@
     <li>Cadangan otomatis hanya disimpan ke lokasi yang Anda pilih sendiri (misalnya file di Google Drive). Kami tidak bisa mengaksesnya.</li>
   </ul>
 
+  <p>Tanpa akun pun, aplikasi memeriksa paling sering sekali sehari apakah ada versi baru. Pemeriksaan ini tidak mengirim catatan atau identitas Anda.</p>
+
   <h2>Data yang dikirim ke server kami (kalau Anda memakai akun cloud)</h2>
   <ul>
     <li><strong>Akun:</strong> nama, alamat email, kata sandi (disimpan sebagai hash, tidak bisa dibaca), dan warna avatar.</li>
     <li><strong>Isi buku yang disinkron:</strong> halaman, gambar pratinjau halaman, teks PDF dan tulisan tangan yang sudah dikenali (untuk pencarian), daftar isi, tautan antarhalaman, rekaman suara, transkrip, dan komentar.</li>
-    <li><strong>Data pribadi Anda di buku:</strong> favorit, folder, tag, tab yang terbuka, selotip, kartu hafalan, tanda penting di rekaman, tanggal ujian, dan template kertas buatan sendiri. Hanya Anda yang melihatnya.</li>
-    <li><strong>Kolaborasi:</strong> daftar anggota buku, link undangan, dan halaman yang sedang dibuka anggota (hanya selama terhubung, tidak disimpan).</li>
+    <li><strong>Data pribadi Anda di buku:</strong> favorit, folder, tag, tab yang terbuka, selotip, kartu hafalan, tanda penting di rekaman, tanggal ujian, template kertas buatan sendiri, dan jumlah kartu yang diulang per hari. Hanya Anda yang melihatnya.</li>
+    <li><strong>Kolaborasi:</strong> daftar anggota buku, link undangan, dan halaman yang sedang dibuka anggota (hanya selama terhubung, tidak disimpan). Komentar yang menyebut atau membalas Anda dicatat sebagai notifikasi selama 90 hari.</li>
     <li><strong>Data teknis:</strong> alamat IP dan waktu akses di log server untuk keamanan dan pembatasan penyalahgunaan.</li>
   </ul>
   <p>Data dikirim lewat koneksi terenkripsi (HTTPS/WSS). Anggota buku bersama bisa melihat isi buku itu sesuai perannya (pemilik, editor, atau pembaca).</p>
@@ -36,7 +39,7 @@
   <h2>Izin aplikasi</h2>
   <ul>
     <li><strong>Mikrofon:</strong> hanya saat Anda menekan rekam.</li>
-    <li><strong>Notifikasi dan alarm:</strong> untuk pengingat jadwal kuliah dan rekaman yang sedang berjalan.</li>
+    <li><strong>Notifikasi dan alarm:</strong> untuk pengingat jadwal kuliah, komentar baru, dan rekaman yang sedang berjalan.</li>
     <li><strong>Internet:</strong> untuk sinkron, kolaborasi, dan unduhan model pengenal.</li>
   </ul>
 

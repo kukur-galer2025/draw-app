@@ -19,6 +19,8 @@ Backend kolaborasi buku catatan untuk aplikasi Draw Paint (Android). Dibangun de
 | Rekaman | Rekaman suara + tanda waktu tiap tulisan, ditambah bertahap saat merekam |
 | Penampil web | `https://draw.amania.id/app`: masuk/daftar, daftar buku, lihat halaman, daftar isi, tautan antarhalaman, putar rekaman dengan sorotan tulisan dan transkrip (editor bisa memperbaiki kalimatnya), serta komentar (tambah, balas, selesai). Ada pencarian (teks halaman + transkrip) dan daftar siapa sedang di halaman mana. Berlangganan `presence-notebook.{id}` lewat Reverb dengan token login yang sama, jadi perubahan muncul langsung; kalau websocket putus, kembali mengecek tiap 20 detik. Untuk anggota tanpa Android (iPhone, laptop); halamannya sendiri tidak bisa ditulisi dari browser. Halaman undangan punya tombol "Lihat di browser". Gambar halaman dikirim aplikasi sebagai pratinjau |
 | Kebijakan privasi | `/privasi` (alias `/privacy`), wajib untuk Google Play. Bagian `#hapus-akun` menjelaskan cara menghapus akun. Kontak diambil dari `PRIVACY_CONTACT` di `.env` (kosong = disembunyikan). Semua halaman web punya tautan ke sini |
+| Notifikasi komentar | Sebutan `@nama`, balasan, dan komentar di buku sendiri dicatat per pengguna. Langsung muncul di penampil web; aplikasi mengambilnya berkala (tanpa Firebase) |
+| Halaman depan dan unduhan | `/` memperkenalkan aplikasi, `/unduh` menyajikan APK dari `storage/app/release` (`draw-paint.apk` + `release.json`). Rilis yang tidak lengkap tidak ditawarkan |
 | Aktivitas | Riwayat siapa mengubah apa |
 | Perawatan | `collab:compact` (pangkas goresan yang sudah tercakup snapshot), `collab:prune` (sampah lama, upload terbengkalai, undangan mati), terjadwal tiap malam |
 
@@ -48,13 +50,16 @@ DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/
 
 | Metode | Path | Fungsi |
 |---|---|---|
-| GET | `/config` | Info server untuk aplikasi: alamat websocket, key, batas, jenis op (publik) |
+| GET | `/config` | Info server untuk aplikasi: alamat websocket, key, batas, jenis op, dan `app` = versi aplikasi yang tersedia di `/unduh` (atau null) (publik) |
 | GET | `/health` | Status database, cache, realtime |
 | POST | `/auth/register`, `/auth/login`, `/auth/google` | Dapat `token` (+ `device_name`) |
 | POST | `/auth/forgot-password`, `/auth/reset-password` | Reset password lewat email |
 | POST | `/auth/logout` | Cabut token perangkat ini |
 | GET/PATCH/DELETE | `/me` | Profil, ubah nama/warna, hapus akun. `open_tabs` (maks 8 id buku) + `open_tabs_updated_at` (ms) = tab buku terbuka, disinkron antar perangkat pengguna; perubahan yang lebih lama diabaikan. Hanya terlihat oleh pengguna itu sendiri |
 | PUT | `/me/password` | Ganti password (perangkat lain ikut keluar) |
+| GET/PUT | `/me/study-days` | Statistik belajar `{device, days:{"2026-12-25":[diulang, diingat]}}`, disimpan per perangkat (maks. 20 perangkat, 400 hari) dan dijumlahkan aplikasi |
+| GET | `/alerts?after=&unread=` | 50 notifikasi komentar terbaru dan jumlah `unread` |
+| POST | `/alerts/read` | Tandai dibaca: `{ids:[...]}`, `{thread_id}`, atau `{all:true}` |
 | GET/DELETE | `/me/sessions[/{id}]` | Perangkat yang login |
 | GET/POST | `/notebooks` | Daftar (`q`, `scope=all/owned/shared`, `cursor`) / buat |
 | GET/PATCH/DELETE | `/notebooks/{id}` | Detail / ubah (`version` wajib) / ke sampah |
@@ -79,7 +84,7 @@ DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/
 | POST | `/notebooks/{id}/recordings/{recId}/segments` | Tambah potongan audio rekaman yang masih berjalan `{asset_id,index,duration_ms?}`. `index` harus = jumlah potongan sekarang; kirim ulang potongan yang sama aman, indeks loncat dijawab 422, aset lain di indeks yang sudah terisi dijawab 409 |
 | PUT | `/notebooks/{id}/recordings/{recId}/transcript` | Transkrip ucapan rekaman `{updated_at,language,segments:[{start_ms,end_ms,text}]}` (editor). Yang lebih lama dari yang tersimpan diabaikan. Daftar rekaman hanya memuat `transcript_updated_at`; isi `transcript` ada di detail rekaman |
 | GET | `/notebooks/{id}/search?q=` | Cari di teks halaman dan transkrip (huruf besar/kecil, aksen, dan spasi ganda diabaikan; `q` 2–80 huruf). Hasil `[{type:"page",page_id,position,text,bounds} \| {type:"transcript",recording_id,title,start_ms,text}]`, paling banyak 200 (`truncated`) |
-| GET, POST | `/notebooks/{id}/comments` | Komentar buku (`?page_id=` opsional). Buat: komentar utama `{page_id,x,y,body}` (koordinat piksel halaman) atau balasan `{parent_id,body}`. Semua anggota, termasuk viewer, boleh berkomentar |
+| GET, POST | `/notebooks/{id}/comments` | Komentar buku (`?page_id=` opsional). Buat: komentar utama `{page_id,x,y,body}` (koordinat piksel halaman) atau balasan `{parent_id,body}`. Semua anggota, termasuk viewer, boleh berkomentar. `@Nama Anggota` di `body` dikenali server dan dikembalikan sebagai `mentions` |
 | PATCH, DELETE | `/notebooks/{id}/comments/{commentId}` | Ubah `body` (penulis saja) atau `resolved` (komentar utama; penulis atau editor). Hapus: penulis atau pemilik buku; balasan ikut terhapus. Setiap perubahan disiarkan sebagai `comment.changed` |
 | PUT | `/notebooks/{id}/shelf` | Rak pribadi pengguna untuk buku ini `{favorite,folder,tags,updated_at}` (ms). Perubahan yang lebih lama dari yang tersimpan diabaikan. Ikut muncul sebagai `shelf` di daftar dan detail buku, hanya untuk pengguna itu sendiri |
 | GET/PUT | `/notebooks/{id}/tapes` | Selotip pribadi `{tapes:[{id,page,l,t,r,b,color}], updated_at}` (maks 2000). Disimpan per anggota, yang terbaru menang. Daftar/detail buku hanya membawa `tapes_updated_at` |
@@ -91,7 +96,7 @@ Websocket (protokol Pusher, jadi bisa memakai library Pusher untuk Android):
 - URL: `wss://draw.amania.id/app/{key}?protocol=7`
 - Otorisasi channel: `POST /api/broadcasting/auth` dengan token yang sama.
 - `presence-notebook.{id}`: event `ops.appended`, `notebook.changed`, member_added/removed, dan client event `client-*` (kursor, goresan setengah jadi). `client-viewing` `{user_id, page_id}` = halaman server yang sedang dibuka anggota itu (`page_id` null = tidak di halaman mana pun); dikirim saat pindah halaman dan saat ada anggota baru bergabung.
-- `private-App.Models.User.{userId}`: event `user.notified` (ditambahkan, dikeluarkan, peran berubah, buku dihapus).
+- `private-App.Models.User.{userId}`: event `user.notified` (ditambahkan, dikeluarkan, peran berubah, buku dihapus, dan `alert` = notifikasi komentar baru).
 
 ### Alur sinkronisasi untuk aplikasi
 
@@ -123,7 +128,7 @@ Untuk VPS yang juga dipakai situs lain. Skripnya tidak mengubah Nginx, firewall,
    ```
 7. Isi `PRIVACY_CONTACT` dan `MAIL_*` di `.env`, lalu `php8.4 artisan config:cache`. Tanpa SMTP, email lupa sandi tidak terkirim.
 
-Memperbarui: push ke GitHub, lalu jalankan `pasang.sh` lagi. Kalau gagal di tengah jalan, versi lama dipasang kembali. Cadangan harian ada di `~/drawpaint-backups` (7 hari).
+Memperbarui: push ke GitHub, lalu jalankan `pasang.sh` lagi. Skrip yang sama mengambil APK dari branch `release` (kalau ada) untuk halaman `/unduh`. Kalau gagal di tengah jalan, versi lama dipasang kembali. Cadangan harian ada di `~/drawpaint-backups` (7 hari).
 
 ## Deploy ke VPS kosong
 

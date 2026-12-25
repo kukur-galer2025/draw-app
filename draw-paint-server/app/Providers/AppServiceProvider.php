@@ -32,6 +32,8 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(10)->by('auth:'.$r->ip().'|'.strtolower((string) $r->input('email'))),
             Limit::perMinute(30)->by('auth-ip:'.$r->ip()),
         ]);
+        // Guessing the current password from a stolen session must be slow.
+        RateLimiter::for('password', fn (Request $r) => Limit::perMinute(6)->by('pw:'.$key($r)));
         RateLimiter::for('invite-preview', fn (Request $r) => Limit::perMinute(30)->by('inv:'.$r->ip()));
 
         ResetPassword::createUrlUsing(fn ($user, string $token) => config('collab.public_url')

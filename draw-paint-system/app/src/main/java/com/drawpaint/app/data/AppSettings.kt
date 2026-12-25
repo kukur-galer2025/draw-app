@@ -186,6 +186,16 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
         get() = Playback.valid(prefs.getFloat("playback_speed", 1f))
         set(v) = prefs.edit().putFloat("playback_speed", Playback.valid(v)).apply()
 
+    /** Lewati bagian hening saat memutar rekaman. */
+    var skipSilence: Boolean
+        get() = prefs.getBoolean("skip_silence", false)
+        set(v) = prefs.edit().putBoolean("skip_silence", v).apply()
+
+    /** Buku untuk catatan cepat; null = belum pernah dipakai. */
+    var quickNoteId: String?
+        get() = prefs.getString("quick_note", null)
+        set(v) = prefs.edit().putString("quick_note", v).apply()
+
     /** Tab rak yang terakhir dibuka: true = Catatan, false = Karya. */
     var shelfNotes: Boolean
         get() = prefs.getBoolean("shelf_notes", true)

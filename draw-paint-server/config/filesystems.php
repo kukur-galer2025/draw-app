@@ -38,6 +38,14 @@ return [
             'report' => false,
         ],
 
+        // Android app offered on /unduh, see App\Collab\AppRelease.
+        'release' => [
+            'driver' => 'local',
+            'root' => storage_path('app/release'),
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

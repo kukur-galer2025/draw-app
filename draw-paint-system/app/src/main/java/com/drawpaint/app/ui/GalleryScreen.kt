@@ -1,5 +1,6 @@
 package com.drawpaint.app.ui
 
+import androidx.lifecycle.repeatOnLifecycle
 import com.drawpaint.app.tr
 import android.content.Context
 import android.graphics.Bitmap
@@ -123,6 +124,11 @@ fun GalleryScreen(
     onContinue: (Notebook) -> Unit = onOpenNotebook,
     /** Tab terakhir (Catatan atau Karya); null = selalu mulai dari Catatan. */
     settings: com.drawpaint.app.data.AppSettings? = null,
+    unreadAlerts: Int = 0,
+    onAlerts: () -> Unit = {},
+    onQuickNote: () -> Unit = {},
+    release: com.drawpaint.app.data.AppRelease? = null,
+    onReleaseClosed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -305,6 +311,7 @@ fun GalleryScreen(
                     IconAction("dots", stringResource(R.string.more)) { moreMenu = true }
                     IconMenu(moreMenu, listOfNotNull(
                         ShelfOption("today", tr("Hari ini")) { todayOpen = true }.takeIf { notebookList.isNotEmpty() },
+                        ShelfOption("bell", if (unreadAlerts > 0) tr("Notifikasi (%1\$s)", unreadAlerts) else tr("Notifikasi")) { onAlerts() }.takeIf { cloudUser != null },
                         ShelfOption("cloud", stringResource(R.string.cloud_books)) { onCloudLibrary() }.takeIf { cloud != null },
                         ShelfOption("link", stringResource(R.string.join_invite)) { onJoin() }.takeIf { cloud != null },
                         ShelfOption("theme", tr("Tampilan")) { themeOpen = true },
@@ -334,7 +341,7 @@ fun GalleryScreen(
                     val strip = today?.takeIf { filter == ShelfFilter.All && shelfQuery.isBlank() && com.drawpaint.app.data.Today.summary(it, java.time.LocalDate.now()) != null }
                     val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                     // Ringkasan baru muncul setelah raknya tampil: tanpa ini grid menahan buku pertama dan ringkasannya tersembunyi di atas.
-                    LaunchedEffect(strip != null) { if (strip != null && grid.firstVisibleItemIndex <= 1) grid.scrollToItem(0) }
+                    LaunchedEffect(strip != null, unreadAlerts > 0, release != null) { if ((strip != null || unreadAlerts > 0 || release != null) && grid.firstVisibleItemIndex <= 3) grid.scrollToItem(0) }
                     LazyVerticalGrid(
                         state = grid,
                         columns = cardGrid(168.dp),
@@ -342,6 +349,14 @@ fun GalleryScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
+                        val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+                        if (release != null) item(key = "release", span = full) {
+                            ShelfNotice("import", tr("Versi baru %1\$s tersedia", release.name), release.notes.ifEmpty { tr("Ketuk untuk mengunduh. Catatan Anda tetap aman.") }, onClose = onReleaseClosed) {
+                                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(release.url))) }
+                                    .onFailure { toast(tr("Tidak ada browser untuk membuka halaman unduhan")) }
+                            }
+                        }
+                        if (unreadAlerts > 0) item(key = "alerts", span = full) { ShelfNotice("comments", tr("%1\$s komentar baru", unreadAlerts), tr("Dari buku bersama")) { onAlerts() } }
                         if (strip != null) item(key = "today", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { TodayStrip(strip) { todayOpen = true } }
                         items(shownBooks, key = { it.id }) { nb ->
                             var menu by remember { mutableStateOf(false) }
@@ -399,7 +414,7 @@ fun GalleryScreen(
         // Di layar kosong tombolnya sudah ada di tengah.
         if (if (showNotes) notebookList.isNotEmpty() else items.isNotEmpty()) NewButton(
             if (showNotes) stringResource(R.string.new_notebook) else stringResource(R.string.new_artwork),
-            if (showNotes) listOf(blankBook, importBook, scanBook) else listOf(blankArt, artFromImage, artLayered),
+            if (showNotes) listOf(blankBook, ShelfOption("note_add", tr("Catatan cepat")) { onQuickNote() }, importBook, scanBook) else listOf(blankArt, artFromImage, artLayered),
             Modifier.align(Alignment.BottomEnd).padding(24.dp),
         )
     }
@@ -659,6 +674,10 @@ fun DrawPaintRoot(
     onPdfHandled: () -> Unit = {},
     incomingNotebook: String? = null,
     onNotebookHandled: () -> Unit = {},
+    incomingComment: com.drawpaint.app.CommentTarget? = null,
+    onCommentHandled: () -> Unit = {},
+    incomingQuickNote: Boolean = false,
+    onQuickNoteHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // FL-02: buka kembali karya yang terakhir sedang dikerjakan.
@@ -734,7 +753,11 @@ fun DrawPaintRoot(
         if (!force && now - lastSyncAll < minGapMs) return
         lastSyncAll = now
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { CloudSync.syncAll(cloud, store, notebooks, openNotebook?.id, tabs = settings) } }
+            val r = withContext(Dispatchers.IO) { runCatching {
+                CloudSync.syncAll(cloud, store, notebooks, openNotebook?.id, tabs = settings).also {
+                    cloudUser?.let { u -> runCatching { com.drawpaint.app.data.StudyStats.of(context).sync(cloud.api, u.id) } }
+                }
+            } }
             // Tab dari perangkat lain (buku yang sedang dibuka tetap jadi tab).
             tabs = settings.openTabs.let { t -> openNotebook?.id?.let { Tabs.opened(t, it) } ?: t }
             galleryRefresh++
@@ -773,6 +796,68 @@ fun DrawPaintRoot(
             openNotebook = it; pendingNotebook = null; pendingFocus = null
         }
     }
+
+    // ================================================================ notifikasi komentar, catatan cepat, versi baru
+    var request by remember { mutableStateOf<NoteRequest?>(null) }
+    var alertsOpen by remember { mutableStateOf(false) }
+    var unread by remember(cloudUser?.id) { mutableIntStateOf(0) }
+    var waiting by remember { mutableStateOf<String?>(null) }
+    var release by remember { mutableStateOf<com.drawpaint.app.data.AppRelease?>(null) }
+    val onShelf = openId == null && openNotebook == null
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+
+    LaunchedEffect(cloudUser?.id) {
+        com.drawpaint.app.CommentAlerts.schedule(context, cloudUser != null)
+        withContext(Dispatchers.IO) { runCatching { com.drawpaint.app.data.StudyStats.of(context).forgetOthers(cloudUser?.id ?: -1L) } }
+    }
+    // Lonceng diperbarui selama rak terlihat; di dalam buku, komentar muncul langsung lewat koneksi realtime.
+    LaunchedEffect(cloudUser?.id, onShelf, alertsOpen) {
+        val user = cloudUser ?: return@LaunchedEffect
+        if (!onShelf || alertsOpen) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                try {
+                    val page = com.drawpaint.app.data.cloud.Alerts.load(cloud.api, unreadOnly = true)
+                    unread = page.unread
+                    com.drawpaint.app.CommentAlerts.seen(context, user.id, page)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { /* offline: coba lagi nanti */ }
+                delay(60_000)
+            }
+        }
+    }
+    LaunchedEffect(onShelf) {
+        if (!onShelf) return@LaunchedEffect
+        val update = com.drawpaint.app.data.AppUpdate(context)
+        release = withContext(Dispatchers.IO) { runCatching { update.check(cloud.api) }.getOrNull() }
+    }
+
+    fun openComment(t: com.drawpaint.app.CommentTarget) {
+        if (cloudUser == null) { accountOpen = true; return }
+        scope.launch {
+            val book = withContext(Dispatchers.IO) { runCatching { CloudSync.localFor(store, notebooks, t.notebookId) }.getOrNull() } ?: run {
+                waiting = tr("Mengunduh buku…")
+                val r = withContext(Dispatchers.IO) { runCatching { CloudSync.download(cloud, store, notebooks, t.notebookId) } }
+                waiting = null
+                r.onFailure { Toast.makeText(context, cloudError(it), Toast.LENGTH_LONG).show() }
+                r.getOrNull()?.also { galleryRefresh++ }
+            } ?: return@launch
+            request = NoteRequest.Thread(book.id, t.threadId)
+            val page = withContext(Dispatchers.IO) { CloudLink.load(store, book.id)?.localPage(t.pageId) }
+            openBookChecked(book, book.pages.indexOf(page).coerceAtLeast(0))
+        }
+    }
+    fun quickNote() {
+        val open = openNotebook
+        if (open != null && open.id == settings.quickNoteId) { request = NoteRequest.Blank(open.id); return }
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { com.drawpaint.app.data.QuickNote.prepare(store, notebooks, settings) } }
+            r.onSuccess { (book, page) -> galleryRefresh++; openBookChecked(book, page) }
+                .onFailure { Toast.makeText(context, tr("Gagal membuat buku catatan"), Toast.LENGTH_SHORT).show() }
+        }
+    }
+    LaunchedEffect(incomingComment) { incomingComment?.let { onCommentHandled(); alertsOpen = false; openComment(it) } }
+    LaunchedEffect(incomingQuickNote) { if (incomingQuickNote) { onQuickNoteHandled(); quickNote() } }
+    waiting?.let { msg -> AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text(msg) }) }
 
     // PDF dari aplikasi lain: impor jadi buku catatan lalu buka.
     var pdfBusy by remember { mutableStateOf<String?>(null) }
@@ -879,6 +964,8 @@ fun DrawPaintRoot(
                     signedIn = cloudUser != null,
                     onShare = { sharing = true },
                     focus = openFocus,
+                    request = request?.takeIf { it.bookId == nb.id },
+                    onRequestDone = { request = null },
                 ),
                 closeRequest = closeRequest,
             )
@@ -906,6 +993,11 @@ fun DrawPaintRoot(
             onCloudLibrary = { if (cloudUser == null) accountOpen = true else libraryOpen = true },
             onSearch = { searching = true },
             settings = settings,
+            unreadAlerts = unread,
+            onAlerts = { alertsOpen = true },
+            onQuickNote = { quickNote() },
+            release = release,
+            onReleaseClosed = { release?.let { com.drawpaint.app.data.AppUpdate(context).dismiss(it) }; release = null },
         )
     } else {
         androidx.compose.runtime.key(current) {
@@ -944,6 +1036,11 @@ fun DrawPaintRoot(
             onDismiss = { searching = false },
         )
     }
+    if (alertsOpen) AlertsScreen(
+        cloud, onOpen = { alertsOpen = false; openComment(it) },
+        onLoaded = { p -> unread = p.unread; cloudUser?.let { com.drawpaint.app.CommentAlerts.seen(context, it.id, p) } },
+        onDismiss = { alertsOpen = false },
+    )
     if (accountOpen) AccountDialog(cloud, onDismiss = { accountOpen = false }, onSyncNow = { syncAll(true) })
     if (libraryOpen) {
         CloudLibraryDialog(

@@ -19,6 +19,7 @@ class CommentResource extends JsonResource
             'page_id' => $this->page_id,
             'parent_id' => $this->parent_id,
             'body' => $this->body,
+            'mentions' => $this->mentions ?? [],
             'x' => $this->x,
             'y' => $this->y,
             'user' => $this->user ? ['id' => $this->user->id, 'name' => $this->user->name, 'color' => $this->user->displayColor()] : null,

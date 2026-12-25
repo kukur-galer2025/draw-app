@@ -239,12 +239,12 @@ class SyncSession(
         if (delta > used && _role.value.canEdit) scope.launch(worker) { markSnapshot(localPage) }
     }
 
-    /** Daftar halaman diubah di editor (tambah, hapus, duplikat, pindah, ganti nama). */
     /** Ukuran halaman berubah (papan tulis diperluas): kirim snapshot segera supaya anggota lain ikut melebar. */
     fun onPageResized(localPage: String) {
         if (_role.value.canEdit) scope.launch(worker) { markSnapshot(localPage) }
     }
 
+    /** Daftar halaman diubah di editor (tambah, hapus, duplikat, pindah, ganti nama). */
     fun onLocalNotebookChanged(updated: Notebook) {
         scope.launch(worker) {
             val before = notebook
@@ -290,6 +290,12 @@ class SyncSession(
 
     private suspend fun pushNow() {
         if (!_role.value.canEdit) return
+        pushOps()
+        if (link.outbox.isEmpty()) dirtySnapshots.toList().forEach { uploadSnapshot(it) }
+    }
+
+    /** Kirim antrean goresan saja. [uploadSnapshot] memakai ini, bukan [pushNow], supaya keduanya tidak saling memanggil. */
+    private suspend fun pushOps() {
         var backoff = 2000L
         while (link.outbox.isNotEmpty()) {
             val batch = link.outbox.take(100)
@@ -330,7 +336,6 @@ class SyncSession(
                 if (realtime?.connected?.value != true && backoff >= 16_000L) return
             }
         }
-        if (dirtySnapshots.isNotEmpty() && link.outbox.isEmpty()) dirtySnapshots.toList().forEach { uploadSnapshot(it) }
     }
 
     private suspend fun ensureRemotePage(local: String): String? {
@@ -360,7 +365,7 @@ class SyncSession(
         if (!_role.value.canEdit || localPage !in notebook.pages) { dirtySnapshots.remove(localPage); return }
         dirtySnapshots.add(localPage)
         try {
-            pushNow()
+            pushOps()
             if (link.outbox.isNotEmpty()) return
             pull()
             val remote = ensureRemotePage(localPage) ?: return
@@ -714,6 +719,18 @@ class SyncSession(
     private suspend fun loadComments() {
         val data = cloud.api.get(commentsBase).getJSONArray("data").objects()
         _comments.value = data.mapNotNull { o -> NoteComment.from(o) { link.localPage(it) } }
+    }
+
+    /** Anggota lain yang bisa disebut dengan @ di komentar; tanpa internet, yang sedang online saja. */
+    suspend fun mentionable(): List<OnlineMember> = withContext(Dispatchers.IO) {
+        runCatching { cloud.members(link.remoteId).map { OnlineMember(it.userId, it.name, it.color, it.role.name.lowercase()) } }
+            .getOrDefault(_members.value).filter { it.id != me }
+    }
+
+    /** Pemberitahuan di utas ini sudah dibaca. */
+    suspend fun markThreadRead(rootId: String) {
+        runCatching { Alerts.readThread(cloud.api, rootId) }
+        com.drawpaint.app.CommentAlerts.dismiss(context, rootId)
     }
 
     /** Komentar baru di titik (x, y) halaman lokal [localPage]. Semua anggota, termasuk yang hanya melihat, boleh berkomentar. */

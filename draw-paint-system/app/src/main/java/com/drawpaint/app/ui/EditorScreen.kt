@@ -1,5 +1,8 @@
 package com.drawpaint.app.ui
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import com.drawpaint.app.tr
 import com.drawpaint.app.data.cloud.Comments
 import android.annotation.SuppressLint
@@ -257,6 +260,8 @@ fun EditorScreen(
     var playback by remember { mutableStateOf(PlaybackState()) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var playSpeed by remember { mutableStateOf(settings.playbackSpeed) }
+    var skipSilence by remember { mutableStateOf(settings.skipSilence) }
+    var quiet by remember { mutableStateOf<List<LongRange>?>(null) }
     var tapToPlay by remember { mutableStateOf(false) }
     /** Indeks halaman awal mode presentasi; null = tidak sedang presentasi. */
     var presentFrom by remember { mutableStateOf<Int?>(null) }
@@ -931,11 +936,31 @@ fun EditorScreen(
         if (playback.playing) runCatching { mp.playbackParams = mp.playbackParams.setSpeed(v) }
             .onFailure { toast(context, tr("Kecepatan ini tidak didukung perangkat ini")) }
     }
+    // Bagian hening rekaman yang sedang diputar; null = belum diketahui.
+    fun changeSkipSilence(on: Boolean) { skipSilence = on; settings.skipSilence = on }
+    LaunchedEffect(playback.recordingId, preparedBytes, skipSilence) {
+        quiet = null
+        val s = note
+        val id = playback.recordingId
+        if (!skipSilence || s == null || id == null) return@LaunchedEffect
+        val file = s.notebooks.audioFile(s.notebook, id)
+        quiet = withContext(Dispatchers.IO) {
+            val job = coroutineContext[kotlinx.coroutines.Job]
+            try { com.drawpaint.app.data.Silence.load(context.cacheDir, file) { job?.isActive != false } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        }
+    }
     fun closePlayer() { player?.release(); player = null; playback = PlaybackState() }
     LaunchedEffect(playback.playing) {
+        var skippedTo = -1L; var skippedAt = 0L
         while (playback.playing) {
-            delay(250)
+            val gaps = quiet?.takeIf { skipSilence && it.isNotEmpty() }
+            delay(if (gaps != null) 100 else 250)
             val mp = player ?: break
+            if (gaps != null && mp.isPlaying) com.drawpaint.app.data.Silence.skipFrom(gaps, mp.currentPosition.toLong())?.let {
+                // Lompatan berjalan di latar: posisi lama masih bisa terbaca sebentar, jangan diulang.
+                val t = android.os.SystemClock.elapsedRealtime()
+                if (it != skippedTo || t - skippedAt > 1000) { mp.seekTo(it, MediaPlayer.SEEK_CLOSEST); skippedTo = it; skippedAt = t }
+            }
             playback = PlaybackState(playback.recordingId, mp.isPlaying, mp.currentPosition.toLong(), mp.duration.toLong())
         }
     }
@@ -1043,6 +1068,29 @@ fun EditorScreen(
             }
         }
         if (saveFirst) saveNow { run() } else { unsaved = false; run() }
+    }
+
+    // Permintaan dari notifikasi komentar atau catatan cepat.
+    LaunchedEffect(note?.request, sync, loadedPage != null) {
+        val r = note?.request ?: return@LaunchedEffect
+        if (loadedPage == null) return@LaunchedEffect
+        when (r) {
+            is NoteRequest.Blank -> changeNotebook({ nb -> com.drawpaint.app.data.QuickNote.prepare(store, note.notebooks, settings).takeIf { it.first.id == nb.id } ?: (nb to nb.pages.lastIndex) })
+            is NoteRequest.Thread -> {
+                if (sync == null) return@LaunchedEffect
+                // Komentar dan halamannya baru ada setelah buku ini tersinkron.
+                val found = kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                    sync.comments.map { all -> all.firstOrNull { it.id == r.threadId && it.pageId in latestNote?.notebook?.pages.orEmpty() } }.filterNotNull().first()
+                }
+                if (found == null) toast(context, tr("Komentar itu tidak ditemukan"))
+                else {
+                    val idx = latestNote?.notebook?.pages?.indexOf(found.pageId) ?: -1
+                    if (idx >= 0 && idx != latestNote?.pageIndex) saveRef { latestNote?.onPage?.invoke(idx) }
+                    openCommentId = found.id
+                }
+            }
+        }
+        latestNote?.onRequestDone?.invoke()
     }
 
     // ---------------------------------------------------------------- PDF & print (NT-07)
@@ -1636,6 +1684,7 @@ fun EditorScreen(
                 playback, playSpeed,
                 onPlay = { note.notebook.recordings.firstOrNull { it.id == playback.recordingId }?.let { playRecording(it) } },
                 onPause = { pausePlayback() }, onSkip = { skipPlayback(it) }, onSpeed = { changeSpeed(it) }, onClose = { closePlayer() },
+                skipSilence = skipSilence, onSkipSilence = { changeSkipSilence(it) },
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(start = railStart + splitW, end = railEnd, bottom = (if (expanded) 0.dp else BarHeight) + if (recordingHere) 66.dp else 10.dp),
             )
@@ -1838,6 +1887,9 @@ fun EditorScreen(
                             speed = playSpeed,
                             onSkip = { skipPlayback(it) },
                             onSpeed = { changeSpeed(it) },
+                            skipSilence = skipSilence,
+                            quietMs = quiet?.let { com.drawpaint.app.data.Silence.total(it) },
+                            onSkipSilence = { changeSkipSilence(it) },
                             onDelete = { r ->
                                 if (playback.recordingId == r.id) closePlayer()
                                 changeNotebook({ nb -> note.notebooks.deleteRecording(nb, r.id) to note.pageIndex }, saveFirst = false)
@@ -2015,7 +2067,7 @@ fun EditorScreen(
     }
     if (note != null && sync != null) {
         newCommentAt?.let { (pageId, at) ->
-            NewCommentDialog(onDismiss = { newCommentAt = null }) { body -> sync.addComment(pageId, at[0], at[1], body) }
+            NewCommentDialog(rememberMentionable(sync), onDismiss = { newCommentAt = null }) { body -> sync.addComment(pageId, at[0], at[1], body) }
         }
         openCommentId?.let { id ->
             val pageNo = comments.firstOrNull { it.id == id }?.let { note.notebook.pages.indexOf(it.pageId) + 1 } ?: (note.pageIndex + 1)

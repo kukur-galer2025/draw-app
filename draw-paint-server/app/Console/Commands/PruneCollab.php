@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Collab\Purger;
+use App\Models\Alert;
 use App\Models\Invite;
 use App\Models\Notebook;
 use App\Models\NotebookEvent;
@@ -53,6 +54,8 @@ class PruneCollab extends Command
             ->orWhere('expires_at', '<', now()->subDays(30)))->delete();
 
         $events = NotebookEvent::where('created_at', '<', now()->subDays(365))->delete();
+
+        Alert::where('created_at', '<', now()->subDays(90))->delete();
 
         $this->info("Buku: {$notebooks}, halaman: {$pages}, upload: {$uploads}, undangan: {$invites}, aktivitas: {$events}");
 

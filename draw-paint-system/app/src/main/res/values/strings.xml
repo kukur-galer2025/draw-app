@@ -53,6 +53,8 @@
     <string name="language_system">Ikuti sistem</string>
     <string name="language_note">Aplikasi dimulai ulang sebentar setelah bahasa diganti. Nama font dan nama layer bawaan tidak diterjemahkan.</string>
 
+    <string name="quick_note">Catatan cepat</string>
+
     <!-- Widget -->
     <string name="w_continue">✎ Lanjut: %1$s</string>
     <string name="w_first">✎ Buat buku catatan pertama</string>

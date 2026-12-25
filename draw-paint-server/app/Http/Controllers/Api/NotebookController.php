@@ -13,6 +13,7 @@ use App\Http\Resources\PageResource;
 use App\Http\Resources\RecordingResource;
 use App\Models\Notebook;
 use App\Models\NotebookMember;
+use App\Models\Page;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -55,6 +56,10 @@ class NotebookController extends Controller
             ->addSelect(['my_study_version' => NotebookMember::select('study_version')
                 ->whereColumn('notebook_id', 'notebooks.id')
                 ->where('user_id', $user->id)
+                ->limit(1)])
+            ->addSelect(['first_preview' => Page::select('preview')
+                ->whereColumn('notebook_id', 'notebooks.id')
+                ->orderBy('position')
                 ->limit(1)])
             ->with('owner')
             ->withCount(['members', 'pages'])

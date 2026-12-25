@@ -1,5 +1,9 @@
 package com.drawpaint.app.cloud
 
+import com.drawpaint.app.data.StudyDay
+import com.drawpaint.app.data.StudyStats
+import com.drawpaint.app.data.cloud.AlertKind
+import com.drawpaint.app.data.cloud.Alerts
 import com.drawpaint.app.data.Exam
 import com.drawpaint.app.data.Flashcards
 import com.drawpaint.app.data.Grade
@@ -88,7 +92,7 @@ class ServerIntegrationTest {
 
     private suspend fun newUser(name: String): Cloud {
         val c = Cloud(MemoryAccount(server!!))
-        val email = "${name.lowercase()}-${UUID.randomUUID().toString().take(8)}@test.local"
+        val email = "${name.lowercase().replace(" ", "")}-${UUID.randomUUID().toString().take(8)}@test.local"
         val u = c.registerPatiently(name, email, "rahasia-123456")
         assertEquals(name, u.name)
         assertNotNull(c.account.token)
@@ -421,6 +425,39 @@ class ServerIntegrationTest {
         }
         val seen = b.api.get("/api/v1/notebooks/$nbId").getJSONObject("data").getJSONObject("settings").getJSONArray("links")
         assertEquals(page2, seen.getJSONObject(0).getString("target"))
+    }
+
+    /** Sebut nama → pemberitahuan; statistik dua perangkat dijumlahkan; ganti kata sandi tidak mengeluarkan perangkat ini. */
+    @Test fun alertsStudyDaysAndPasswordChange() = runBlocking<Unit> {
+        val a = newUser("Sinta Dewi"); val b = newUser("Rizky Pratama")
+        val (nbId, page) = sharedNotebook(a, b)
+        val root = b.api.post("/api/v1/notebooks/$nbId/comments", JSONObject().put("page_id", page).put("x", 5).put("y", 5)
+            .put("body", "Tolong cek @Sinta Dewi")).getJSONObject("data").getString("id")
+        val got = Alerts.load(a.api, unreadOnly = true)
+        assertEquals(1, got.unread)
+        assertEquals(AlertKind.MENTION, got.alerts[0].kind); assertEquals(root, got.alerts[0].threadId)
+        assertEquals(nbId, got.alerts[0].notebookId); assertEquals(page, got.alerts[0].pageId); assertEquals("Rizky Pratama", got.alerts[0].userName)
+        assertEquals(0, Alerts.load(a.api, after = got.alerts[0].id, unreadOnly = true).alerts.size)
+        val c = NoteComment.from(a.api.get("/api/v1/notebooks/$nbId/comments").getJSONArray("data").getJSONObject(0)) { it }!!
+        assertEquals(listOf("Sinta Dewi"), c.mentions)
+        Alerts.readThread(a.api, root)
+        assertEquals(0, Alerts.load(a.api).unread)
+
+        val hp = File.createTempFile("study-hp", ".json"); val tablet = File.createTempFile("study-tab", ".json")
+        val uid = a.account.user.value!!.id
+        StudyStats(hp).record(true); StudyStats(tablet).record(false); StudyStats(tablet).record(true)
+        StudyStats(hp).sync(a.api, uid); StudyStats(tablet).sync(a.api, uid); StudyStats(hp).sync(a.api, uid)
+        assertEquals(StudyDay(3, 2), StudyStats(hp).summary().today); assertEquals(StudyDay(3, 2), StudyStats(tablet).summary().today)
+        StudyStats(hp).sync(a.api, uid)
+        assertEquals("sinkron ulang tidak menggandakan", 3, StudyStats(hp).summary().total)
+        StudyStats(hp).forgetOthers(uid + 1); assertEquals(1, StudyStats(hp).summary().total)
+        hp.delete(); tablet.delete()
+
+        val other = Cloud(MemoryAccount(a.account.server)).also { it.login(a.account.user.value!!.email, "rahasia-123456") }
+        try { a.changePassword("bukan-sandinya", "sandi-baru-123"); fail("harus ditolak") } catch (e: ApiException) { assertEquals("Kata sandi sekarang salah.", e.message) }
+        a.changePassword("rahasia-123456", "sandi-baru-123")
+        a.api.get("/api/v1/me")
+        try { other.api.get("/api/v1/me"); fail("perangkat lain harus keluar") } catch (e: ApiException) { assertEquals(401, e.status) }
     }
 
     @Test fun commentsThreadsAndTranscriptReachMembers() = runBlocking<Unit> {

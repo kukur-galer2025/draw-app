@@ -53,6 +53,9 @@ class MainActivity : ComponentActivity() {
     /** PDF dari "Buka dengan" / share: diimpor jadi buku catatan. */
     private var incomingPdf by mutableStateOf<Uri?>(null)
     private var incomingNotebook by mutableStateOf<String?>(null)
+    /** Komentar dari notifikasi, dan catatan cepat dari ikon aplikasi atau Setelan Cepat. */
+    private var incomingComment by mutableStateOf<CommentTarget?>(null)
+    private var incomingQuickNote by mutableStateOf(false)
     private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
 
     private fun isDark(c: Configuration) = when (themeMode) {
@@ -143,6 +146,10 @@ class MainActivity : ComponentActivity() {
                         onPdfHandled = { incomingPdf = null },
                         incomingNotebook = incomingNotebook,
                         onNotebookHandled = { incomingNotebook = null },
+                        incomingComment = incomingComment,
+                        onCommentHandled = { incomingComment = null },
+                        incomingQuickNote = incomingQuickNote,
+                        onQuickNoteHandled = { incomingQuickNote = false },
                     )
                 }
             }
@@ -160,6 +167,8 @@ class MainActivity : ComponentActivity() {
             incomingNotebook = intent.getStringExtra(ClassReminders.EXTRA_NOTEBOOK)
             return
         }
+        if (intent?.action == CommentAlerts.ACTION_OPEN) { incomingComment = CommentAlerts.targetFrom(intent); return }
+        if (intent?.action == QuickNoteEntry.ACTION) { incomingQuickNote = true; return }
         val invite = inviteFrom(intent)
         if (invite != null) { incomingInvite = invite; return }
         val uri = imageFrom(intent) ?: return
@@ -175,6 +184,9 @@ class MainActivity : ComponentActivity() {
             (data.scheme == "https" && data.path?.startsWith("/i/") == true)
         return if (isInvite) inviteTokenFrom(data.toString()) else null
     }
+
+    override fun onStart() { super.onStart(); CommentAlerts.foreground = true }
+    override fun onStop() { CommentAlerts.foreground = false; super.onStop() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
