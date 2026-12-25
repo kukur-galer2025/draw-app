@@ -1,14 +1,14 @@
 {
-  "version_code": 8,
-  "version_name": "0.9.0",
-  "size": 17844743,
-  "sha256": "2f0f22c1cdc3d771112b52c4310754a4672880573fb80a79a9d44d7c9a031c2b",
+  "version_code": 9,
+  "version_name": "0.10.0",
+  "size": 17927039,
+  "sha256": "8bf5754aa52ae230794249c58897b32aaa68da3799a59687ca6977b70a22f689",
   "notes": [
-    "Perbaikan: aplikasi tertutup sendiri saat menambah halaman di buku cloud",
-    "Catatan cepat dari ikon aplikasi",
-    "Notifikasi komentar dan sebut @nama",
-    "Lewati bagian hening saat memutar rekaman",
-    "Statistik belajar di Hari ini",
-    "Ganti kata sandi dari aplikasi"
+    "Salin dan tempel tulisan antarhalaman dan antarbuku",
+    "Impor audio dari WhatsApp atau HP lain",
+    "Impor PowerPoint dan Word",
+    "Timer fokus yang masuk statistik belajar",
+    "Perbaikan: tulisan terakhir bisa hilang saat cepat pindah halaman",
+    "Perbaikan: tampilan melompat saat mulai merekam"
   ]
 }
