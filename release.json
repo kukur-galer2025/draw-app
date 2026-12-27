@@ -1,13 +1,11 @@
 {
-  "version_code": 11,
-  "version_name": "0.12.0",
-  "size": 21566151,
-  "sha256": "46ab9715b7837a618e90c57d007876d3b518d919c361a4051cca0318b303ce66",
+  "version_code": 12,
+  "version_name": "0.13.0",
+  "size": 21968256,
+  "sha256": "8ea649bf7ac0ec0671f2137916aad9907e39cc6251249b12f95dc973486aead1",
   "notes": [
-    "Tulisan jadi pengingat: lingkari tulisan seperti \"bayar listrik Jumat 10.00\", lalu ketuk Ingatkan",
-    "Tulis ? di bagian yang belum jelas, semuanya terkumpul di daftar Tanda tanya",
-    "Buku bersama: putar ulang tulisan teman sejak terakhir kamu buka",
-    "Halaman bercerita: link yang memutar ulang tulisanmu bersama suaramu di browser",
-    "Tulisan tangan lebih sering terbaca benar di Ke teks dan pencarian"
+    "Masuk dengan Google, di aplikasi dan di web. Email dan kata sandi tetap bisa",
+    "Akun lama dengan email yang sama tetap satu akun, bukunya tidak terpisah",
+    "Akun dari Google tidak butuh kata sandi, dan bisa dibuatkan lewat link ke email"
   ]
 }
