@@ -7,6 +7,7 @@ import com.drawpaint.app.engine.InkFlip
 import com.drawpaint.app.engine.THUMB_SIDE
 import com.drawpaint.app.engine.shrunkTo
 import com.drawpaint.app.tr
+import com.drawpaint.app.trMany
 import org.json.JSONObject
 import java.time.YearMonth
 import java.util.Locale
@@ -117,7 +118,7 @@ enum class PaperGroup(val label: String) {
  */
 enum class PaperPattern(val label: String, val group: PaperGroup, val template: Boolean = false) {
     BLANK(tr("Polos"), PaperGroup.BASIC), LINED(tr("Bergaris"), PaperGroup.BASIC), NARROW(tr("Garis rapat"), PaperGroup.BASIC), WIDE(tr("Garis renggang"), PaperGroup.BASIC),
-    DOT(tr("Titik"), PaperGroup.BASIC), GRID(tr("Kotak"), PaperGroup.BASIC),
+    DOT(tr("Titik"), PaperGroup.BASIC), GRID(trMany("Kotak"), PaperGroup.BASIC),
     GRAPH(tr("Grafik mm"), PaperGroup.TECHNICAL, true), ENGINEERING(tr("Teknik"), PaperGroup.TECHNICAL, true), MATH(tr("Matematika"), PaperGroup.TECHNICAL, true),
     ISOMETRIC(tr("Isometrik"), PaperGroup.TECHNICAL), FLOWCHART(tr("Diagram alur"), PaperGroup.TECHNICAL, true), ARCHITECTURE(tr("Denah"), PaperGroup.TECHNICAL, true),
     CORNELL("Cornell", PaperGroup.STUDY, true), LECTURE(tr("Catatan materi"), PaperGroup.STUDY, true), RESEARCH(tr("Catatan riset"), PaperGroup.STUDY, true),

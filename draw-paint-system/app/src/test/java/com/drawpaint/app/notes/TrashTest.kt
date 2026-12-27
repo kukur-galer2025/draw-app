@@ -9,6 +9,9 @@ import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.OutlineEntry
 import com.drawpaint.app.data.PageLink
 import com.drawpaint.app.data.PageTransfer
+import com.drawpaint.app.data.Reminder
+import com.drawpaint.app.data.Reminders
+import com.drawpaint.app.data.Repeat
 import com.drawpaint.app.data.PaperSpec
 import com.drawpaint.app.data.Recording
 import com.drawpaint.app.data.Tapes
@@ -108,6 +111,7 @@ class TrashTest {
         books.appendMark(nb.id, AudioMark("rec", 5, a, 0f, 0f, 1f, 1f)); books.appendMark(nb.id, AudioMark("rec", 9, b, 0f, 0f, 1f, 1f))
         Tapes.save(books.tapesFile(nb.id), listOf(Tapes.create(a, floatArrayOf(0f, 0f, 9f, 9f), 1), Tapes.create(b, floatArrayOf(0f, 0f, 9f, 9f), 1)))
         Flashcards.save(books.cardsFile(nb.id), listOf(Flashcards.create(side(a), side(b))))
+        Reminders.put(books.remindersFile(nb.id), remind("bayar", a))
         File(store.dir(a), "sync_base.zip").writeText("x")
         CloudLink.save(store, nb.id, CloudLink("remote", CloudRole.OWNER))
         books.deletePages(nb, listOf(a, b))
@@ -123,7 +127,22 @@ class TrashTest {
         assertEquals(setOf(nb2.pageId, nb1.pageId), Tapes.load(books.tapesFile(nb.id)).map { it.pageId }.toSet())
         val cards = Flashcards.valid(Flashcards.load(books.cardsFile(nb.id)), saved.pages)
         assertEquals(1, cards.size); assertEquals(nb2.pageId, cards[0].front.pageId); assertEquals(nb1.pageId, cards[0].back.pageId)
+        assertEquals(nb2.pageId, Reminders.load(books.remindersFile(nb.id)).single().pageId)
     }
+
+    @Test fun remindersFollowAMovedPageButAreNotDoubledByACopy() {
+        val from = book("Rumah", 3); val to = book("Kantor", 1)
+        val a = from.pages[0]; val b = from.pages[1]
+        Reminders.update(books.remindersFile(from.id)) { listOf(remind("bayar", a), remind("servis", b)) }
+        PageTransfer.copy(store, books, from, listOf(a), to)
+        assertEquals(emptyList<Reminder>(), Reminders.load(books.remindersFile(to.id)))
+        val (_, target) = PageTransfer.move(store, books, from, listOf(a), books.load(to.id))
+        val moved = Reminders.load(books.remindersFile(to.id)).single()
+        assertEquals("bayar", moved.text); assertEquals(target.pages.last(), moved.pageId)
+        assertEquals(listOf("servis"), Reminders.load(books.remindersFile(from.id)).map { it.text })
+    }
+
+    private fun remind(text: String, page: String) = Reminders.create(text, java.time.LocalDateTime.of(2027, 1, 8, 10, 0), Repeat.NONE, page, floatArrayOf(0f, 0f, 9f, 9f))
 
     @Test fun pageWaitsForItsBookOrGetsANewOne() {
         val nb = book("Biologi", 3)

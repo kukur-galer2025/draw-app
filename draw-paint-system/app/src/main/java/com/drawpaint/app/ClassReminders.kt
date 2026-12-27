@@ -22,7 +22,7 @@ import java.time.ZonedDateTime
 import android.app.Notification
 
 /**
- * Pengingat jadwal mingguan dan tanggal penting: satu alarm per buku untuk jadwal terdekatnya. Saat alarm berbunyi, notifikasi muncul
+ * Pengingat jadwal mingguan dan tanggal penting ([NoteReminders] untuk yang dibuat dari tulisan): satu alarm per buku untuk jadwal terdekatnya. Saat alarm berbunyi, notifikasi muncul
  * (ketuk = buka bukunya) dan alarm berikutnya dipasang. Dipasang ulang saat aplikasi dibuka, perangkat dinyalakan,
  * aplikasi diperbarui, dan jam/zona waktu berubah.
  */
@@ -57,11 +57,12 @@ object ClassReminders {
         val exam = Exams.nextReminder(books.flatMap { it.exams }, now)
         if (exam != null) setAlarm(app, examIntent(app), exam.toInstant().toEpochMilli())
         else app.getSystemService(AlarmManager::class.java)?.cancel(examIntent(app))
+        runCatching { NoteReminders.refresh(app, notebooks, books) }
         // Jadwal hari ini di widget ikut diperbarui (juga setiap alarm berbunyi dan setelah boot).
         runCatching { TodayWidget.refresh(app) }
     }
 
-    /** Alarm bisa tepat waktu (Android 12+ perlu izin "Alarm & pengingat"). */
+    /** Alarm bisa tepat waktu. Hanya di Android 12 izin "Alarm & pengingat" bisa dimatikan pengguna. */
     fun exactAllowed(context: Context): Boolean =
         Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
 
@@ -76,10 +77,10 @@ object ClassReminders {
 
     private fun set(context: Context, notebookId: String, at: Long) = setAlarm(context, alarmIntent(context, notebookId), at)
 
-    private fun setAlarm(context: Context, pi: PendingIntent, at: Long) {
+    internal fun setAlarm(context: Context, pi: PendingIntent, at: Long) {
         val am = context.getSystemService(AlarmManager::class.java) ?: return
         if (exactAllowed(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        else am.setWindow(AlarmManager.RTC_WAKEUP, at, 2 * 60_000L, pi) // tanpa izin alarm tepat: boleh telat ±2 menit
+        else am.setWindow(AlarmManager.RTC_WAKEUP, at, 10 * 60_000L, pi) // tanpa izin alarm tepat: Android paling cepat menjamin dalam 10 menit
     }
 
     private fun cancel(context: Context, notebookId: String) {
@@ -113,7 +114,7 @@ object ClassReminders {
         show(context, nb.id.hashCode(), n)
     }
 
-    private fun show(context: Context, id: Int, n: Notification): Boolean {
+    internal fun show(context: Context, id: Int, n: Notification): Boolean {
         // Android 13+: tanpa izin notifikasi, pengingat tidak bisa tampil.
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -165,7 +166,9 @@ class ClassReminderReceiver : BroadcastReceiver() {
                 if (intent.action == ClassReminders.ACTION_REMIND) {
                     intent.getStringExtra(ClassReminders.EXTRA_NOTEBOOK)?.let { ClassReminders.notify(context, it) }
                 }
+                if (intent.action == NoteReminders.ACTION_DONE || intent.action == NoteReminders.ACTION_LATER) NoteReminders.answer(context, intent)
                 ClassReminders.notifyExams(context)
+                NoteReminders.notifyDue(context)
                 // Selalu pasang alarm berikutnya (juga setelah boot, update, atau jam berubah).
                 ClassReminders.rescheduleAll(context)
             } finally {

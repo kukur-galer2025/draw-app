@@ -156,6 +156,19 @@ object AudioImport {
         }
     }
 
+    /** Ubah [src] menjadi AAC ADTS apa pun jenisnya. Memblokir. */
+    fun toAac(src: File, out: File, keepGoing: () -> Boolean) {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(src.path)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: throw AudioImportException(tr("File ini tidak berisi suara"))
+            ex.selectTrack(track)
+            BufferedOutputStream(out.outputStream(), 1 shl 16).use { transcode(ex, ex.getTrackFormat(track), it, {}, keepGoing) }
+        } finally {
+            ex.release()
+        }
+    }
+
     /** AAC sudah cocok: frame-nya disalin apa adanya, tanpa kehilangan mutu. Null = ada frame yang tidak muat di ADTS. */
     private fun copyFrames(ex: MediaExtractor, format: MediaFormat, c: Adts.Config, out: File, progress: (Long) -> Unit, keepGoing: () -> Boolean): Long? {
         val max = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0

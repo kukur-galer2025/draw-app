@@ -162,7 +162,10 @@ class Trash(private val store: ArtworkStore) {
         if (nextTapes != tapes) Tapes.save(tapesFile, nextTapes)
         val nextCards = cards.filterNot(::touches) + extras.cards
         if (nextCards != cards) Flashcards.commit(cardsFile, cards, nextCards)
-        if (new != old) notebooks.remapMarks(nb.id, old, new)
+        if (new != old) {
+            notebooks.remapMarks(nb.id, old, new)
+            Reminders.update(notebooks.remindersFile(nb.id)) { all -> all.map { if (it.pageId == old) it.copy(pageId = new) else it } }
+        }
 
         val links = extras.links.filter { it.pageId in pages && it.target in pages && nb.links.none { l -> l.id == it.id } }
         val saved = notebooks.commit(nb, nb.copy(

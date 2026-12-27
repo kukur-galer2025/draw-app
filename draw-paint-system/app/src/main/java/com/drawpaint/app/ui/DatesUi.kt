@@ -80,13 +80,13 @@ internal fun DatesSheet(nb: Notebook, onDismiss: () -> Unit, onSave: (List<Exam>
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickDate(today: LocalDate, onDismiss: () -> Unit, onPick: (LocalDate) -> Unit) {
+internal fun PickDate(today: LocalDate, onDismiss: () -> Unit, start: LocalDate? = null, confirm: String = tr("Tambahkan"), onPick: (LocalDate) -> Unit) {
     if (shortScreen() || LocalConfiguration.current.screenWidthDp < 360) {
         // Kalender Material butuh ruang 360×570 dp. Di layar yang lebih kecil: pemilih tanggal bawaan Android yang menyesuaikan diri.
         val context = LocalContext.current
         DisposableEffect(Unit) {
             val style = if (AppTheme.dark) R.style.PickerDark else R.style.PickerLight
-            val dialog = android.app.DatePickerDialog(context, style, { _, y, m, d -> onPick(LocalDate.of(y, m + 1, d)) }, today.year, today.monthValue - 1, today.dayOfMonth)
+            val dialog = android.app.DatePickerDialog(context, style, { _, y, m, d -> onPick(LocalDate.of(y, m + 1, d)) }, (start ?: today).year, (start ?: today).monthValue - 1, (start ?: today).dayOfMonth)
             dialog.datePicker.minDate = System.currentTimeMillis() - 1000
             dialog.setOnDismissListener { onDismiss() }
             dialog.show()
@@ -95,14 +95,14 @@ private fun PickDate(today: LocalDate, onDismiss: () -> Unit, onPick: (LocalDate
         return
     }
     // Pemilih tanggal memakai tengah malam UTC, jadi konversinya juga lewat UTC supaya harinya tidak bergeser.
-    val state = rememberDatePickerState(selectableDates = object : SelectableDates {
+    val state = rememberDatePickerState(initialSelectedDateMillis = start?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(), selectableDates = object : SelectableDates {
         override fun isSelectableDate(utcTimeMillis: Long) = !utcDate(utcTimeMillis).isBefore(today)
         override fun isSelectableYear(year: Int) = year in today.year..today.year + 5
     })
     val colors = DatePickerDefaults.colors(containerColor = ChromeColor, selectedDayContainerColor = AccentFill, selectedDayContentColor = OnAccent, todayDateBorderColor = Accent, todayContentColor = AccentStrong)
     DatePickerDialog(
         onDismissRequest = onDismiss, shape = Radii.dialog, colors = colors,
-        confirmButton = { AppButton(tr("Tambahkan"), { state.selectedDateMillis?.let { onPick(utcDate(it)) } }, Modifier.padding(end = 12.dp, bottom = 8.dp), enabled = state.selectedDateMillis != null, height = 44.dp) },
+        confirmButton = { AppButton(confirm, { state.selectedDateMillis?.let { onPick(utcDate(it)) } }, Modifier.padding(end = 12.dp, bottom = 8.dp), enabled = state.selectedDateMillis != null, height = 44.dp) },
         dismissButton = { AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT, height = 44.dp) },
     ) { DatePicker(state, colors = colors, showModeToggle = false) }
 }

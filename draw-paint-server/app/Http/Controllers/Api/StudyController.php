@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Notebook;
+use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -11,12 +12,13 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Study data: each member's own flashcards, exam dates and marked moments. Only synced between the
- * same user's devices. A device sends the version it merged with; if another device saved in the
+ * Study data: each member's own flashcards, exam dates, marked moments, reminders and cleared question marks. Only
+ * synced between the same user's devices. A device sends the version it merged with; if another device saved in the
  * meantime the answer is 409 with the current data, so nothing is overwritten.
  *
  * Cards with written text are kept apart in "typed": app 0.10 and older only know cards cut out of a page and would
- * drop the others when saving. A request without "typed" leaves them as they are.
+ * drop the others when saving. App 0.11 and older know neither "reminders" nor "cleared". A request without one of
+ * these leaves it as it is.
  */
 class StudyController extends Controller
 {
@@ -29,6 +31,12 @@ class StudyController extends Controller
     public const MAX_RECORDINGS = 2000;
 
     public const MAX_MOMENTS = 500;
+
+    public const MAX_REMINDERS = 200;
+
+    public const MAX_REMINDER_TEXT = 160;
+
+    public const MAX_CLEARED = 1000;
 
     public function show(Request $request, Notebook $notebook): JsonResponse
     {
@@ -49,6 +57,8 @@ class StudyController extends Controller
             'exams.*.title' => ['required', 'string', 'max:40'],
             'exams.*.date' => ['required', 'date_format:Y-m-d'],
             'moments' => ['present', 'array', 'max:'.self::MAX_RECORDINGS],
+            'reminders' => ['sometimes', 'array', 'max:'.self::MAX_REMINDERS],
+            'cleared' => ['sometimes', 'array', 'max:'.self::MAX_CLEARED],
         ]);
         $study = [
             // Checked by hand: wildcard rules on thousands of cards take seconds.
@@ -56,6 +66,8 @@ class StudyController extends Controller
             'typed' => $request->has('typed') ? array_map(fn (mixed $c) => $this->card($c, written: true), array_values($request->input('typed'))) : null,
             'exams' => array_map(fn (array $e) => ['title' => $e['title'], 'date' => $e['date']], array_values($data['exams'])),
             'moments' => $this->moments($request->input('moments')),
+            'reminders' => $request->has('reminders') ? array_map(fn (mixed $r) => $this->reminder($r), array_values($request->input('reminders'))) : null,
+            'cleared' => $request->has('cleared') ? $this->cleared($request->input('cleared')) : null,
         ];
 
         [$saved, $version, $conflict] = DB::transaction(function () use ($notebook, $request, $data, $study) {
@@ -63,7 +75,9 @@ class StudyController extends Controller
             if ((int) $member->study_version !== $data['base_version']) {
                 return [$member->study, (int) $member->study_version, true];
             }
-            $study['typed'] ??= $member->study['typed'] ?? [];
+            foreach (['typed', 'reminders', 'cleared'] as $part) {
+                $study[$part] ??= $member->study[$part] ?? [];
+            }
             $member->study = $study;
             $member->study_version = $data['base_version'] + 1;
             $member->save();
@@ -103,6 +117,59 @@ class StudyController extends Controller
             'reps' => (int) $c['reps'],
             'lapses' => (int) $c['lapses'],
         ];
+    }
+
+    /**
+     * @return array{id: string, text: string, at: string, page: string, l: float, t: float, r: float, b: float, repeat: string, done: bool, from?: string}
+     */
+    private function reminder(mixed $r): array
+    {
+        // Empty strings arrive as null: no page left, no repetition.
+        $valid = is_array($r)
+            && $this->isKey($r['id'] ?? null)
+            && is_string($r['text'] ?? null) && mb_strlen($r['text']) <= self::MAX_REMINDER_TEXT
+            && is_string($r['at'] ?? null) && $this->isTime($r['at'])
+            && (! isset($r['from']) || (is_string($r['from']) && $this->isTime($r['from'])))
+            && (! isset($r['page']) || $this->isKey($r['page']))
+            && in_array($r['repeat'] ?? '', ['', 'day', 'week', 'month'], true)
+            && ! array_filter(['l', 't', 'r', 'b'], fn (string $k) => ! is_numeric($r[$k] ?? null));
+        if (! $valid) {
+            throw ValidationException::withMessages(['reminders' => 'Ada pengingat yang isinya tidak lengkap.']);
+        }
+
+        return [
+            'id' => $r['id'],
+            'text' => $r['text'],
+            'at' => $r['at'],
+            'page' => $r['page'] ?? '',
+            'l' => (float) $r['l'],
+            't' => (float) $r['t'],
+            'r' => (float) $r['r'],
+            'b' => (float) $r['b'],
+            'repeat' => $r['repeat'] ?? '',
+            'done' => (bool) ($r['done'] ?? false),
+        ] + (isset($r['from']) ? ['from' => $r['from']] : []);
+    }
+
+    /** "2027-01-08T10:00", and a day that exists. */
+    private function isTime(string $v): bool
+    {
+        $time = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $v);
+
+        return $time !== false && $time->format('Y-m-d\TH:i') === $v;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $keys
+     * @return list<string>
+     */
+    private function cleared(array $keys): array
+    {
+        if (array_filter($keys, fn (mixed $k) => ! is_string($k) || $k === '' || strlen($k) > 80)) {
+            throw ValidationException::withMessages(['cleared' => 'Tanda tanya tidak valid.']);
+        }
+
+        return array_values(array_unique($keys));
     }
 
     private function isKey(mixed $v): bool
@@ -158,7 +225,7 @@ class StudyController extends Controller
 
     /**
      * @param  array<string, mixed>|null  $study
-     * @return array{cards: array<int, mixed>, typed: array<int, mixed>, exams: array<int, mixed>, moments: object, version: int}
+     * @return array{cards: array<int, mixed>, typed: array<int, mixed>, exams: array<int, mixed>, moments: object, reminders: array<int, mixed>, cleared: array<int, string>, version: int}
      */
     private function payload(?array $study, int $version): array
     {
@@ -168,6 +235,8 @@ class StudyController extends Controller
             'exams' => $study['exams'] ?? [],
             // An empty map must stay an object in JSON.
             'moments' => (object) ($study['moments'] ?? []),
+            'reminders' => $study['reminders'] ?? [],
+            'cleared' => $study['cleared'] ?? [],
             'version' => $version,
         ];
     }

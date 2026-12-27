@@ -119,20 +119,23 @@ object HandwritingIndex {
     /** [exact] = false: hanya mirip, mungkin tulisan yang salah terbaca. */
     class Hit(val notebook: Notebook, val pageIndex: Int, val pageId: String, val line: TextLine, val source: Source, val exact: Boolean = true)
 
+    /** Naik setiap cara membaca berubah, supaya halaman lama dibaca ulang saat dicari. */
+    private const val READING = "#2"
+
     private fun signature(store: ArtworkStore, pageId: String, lang: InkLanguage): String {
         val log = File(store.dir(pageId), "strokes.bin").length()
         val updated = runCatching { store.meta(pageId).updatedAt }.getOrDefault(0L)
-        return "${lang.tag}:$log:$updated"
+        return "${lang.tag}:$log:$updated$READING"
     }
 
     fun cached(store: ArtworkStore, pageId: String, lang: InkLanguage): PageText? =
         PageText.load(store.dir(pageId))?.takeIf { it.signature == signature(store, pageId, lang) }
 
-    /** Hasil pengenalan yang masih sesuai isi halaman, dalam bahasa apa pun (untuk ekspor PDF). */
+    /** Hasil pengenalan yang masih sesuai isi halaman, dalam bahasa apa pun dan cara baca lama pun boleh (untuk ekspor PDF). */
     fun fresh(store: ArtworkStore, pageId: String): PageText? {
         val text = PageText.load(store.dir(pageId)) ?: return null
         val tail = signature(store, pageId, InkLanguage.entries.first()).substringAfter(':')
-        return text.takeIf { it.signature.substringAfter(':') == tail }
+        return text.takeIf { it.signature.substringAfter(':').substringBefore('#') == tail.substringBefore('#') }
     }
 
     fun needsIndex(store: ArtworkStore, pageId: String, lang: InkLanguage) = cached(store, pageId, lang) == null
@@ -140,18 +143,18 @@ object HandwritingIndex {
     /**
      * Goresan tinta yang masih terlihat di halaman. Tinta vektor: persis isi layernya. Halaman lama (piksel): log goresan
      * juga berisi goresan yang sudah dihapus atau di-undo, jadi tiap goresan dicek ke piksel layer Tinta: sebagian besar
-     * titiknya harus masih bertinta.
+     * titiknya harus masih bertinta. [worth] melihat goresannya lebih dulu; false = pikselnya tidak perlu dibaca.
      */
-    fun visibleInk(store: ArtworkStore, pageId: String, region: ((Float, Float) -> Boolean)? = null): List<LoggedStroke> {
+    fun visibleInk(store: ArtworkStore, pageId: String, region: ((Float, Float) -> Boolean)? = null, worth: (List<LoggedStroke>) -> Boolean = { true }): List<LoggedStroke> {
         val meta = store.meta(pageId)
         val ink = meta.layers.firstOrNull { it.name == NotebookStore.INK_LAYER } ?: return emptyList()
         if (ink.type == LayerType.VECTOR) return store.vectors(pageId, ink.id)
-            .filter { !it.erase && it.points.size >= Stroke.POINT_STRIDE }
-            .map { LoggedStroke(ink.id, it.brush.id, it.brush.color, it.brush.size, false, it.points) }
+            .filter { !it.erase && it.obj == null && it.points.size >= Stroke.POINT_STRIDE && it.brush.id != BrushPresets.highlighter.id }
+            .map { LoggedStroke(ink.id, it.brush.id, it.brush.color, it.brush.size, false, it.points, it.seed) }
             .filter { s -> region == null || (0 until s.count).count { region(s.x(it), s.y(it)) } * 2 >= s.count }
         val all = StrokeLogReader.read(File(store.dir(pageId), "strokes.bin"))
             .filter { it.layerId == ink.id && !it.erase && it.brushId != BrushPresets.highlighter.id }
-        if (all.isEmpty()) return emptyList()
+        if (all.isEmpty() || !worth(all)) return emptyList()
         val px = store.layerPixels(pageId, ink.id)
         val w = meta.width; val h = meta.height
         fun inked(x: Float, y: Float, r: Int): Boolean {
@@ -236,12 +239,16 @@ object HandwritingIndex {
     }
 
     /** Teks dari goresan di area tertentu (atau seluruh halaman), baris demi baris. */
-    suspend fun recognizeRegion(store: ArtworkStore, pageId: String, rec: HandwritingRecognizer, region: ((Float, Float) -> Boolean)?): Pair<String, FloatArray?> {
+    suspend fun recognizeRegion(store: ArtworkStore, pageId: String, rec: HandwritingRecognizer, region: ((Float, Float) -> Boolean)?): Pair<String, FloatArray?> =
+        regionLines(store, pageId, rec, region).let { (lines, box) -> lines.joinToString("\n") { it.text } to box }
+
+    /** Seperti [recognizeRegion], dengan semua kemungkinan bacaan tiap barisnya. Kotaknya null kalau tidak ada tulisan. */
+    suspend fun regionLines(store: ArtworkStore, pageId: String, rec: HandwritingRecognizer, region: ((Float, Float) -> Boolean)?): Pair<List<TextLine>, FloatArray?> {
         val lines = InkLines.group(visibleInk(store, pageId, region))
-        if (lines.isEmpty()) return "" to null
+        if (lines.isEmpty()) return emptyList<TextLine>() to null
         val text = rec.recognizeLines(lines)
         var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
         lines.forEach { ln -> l = min(l, ln.bounds[0]); t = min(t, ln.bounds[1]); r = max(r, ln.bounds[2]); b = max(b, ln.bounds[3]) }
-        return text.joinToString("\n") { it.text } to floatArrayOf(l, t, r, b)
+        return text to floatArrayOf(l, t, r, b)
     }
 }

@@ -136,6 +136,15 @@ return [
         'max_pages' => 10,
     ],
 
+    // Pages shared by link that play back in a browser.
+    'stories' => [
+        'max_pages' => 20,
+        'max_mb' => (int) env('COLLAB_STORY_MAX_MB', 150),
+        'max_script_mb' => 12,
+        'max_days' => 30,
+        'per_user' => 50,
+    ],
+
     'invites' => [
         'default_days' => 7,
         'max_days' => 365,

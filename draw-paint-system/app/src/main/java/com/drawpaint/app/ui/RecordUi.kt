@@ -81,6 +81,8 @@ internal interface RecordActions {
     fun follow(on: Boolean)
     fun rename(r: Recording, name: String)
     fun share(r: Recording)
+    /** Kirim rekaman beserta tulisannya sebagai halaman bercerita. */
+    fun tell(r: Recording)
     fun delete(r: Recording)
 }
 
@@ -168,6 +170,7 @@ private fun RecordingCard(r: Recording, playback: PlaybackState, options: PlayOp
                 IconBtn("dots", tr("Menu rekaman %1\$s", r.label), { menu = true }, size = 44.dp, iconSize = 20.dp, tint = TextSecondary)
                 IconMenu(menu, listOfNotNull(
                     if (canEdit) ShelfOption("rename", tr("Ganti nama"), onClick = onRename) else null,
+                    ShelfOption("replay", tr("Bagikan bersama tulisannya")) { act.tell(r) },
                     ShelfOption("share", tr("Bagikan audio")) { act.share(r) },
                     if (canEdit) ShelfOption("delete", tr("Hapus"), danger = true, onClick = onDelete) else null,
                 )) { menu = false }

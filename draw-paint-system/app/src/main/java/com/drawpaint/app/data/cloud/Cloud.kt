@@ -391,7 +391,7 @@ object CloudSync {
     }
 
     /** [soundWaiting] = masih ada rekaman suara yang dikirim menyusul, lihat [SyncWorker.enqueueSound]. */
-    data class SyncAllResult(val published: Int, val downloaded: Int, val failed: Int, val examsChanged: Boolean = false, val soundWaiting: Boolean = false)
+    data class SyncAllResult(val published: Int, val downloaded: Int, val failed: Int, val alarmsChanged: Boolean = false, val soundWaiting: Boolean = false)
 
     /**
      * Sinkron semua buku antar perangkat: unggah buku lokal yang belum tersambung,
@@ -431,13 +431,13 @@ object CloudSync {
         }
         // Rak dan daftar isi. Buku yang sedang dibuka ditangani SyncSession.
         val byId = remote.associateBy { it.id }
-        var examsChanged = false
+        var alarmsChanged = false
         for ((remoteId, localId) in linked) {
             if (localId == skipLocal) continue
             val r = byId[remoteId] ?: continue
             SyncTurn.inBackground(localId) {
                 runCatching { syncShelfAndOutline(cloud, store, notebooks, localId, r) }.onFailure { failed++ }
-                runCatching { syncStudy(cloud, store, notebooks, localId, r) }.onSuccess { if (it) examsChanged = true }.onFailure { failed++ }
+                runCatching { syncStudy(cloud, store, notebooks, localId, r) }.onSuccess { if (it) alarmsChanged = true }.onFailure { failed++ }
             }
         }
         // Tab buku terbuka (antar perangkat pengguna yang sama).
@@ -445,13 +445,13 @@ object CloudSync {
         runCatching { TemplateSync.sync(cloud.api, PageTemplates(store)) }.onSuccess { failed += it }.onFailure { failed++ }
         val soundWaiting = notebooks.list().any { it.id != skipLocal && soundWaiting(store, notebooks, it) }
         if (soundWaiting) SyncWorker.enqueueSound(context)
-        return SyncAllResult(published, downloaded, failed, examsChanged, soundWaiting)
+        return SyncAllResult(published, downloaded, failed, alarmsChanged, soundWaiting)
     }
 
     /** Kartu hafalan, tanggal ujian, dan tanda ★ rekaman. True bila tanggal ujian berubah (pengingat perlu dijadwal ulang). */
     private suspend fun syncStudy(cloud: Cloud, store: ArtworkStore, notebooks: NotebookStore, localId: String, r: RemoteNotebook): Boolean {
         val link = CloudLink.load(store, localId) ?: return false
-        return StudySync.sync(cloud.api, link, NotebookStudyFiles(notebooks, localId), r.studyVersion).examsChanged
+        return StudySync.sync(cloud.api, link, NotebookStudyFiles(notebooks, localId), r.studyVersion).alarmsChanged
     }
 
     /** Tarik rak/daftar isi yang lebih baru dari server, lalu kirim perubahan lokal yang belum terkirim. */

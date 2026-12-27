@@ -7,12 +7,14 @@ import com.drawpaint.app.data.Flashcard
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.PaperSpec
 import com.drawpaint.app.data.Playback
+import com.drawpaint.app.data.Reminder
 import com.drawpaint.app.data.Today
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
@@ -55,6 +57,13 @@ class TodayAndPlaybackTest {
         // Kuliah yang baru lewat hari ini berarti minggu depan, bukan hari ini lagi.
         val only = Today.build(listOf(a.copy(schedule = listOf(ClassSlot(1, 6 * 60)))), now) { emptyList() }
         assertEquals(LocalDate.of(2027, 1, 11), only.nextClass!!.third)
+    }
+
+    @Test fun remindersOfAllBooksComeNearestFirstWithoutTheDoneOnes() {
+        fun ask(id: String, day: Int, done: Boolean = false) = Reminder(id, id, LocalDateTime.of(2027, 1, day, 10, 0), "p", 0f, 0f, 1f, 1f, done = done)
+        val all = mapOf("a" to listOf(ask("a1", 9), ask("a2", 3), ask("a3", 4, done = true)), "b" to listOf(ask("b1", 5)))
+        val t = Today.build(listOf(nb("a"), nb("b").copy(locked = true)), now, { all.getValue(it.id) }) { emptyList() }
+        assertEquals(listOf("a2", "b1", "a1"), t.reminders.map { it.second.id })
     }
 
     @Test fun tellsHowSoonItStarts() {

@@ -20,6 +20,8 @@ class LoggedStroke(
     val size: Float,
     val erase: Boolean,
     val points: FloatArray,
+    /** Benih goresan vektor; 0 = halaman lama yang tidak menyimpannya. */
+    val seed: Long = 0L,
 ) {
     val count get() = points.size / 5
     fun x(i: Int) = points[i * 5]
@@ -71,55 +73,103 @@ class InkLine(val strokes: List<LoggedStroke>) {
 }
 
 object InkLines {
+    /** Bagian satu baris yang boleh dianggap potongan huruf dari baris di sampingnya. */
+    private const val PIECES = 3
+    /** Pusat baris diukur dari sekian goresan terdekat, supaya baris yang miring tetap satu baris. */
+    private const val NEAR = 9
+
     /**
-     * Kelompokkan goresan menjadi baris. Goresan masuk ke baris yang tumpang tindih secara vertikal dan
-     * cukup dekat secara horizontal; titik huruf i dan tanda baca kecil ikut baris terdekat.
-     * Hasil urut dari atas ke bawah; goresan di dalam baris tetap urut waktu (penting untuk pengenalan).
+     * Kelompokkan goresan menjadi baris. Goresan masuk ke baris yang sejajar dan cukup dekat secara mendatar. Goresan pendek
+     * (titik huruf i, tanda baca, palang huruf T, B, dan 5) baru dibagikan setelah semua baris ada, jadi huruf yang palangnya
+     * ditulis lebih dulu tidak terpisah dari barisnya. Hasil urut dari atas ke bawah; goresan di dalam baris tetap urut waktu
+     * (penting untuk pengenalan).
      */
     fun group(strokes: List<LoggedStroke>): List<InkLine> {
         if (strokes.isEmpty()) return emptyList()
+        val box = strokes.map { it.bounds }
+        fun height(i: Int) = box[i][3] - box[i][1]
         // Tinggi huruf khas: median tinggi goresan yang bukan titik.
-        val heights = strokes.map { it.bounds[3] - it.bounds[1] }.filter { it > 2f }.sorted()
+        val heights = box.indices.map(::height).filter { it > 2f }.sorted()
         val h = (heights.getOrNull(heights.size / 2) ?: 20f).coerceAtLeast(8f)
+        val short = BooleanArray(strokes.size) { height(it) < h * 0.35f }
 
-        class Builder(val order: Int) {
-            val items = ArrayList<LoggedStroke>()
-            var l = 0f; var t = 0f; var r = 0f; var b = 0f
-            fun add(s: LoggedStroke) {
-                val o = s.bounds
-                if (items.isEmpty()) { l = o[0]; t = o[1]; r = o[2]; b = o[3] }
-                else { l = min(l, o[0]); t = min(t, o[1]); r = max(r, o[2]); b = max(b, o[3]) }
-                items.add(s)
+        class Builder {
+            val items = ArrayList<Int>()
+            var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+            fun add(i: Int) {
+                val o = box[i]
+                l = min(l, o[0]); t = min(t, o[1]); r = max(r, o[2]); b = max(b, o[3])
+                items.add(i)
             }
-            /** Pusat vertikal "badan" baris: dari goresan yang tingginya wajar. */
-            fun centerY(): Float {
-                val body = items.filter { it.bounds[3] - it.bounds[1] > h * 0.35f }
-                val src = body.ifEmpty { items }
-                return src.map { (it.bounds[1] + it.bounds[3]) / 2f }.sorted()[src.size / 2]
+            /** Pusat vertikal "badan" baris di sekitar [x]: dari goresan yang tingginya wajar. */
+            fun centerY(x: Float): Float {
+                val tall = items.filter { !short[it] }.ifEmpty { items }
+                val src = if (tall.size <= NEAR) tall else tall.sortedBy { abs((box[it][0] + box[it][2]) / 2f - x) }.take(NEAR)
+                return src.map { (box[it][1] + box[it][3]) / 2f }.sorted()[src.size / 2]
             }
         }
 
-        val lines = ArrayList<Builder>()
-        for (s in strokes) {
-            val o = s.bounds
-            val cy = (o[1] + o[3]) / 2f
-            val sh = o[3] - o[1]
-            val small = sh < h * 0.35f
+        /** Baris yang pusatnya paling dekat dengan goresan [i], paling jauh [tol] ke atas atau ke bawah. */
+        fun nearest(i: Int, lines: List<Builder>, tol: Float): Builder? {
+            val o = box[i]
             var best: Builder? = null
             var bestScore = Float.MAX_VALUE
+            val y = (o[1] + o[3]) / 2f
             for (line in lines) {
-                val dy = abs(cy - line.centerY())
-                val tolY = if (small) h * 1.1f else h * 0.75f
-                if (dy > tolY) continue
                 // Jarak horizontal ke baris (0 bila bertumpuk).
                 val dx = max(0f, max(line.l - o[2], o[0] - line.r))
-                if (dx > h * 8f) continue
+                if (dx > h * 8f || y < line.t - tol || y > line.b + tol) continue
+                val dy = abs(y - line.centerY((o[0] + o[2]) / 2f))
+                if (dy > tol) continue
                 val score = dy + dx * 0.15f
                 if (score < bestScore) { bestScore = score; best = line }
             }
-            (best ?: Builder(lines.size).also { lines.add(it) }).add(s)
+            return best
         }
-        return lines.sortedWith(compareBy({ it.t + (it.b - it.t) / 2f }, { it.l })).map { InkLine(it.items) }
+        fun touches(i: Int, j: Int, room: Float): Boolean {
+            val a = box[i]; val b = box[j]
+            return max(a[0] - b[2], b[0] - a[2]) <= room && max(a[1] - b[3], b[1] - a[3]) <= room
+        }
+
+        // Goresan setinggi huruf yang ditulis tepat sebelum dan sesudahnya.
+        val before = IntArray(strokes.size) { -1 }; val after = IntArray(strokes.size) { -1 }
+        for (i in 1 until strokes.size) before[i] = if (!short[i - 1]) i - 1 else before[i - 1]
+        for (i in strokes.size - 2 downTo 0) after[i] = if (!short[i + 1]) i + 1 else after[i + 1]
+        /** Yang ditulis berurutan dengan [i] dan menempel padanya: hampir pasti huruf yang sama. */
+        fun mates(i: Int) = intArrayOf(before[i], after[i]).filter { it >= 0 && touches(i, it, h * 0.25f) }
+
+        val lines = ArrayList<Builder>()
+        val home = arrayOfNulls<Builder>(strokes.size)
+        fun put(i: Int, line: Builder) { line.add(i); home[i] = line }
+        for (i in strokes.indices) if (!short[i]) put(i, nearest(i, lines, h * 0.75f) ?: Builder().also { lines.add(it) })
+
+        // Huruf tinggi yang ditulis beberapa kali angkat bisa terpotong: gabungkan ke tulisan yang menyambungnya atau yang
+        // setinggi itu tepat di sampingnya.
+        // Yang dibandingkan hanya tulisan di dekatnya, supaya dua baris miring yang tingginya bertumpuk tidak menyatu.
+        for (piece in lines.filter { it.items.size <= PIECES }.sortedBy { it.items.size }) {
+            var best = piece.items.flatMap { mates(it) }.mapNotNull { home[it] }.firstOrNull { it !== piece }
+            var most = (piece.b - piece.t) * 0.6f
+            if (best == null) for (line in lines) {
+                if (line === piece || line.items.size < piece.items.size) continue
+                val near = line.items.filter { box[it][0] <= piece.r + h * 2f && box[it][2] >= piece.l - h * 2f }
+                if (near.isEmpty()) continue
+                val shared = min(piece.b, near.maxOf { box[it][3] }) - max(piece.t, near.minOf { box[it][1] })
+                if (shared >= most) { most = shared; best = line }
+            }
+            best?.let { line -> piece.items.forEach { put(it, line) }; lines.remove(piece) }
+        }
+
+        // Goresan pendek: ikut huruf yang ditulis tepat sebelum atau sesudahnya kalau menempel, lalu baris terdekat.
+        val body = lines.toList()
+        val loose = ArrayList<Int>()
+        for (i in strokes.indices) {
+            if (!short[i]) continue
+            val line = mates(i).firstOrNull()?.let { home[it] } ?: nearest(i, body, h * 1.1f)
+                ?: body.firstOrNull { l -> l.items.any { !short[it] && touches(i, it, h * 0.5f) } }
+            if (line != null) put(i, line) else loose.add(i)
+        }
+        for (i in loose) put(i, nearest(i, lines.drop(body.size), h * 1.1f) ?: Builder().also { lines.add(it) })
+        return lines.sortedWith(compareBy({ it.t + (it.b - it.t) / 2f }, { it.l })).map { l -> InkLine(l.items.sorted().map { strokes[it] }) }
     }
 }
 

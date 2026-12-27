@@ -1,6 +1,6 @@
 # Laporan pengujian
 
-Versi 0.11.0, 27 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
+Versi 0.12.0, 27 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 **Belum diuji di perangkat asli.** Tekanan pena, telapak, jeda layar, pemindai, transkrip, proyektor, dan kolaborasi antardua perangkat belum terbukti di sana. Lihat [DEVICE_TEST_CHECKLIST.md](DEVICE_TEST_CHECKLIST.md).
 
@@ -8,12 +8,13 @@ Versi 0.11.0, 27 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 | Pemeriksaan | Hasil |
 |---|---|
-| Tes aplikasi (`testDebugUnitTest`) | 596 tes: 595 lolos, 0 gagal, 1 dilewati |
+| Tes aplikasi (`testDebugUnitTest`) | 652 tes: 651 lolos, 0 gagal, 1 dilewati |
 | Tes integrasi dengan server lokal | 17, termasuk dalam angka di atas |
-| Tes server (PHPUnit) | 144 lolos, 0 gagal |
+| Tes server (PHPUnit) | 153 lolos, 0 gagal |
 | Gaya kode PHP (Pint) | Bersih |
-| Android Lint | 0 error, 179 peringatan, 1 petunjuk. 150 peringatan adalah saran gaya `UseKtx`. Putaran pertama menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
-| Build rilis (R8) | Berhasil, 21,4 MB (0.10.0: 17,9 MB). Tanda tangan dan izinnya sama dengan 0.10.0. Varian emulator dicoba dari pemasangan baru: impor PDF, stabilo, cari, ekspor PDF, Word, dan PSD, teks, rekaman, sketsa, mode gelap, dan tampilan HP. Tidak ada crash |
+| Android Lint | 0 error, 188 peringatan, 1 petunjuk. 159 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
+| Build rilis (R8) | Berhasil, 21,6 MB (0.11.0: 21,4 MB). Tanda tangan sama dengan 0.11.0. Izinnya hanya berubah untuk alarm tepat waktu (`USE_EXACT_ALARM` di Android 13 ke atas). Varian emulator dicoba dari pemasangan baru dalam bahasa Inggris: buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
+| Memperbarui dari 0.11.0 | Lolos di emulator (build debug, tanpa akun). Dua buku, lima halaman, dan kartu hafalannya tetap ada. Ke-312 berkas data sama persis sebelum dan sesudah |
 | Memperbarui dari 0.10.0 | Lolos di emulator (build debug). Buku dua halaman, rekaman, sketsa empat layer, folder, favorit, dan akun dari 0.10.0 tetap utuh. Berkas isi halaman sama persis sebelum dan sesudah. Goresan yang dibuat offline di 0.10.0 terkirim sekali setelah pembaruan |
 | Tes tampilan otomatis | Tidak ada. Tampilan dicoba langsung di emulator |
 
@@ -36,6 +37,11 @@ Satu tes yang dilewati adalah konversi PowerPoint dan Word, yang butuh LibreOffi
 | Tab dan layar belah | `TabSyncTest`, `SplitAndProjectorTest` |
 | Kolaborasi dan penggabungan | `PageMergeTest`, `VectorMergeTest`, `LivePageTest`, `ServerIntegrationTest` |
 | Kartu hafalan dan AI | `FlashcardsTest`, `StudySyncTest`, `NoteAiTest`, di server `AiTest` |
+| Pengingat dari tulisan | `WhenTextTest`, `RemindersTest`, di server `StudyTest` |
+| Pengelompokan baris tulisan | `HandwritingTest` |
+| Tanda tanya | `QuestionsTest` |
+| Sejak terakhir kubuka | `NewsTest` |
+| Halaman bercerita | `StoryTest`, di server `StoryTest` |
 | Terjemahan lengkap | `I18nTest` |
 
 Tema, putaran layar, dan dokumen versi lama diperiksa di emulator, bukan lewat tes otomatis.
@@ -65,6 +71,10 @@ Di emulator: impor PDF 160 halaman ±42 detik, ekspornya ±6 detik.
 - Ringkasan dan kartu AI dengan kunci asli dan catatan contoh, di tata letak tablet dan HP. Gemini dimatikan: Groq menjawab. Groq juga dimatikan: OpenRouter menjawab. Semuanya mati, jatah habis, dan tanpa internet: pesannya jelas dan tidak ada yang hilang. Halaman kosong tidak dikarang isinya.
 - Ketepatan AI hanya dinilai sekilas dari beberapa halaman contoh. Gemini benar semua; Groq sekali salah menyebut hari. Karena itu hasilnya selalu bisa diperiksa dulu.
 - Mode "Pena saja": jari diabaikan, pena menulis, alat Geser menggeser.
+- Pengingat dari tulisan tangan dan teks ketikan: berbunyi tepat pada menitnya saat aplikasi di latar belakang, membuka dan menyorot tulisan asalnya, dan "Selesai" menghapus pinnya. Pengenal Google sekali membaca 07.30 sebagai 05.30, karena itu tulisan aslinya selalu ditampilkan.
+- Tanda tanya: ditemukan, dibuka, diputar dari detiknya, dan ditandai jelas.
+- Sejak terakhir kubuka: tulisan dua klien uji, termasuk halaman baru yang dibuat temannya, diputar ulang dengan nama yang benar.
+- Halaman bercerita: link dengan suara dan tanpa suara (satu dan lima halaman), stabilo yang ditimpa tulisan, dibuka di Chrome ukuran laptop dan HP. Hasil akhirnya sama dengan halaman aslinya. Link yang dicabut langsung mati dan isinya hilang dari server; batal di tengah dan tanpa internet tidak meninggalkan sisa. Belum dicoba di Safari dan iPhone.
 
 ## Belum pernah terjadi, jadi belum terbukti
 

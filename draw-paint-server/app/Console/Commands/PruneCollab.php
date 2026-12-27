@@ -12,12 +12,13 @@ use App\Models\NotebookEvent;
 use App\Models\Op;
 use App\Models\Page;
 use App\Models\Snapshot;
+use App\Models\Story;
 use App\Models\Upload;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 
-/** Daily housekeeping: trash, old page contents, stale uploads, dead invites, old activity. */
+/** Daily housekeeping: trash, old page contents, stale uploads, dead invites, expired stories, old activity. */
 class PruneCollab extends Command
 {
     protected $signature = 'collab:prune';
@@ -59,11 +60,16 @@ class PruneCollab extends Command
             ->where('revoked_at', '<', now()->subDays(30))
             ->orWhere('expires_at', '<', now()->subDays(30)))->delete();
 
+        // One by one, because the files go with the row.
+        $stories = Story::where('expires_at', '<', now())
+            ->orWhere(fn ($q) => $q->whereNull('published_at')->where('updated_at', '<', now()->subHours(config('collab.assets.stale_upload_hours'))))
+            ->get()->each->delete()->count();
+
         $events = NotebookEvent::where('created_at', '<', now()->subDays(365))->delete();
 
         Alert::where('created_at', '<', now()->subDays(90))->delete();
 
-        $this->info("Buku: {$notebooks}, halaman: {$pages}, isi lama: {$contents}, upload: {$uploads}, undangan: {$invites}, aktivitas: {$events}");
+        $this->info("Buku: {$notebooks}, halaman: {$pages}, isi lama: {$contents}, upload: {$uploads}, undangan: {$invites}, cerita: {$stories}, aktivitas: {$events}");
 
         return self::SUCCESS;
     }

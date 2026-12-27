@@ -115,6 +115,52 @@ class StudyTest extends TestCase
         $this->getJson($url)->assertJsonPath('version', 0)->assertJsonPath('typed', []);
     }
 
+    private function reminder(array $attrs = []): array
+    {
+        return array_merge([
+            'id' => 'i1', 'text' => 'Bayar listrik', 'at' => '2027-01-08T10:00', 'page' => 'p1',
+            'l' => 40, 't' => 60.5, 'r' => 300, 'b' => 120, 'repeat' => '', 'done' => false,
+        ], $attrs);
+    }
+
+    public function test_reminders_and_cleared_questions_survive_an_older_app_that_does_not_know_them(): void
+    {
+        $nb = $this->notebookOf($this->user());
+        $url = "/api/v1/notebooks/{$nb->id}/study";
+        $this->getJson($url)->assertOk()->assertJsonPath('reminders', [])->assertJsonPath('cleared', []);
+
+        // A reminder outlives its page and then has none.
+        $loose = $this->reminder(['id' => 'i2', 'page' => '', 'repeat' => 'week', 'done' => true, 'from' => '2027-01-01T09:00']);
+        $this->putJson($url, $this->study(['reminders' => [$this->reminder(), $loose], 'cleared' => ['s1f-12', 's1f-12', 'p9-1-2-3-4']]))->assertOk()
+            ->assertJsonPath('reminders.0.at', '2027-01-08T10:00')
+            ->assertJsonPath('reminders.0.t', 60.5)
+            ->assertJsonPath('reminders.0.repeat', '')
+            ->assertJsonMissingPath('reminders.0.from')
+            ->assertJsonPath('reminders.1.from', '2027-01-01T09:00')
+            ->assertJsonPath('reminders.1.page', '')
+            ->assertJsonPath('reminders.1.repeat', 'week')
+            ->assertJsonPath('reminders.1.done', true)
+            ->assertJsonPath('cleared', ['s1f-12', 'p9-1-2-3-4']);
+
+        $this->putJson($url, $this->study(['base_version' => 1]))->assertOk()->assertJsonCount(2, 'reminders')->assertJsonCount(2, 'cleared');
+        $this->putJson($url, $this->study(['base_version' => 2, 'reminders' => [], 'cleared' => []]))->assertOk()
+            ->assertJsonCount(0, 'reminders')->assertJsonCount(0, 'cleared');
+    }
+
+    public function test_reminders_are_checked(): void
+    {
+        $nb = $this->notebookOf($this->user());
+        $url = "/api/v1/notebooks/{$nb->id}/study";
+
+        foreach ([['id' => ''], ['text' => ''], ['text' => str_repeat('a', 161)], ['at' => '2027-01-08 10:00'], ['at' => '2027-02-31T10:00'], ['repeat' => 'hour'], ['l' => 'x'], ['from' => 'besok']] as $attrs) {
+            $this->putJson($url, $this->study(['reminders' => [$this->reminder($attrs)]]))->assertUnprocessable()->assertJsonValidationErrors('reminders');
+        }
+        $this->putJson($url, $this->study(['reminders' => ['x']]))->assertUnprocessable()->assertJsonValidationErrors('reminders');
+        $this->putJson($url, $this->study(['reminders' => array_fill(0, 201, $this->reminder())]))->assertUnprocessable()->assertJsonValidationErrors('reminders');
+        $this->putJson($url, $this->study(['cleared' => [['x']]]))->assertUnprocessable()->assertJsonValidationErrors('cleared');
+        $this->getJson($url)->assertJsonPath('version', 0);
+    }
+
     public function test_outsiders_cannot_reach_study_data(): void
     {
         $nb = $this->notebookOf($this->user());

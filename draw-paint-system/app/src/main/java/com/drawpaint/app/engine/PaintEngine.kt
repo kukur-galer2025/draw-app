@@ -648,14 +648,14 @@ class PaintEngine(
     }
     private var linkLines = FloatArray(0)
 
-    /** Penanda komentar di halaman ini. */
+    /** Penanda komentar dan pengingat di halaman ini. */
     fun setCommentPins(pins: List<PagePin>) {
         if (pins == renderer.pins) return
         renderer.pins = pins
         requestRedraw()
     }
 
-    /** Penanda komentar di titik dokumen ini (urutan di [setCommentPins]), atau -1. */
+    /** Penanda di titik dokumen ini (urutan di [setCommentPins]), atau -1. */
     fun pinAt(x: Float, y: Float): Int {
         val v = viewGl
         return PinMath.hit(floatArrayOf(v[0], v[1], v[4], v[5]), renderer.pins, x, y, PaintRenderer.PIN_DP * density, 24f * density)

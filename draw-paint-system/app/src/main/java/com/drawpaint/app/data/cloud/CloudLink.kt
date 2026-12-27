@@ -1,12 +1,14 @@
 package com.drawpaint.app.data.cloud
 
 import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.News
 import com.drawpaint.app.data.PagePaper
 import com.drawpaint.app.data.PdfText
 import com.drawpaint.app.data.BrushCodec
 import com.drawpaint.app.data.text
 import com.drawpaint.app.engine.BrushSettings
 import com.drawpaint.app.engine.InkChange
+import com.drawpaint.app.engine.InkId
 import com.drawpaint.app.engine.Stroke
 import com.drawpaint.app.engine.StrokeKey
 import com.drawpaint.app.engine.VectorStroke
@@ -150,6 +152,7 @@ class CloudLink(
         @Synchronized fun delete(store: ArtworkStore, nbId: String) {
             load(store, nbId)?.let { released.add(nbId to it.remoteId) }
             file(store, nbId).delete()
+            News.stop(store, nbId)
         }
 
         private fun stringMap(o: JSONObject?): MutableMap<String, String> =
@@ -218,7 +221,7 @@ object PendingOps {
 /** Snapshot halaman = zip berisi meta.json, thumb.png, dan seluruh folder layers. */
 object PageArchive {
     /** Ikut dikirim: log goresan dan indeks teks supaya tulisan kolaborator bisa dicari. */
-    private val KEEP = setOf("meta.json", "thumb.png", "strokes.bin", "text.json", PdfText.FILE, PagePaper.FILE)
+    private val KEEP = setOf("meta.json", "thumb.png", "strokes.bin", "text.json", "questions.json", PdfText.FILE, PagePaper.FILE)
 
     fun zip(store: ArtworkStore, pageId: String, out: File) = store.reading(pageId) {
         ZipOutputStream(out.outputStream().buffered()).use { zip ->
@@ -297,6 +300,14 @@ object StrokeCodec {
             .put("e", if (erase) 1 else 0).put("s", seed)
             .also { o -> if (brush.tilt > 0f) o.put("t", JSONArray().apply { for (k in 3 until points.size step Stroke.POINT_STRIDE) put(round3(points[k])) }) }
     }
+
+    /** Penanda goresan di [payload] tanpa membaca semua titiknya; null = penghapus, atau tidak bisa dibaca. */
+    fun inkId(payload: JSONObject): InkId? = runCatching {
+        val p = payload.getJSONArray("p"); val n = p.length() / 3
+        if (payload.optInt("e") == 1 || n == 0) return null
+        fun v(i: Int) = p.getDouble(i).toFloat()
+        InkId.ink(payload.optLong("s"), n, v(0), v(1), v((n - 1) * 3), v((n - 1) * 3 + 1))
+    }.getOrNull()
 
     /** Op "stroke.remove": goresan yang dihapus, dikenali dari benih, titik pertama, dan jumlah titiknya. */
     fun encodeRemoval(layerId: String, layerName: String, strokes: List<VectorStroke>): JSONObject =

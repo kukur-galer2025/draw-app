@@ -201,6 +201,7 @@ class LibraryActions(
     val searchInside: (String) -> Unit,
     val alerts: () -> Unit,
     val share: (Notebook) -> Unit,
+    val openPlace: (NoteRequest.Place) -> Unit,
 )
 
 /** Data dan semua tindakan perpustakaan. Pekerjaan berkas berjalan di latar belakang; hasilnya disampaikan lewat [toast]. */

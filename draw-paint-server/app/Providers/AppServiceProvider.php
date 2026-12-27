@@ -37,6 +37,8 @@ class AppServiceProvider extends ServiceProvider
         // Guessing the current password from a stolen session must be slow.
         RateLimiter::for('password', fn (Request $r) => Limit::perMinute(6)->by('pw:'.$key($r)));
         RateLimiter::for('ai', fn (Request $r) => Limit::perMinute(6)->by('ai:'.$key($r)));
+        // One story is a page, its pictures, and a voice that the browser fetches in many small parts.
+        RateLimiter::for('stories', fn (Request $r) => Limit::perMinute(300)->by('story:'.$r->ip()));
         RateLimiter::for('invite-preview', fn (Request $r) => Limit::perMinute(30)->by('inv:'.$r->ip()));
 
         ResetPassword::toMailUsing(fn (User $user, string $token) => (new MailMessage)

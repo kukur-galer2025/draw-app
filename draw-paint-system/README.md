@@ -1,6 +1,6 @@
 # Prima-Notes untuk Android
 
-Versi 0.11.0. Untuk HP dan tablet Android 10 ke atas dengan prosesor ARM. Pena tidak wajib.
+Versi 0.12.0. Untuk HP dan tablet Android 10 ke atas dengan prosesor ARM. Pena tidak wajib.
 
 Sudah dijalankan di emulator Android 14 dalam berbagai ukuran layar, **belum di perangkat asli**. Tekanan pena, telapak, jeda layar, dan fitur yang memakai layanan Google perlu diuji di sana: [daftar uji](../docs/DEVICE_TEST_CHECKLIST.md). Yang baru di versi ini: [catatan perubahan](../docs/CHANGELOG.md).
 

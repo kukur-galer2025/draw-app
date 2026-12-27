@@ -47,6 +47,7 @@ import com.drawpaint.app.data.PdfImport
 import com.drawpaint.app.data.cloud.DocImport
 import com.drawpaint.app.data.SampleBook
 import com.drawpaint.app.ui.DrawPaintRoot
+import com.drawpaint.app.ui.NoteRequest
 import com.drawpaint.app.ui.Onboarding
 import com.drawpaint.app.ui.ShortcutKeys
 import com.drawpaint.app.ui.inviteTokenFrom
@@ -70,6 +71,8 @@ class MainActivity : ComponentActivity() {
     /** Audio dari share (mis. WhatsApp): masuk ke buku pilihan sebagai rekaman. */
     private var incomingAudio by mutableStateOf<Uri?>(null)
     private var incomingNotebook by mutableStateOf<String?>(null)
+    /** Tempat di sebuah buku dari notifikasi pengingat. */
+    private var incomingPlace by mutableStateOf<NoteRequest.Place?>(null)
     /** Komentar dari notifikasi, dan catatan cepat dari ikon aplikasi atau Setelan Cepat. */
     private var incomingComment by mutableStateOf<CommentTarget?>(null)
     private var incomingQuickNote by mutableStateOf(false)
@@ -167,6 +170,8 @@ class MainActivity : ComponentActivity() {
                         onAudioHandled = { incomingAudio = null },
                         incomingNotebook = incomingNotebook,
                         onNotebookHandled = { incomingNotebook = null },
+                        incomingPlace = incomingPlace,
+                        onPlaceHandled = { incomingPlace = null },
                         incomingComment = incomingComment,
                         onCommentHandled = { incomingComment = null },
                         incomingQuickNote = incomingQuickNote,
@@ -188,6 +193,7 @@ class MainActivity : ComponentActivity() {
             incomingNotebook = intent.getStringExtra(ClassReminders.EXTRA_NOTEBOOK)
             return
         }
+        if (intent?.action == NoteReminders.ACTION_OPEN) { incomingPlace = NoteReminders.placeFrom(intent); return }
         if (intent?.action == CommentAlerts.ACTION_OPEN) { incomingComment = CommentAlerts.targetFrom(intent); return }
         if (intent?.action == QuickNoteEntry.ACTION) { incomingQuickNote = true; return }
         val invite = inviteFrom(intent)

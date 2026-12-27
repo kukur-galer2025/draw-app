@@ -16,7 +16,9 @@
 | 12 | Uji di POCO Pad M1 | Pending: hanya bisa dilakukan di tabletnya |
 | 13 | Ringkasan dan kartu hafalan AI, kartu yang diketik | Verified |
 | 14 | Rilis 0.11.0: GitHub dan APK | Implemented |
-| 15 | Memperbarui server ke 0.11.0 | Pending: dijalankan pemilik di VPS |
+| 15 | Memperbarui server ke 0.11.0 | Verified |
+| 16 | Tulisan jadi pengingat, daftar tanda tanya, sejak terakhir kubuka, halaman bercerita | Verified |
+| 17 | Rilis 0.12.0 dan memperbarui server | In Progress |
 
 ## Keputusan teknis
 

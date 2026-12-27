@@ -52,6 +52,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 import com.drawpaint.app.CommentAlerts
+import com.drawpaint.app.data.News
+import com.drawpaint.app.data.NewInk
 import com.drawpaint.app.data.Trash
 
 data class OnlineMember(val id: Long, val name: String, val color: String, val role: String)
@@ -146,6 +148,14 @@ class SyncSession(
     }
 
     private val ledger = ChangeLedger()
+    private val watch = NewsWatch(store, book)
+    /** Layarnya menyala dengan buku ini di depan. */
+    @Volatile private var watching = true
+    /** Sedang mengejar yang terlewat: yang datang sekarang ditulis selagi kita tidak ada. */
+    private var catching = false
+    private val _news = MutableStateFlow(NewsState())
+    /** Yang ditulis anggota lain dan belum kita lihat. */
+    val news: StateFlow<NewsState> = _news
     /** Op diterima dan digambar berurutan, dari mana pun datangnya. Urutan kunci: [snapLock], [opsLock], [pagesLock]. */
     private val opsLock = Mutex()
     /** Isi halaman dikirim atau diambil satu per satu. */
@@ -179,6 +189,7 @@ class SyncSession(
             // Pengiriman di latar baru saja selesai: yang tersimpan bisa lebih baru daripada saat bukunya dibuka.
             CloudLink.load(store, book)?.let { link = it }
             notebooks.latest(book)?.let { if (it != notebook) { notebook = it; _updates.tryEmit(it) } }
+            watch.load(); tellNews()
             ready.complete(Unit)
             connect()
         }
@@ -247,6 +258,7 @@ class SyncSession(
     }
 
     private suspend fun catchUp() {
+        catching = true
         try {
             _status.value = SyncStatus(SyncState.SYNCING, pending = link.outbox.size)
             refreshMeta()
@@ -263,9 +275,78 @@ class SyncSession(
             syncRecordings()
             runCatching { loadComments() }
             if (_status.value.state != SyncState.ERROR) _status.value = SyncStatus(SyncState.SYNCED, pending = link.outbox.size)
+            if (behind.isEmpty()) watch.start()
+            offerNews()
         } catch (e: Exception) {
             failed(e)
+        } finally {
+            catching = false
         }
+    }
+
+    // ================================================================== yang baru dari anggota lain
+
+    /** [count] = yang belum dilihat. [offer] = halaman-halamannya, kalau perlu ditawarkan sekarang. */
+    class NewsState(val count: Int = 0, val offer: List<News.Page> = emptyList(), val names: Map<Long, String> = emptyMap())
+
+    private fun tellNews(offer: List<News.Page> = _news.value.offer) {
+        // Yang sudah ditonton sementara tawarannya masih terbuka tidak ditawarkan lagi.
+        val left = watch.ledger.items.mapTo(HashSet()) { it.page to it.id }
+        _news.value = NewsState(watch.ledger.items.size, offer.filter { p -> p.found.any { (it.ink.page to it.ink.id) in left } }, watch.ledger.names)
+    }
+
+    private suspend fun offerNews() {
+        val pages = newsReport()
+        tellNews(if (watch.offers(pages)) pages else _news.value.offer)
+    }
+
+    private suspend fun newsReport(): List<News.Page> {
+        val pages = withContext(Dispatchers.Default) { watch.report(notebook.pages) }
+        if (pages.any { p -> p.authors.any { it != 0L && it !in watch.ledger.names } }) {
+            val names = (_members.value + mentionable()).associate { it.id to it.name }
+            watch.name(names.filterKeys { id -> id != me && pages.any { id in it.authors } })
+        }
+        return pages
+    }
+
+    /** Buku ini sedang dilihat atau tidak (layar mati, aplikasi lain di depan). Main thread. */
+    fun onWatching(on: Boolean) {
+        if (on == watching) return
+        watching = on
+        if (on) onWorker { offerNews() }
+    }
+
+    /** Halaman-halaman dengan yang belum dilihat, yang isinya sudah lengkap di penyimpanan. */
+    suspend fun freshPages(): List<News.Page> = withContext(worker) {
+        attempt { settleWaiting() }
+        newsReport().also { tellNews() }
+    }
+
+    fun onNewsSeen(page: News.Page) { onWorker { watch.seen(page.found.map { it.ink }); tellNews() } }
+    /** Tawarannya ditutup. Yang belum dilihat tetap bisa dibuka dari menu. */
+    fun onNewsDismissed() { onWorker { watch.hush(); tellNews(emptyList()) } }
+
+    /**
+     * Yang ada di isi halaman [theirs] dan belum pernah ada di sini ([known] = benih yang sudah dikenal): teks, foto, bentuk, dan
+     * goresan yang catatan satu per satunya sudah dipangkas server. [from] = isi halaman terakhir yang kita punya.
+     */
+    private suspend fun noteAdopted(localPage: String, theirs: Map<String, ByteArray>, known: Set<Long>, from: String?) {
+        if (!catching && watching && localPage == openPage) return
+        val more = withContext(Dispatchers.Default) { NewsWatch.things(theirs).filter { it.second.seed !in known } }
+        if (more.isEmpty()) return
+        val (by, at) = senderOf(localPage, from) ?: return
+        more.forEach { (_, s) -> watch.note(NewInk(localPage, by, at, s.inkId), here = !catching && watching) }
+        if (watch.flush()) tellNews()
+    }
+
+    /** Pengirim isi halaman sesudah [from] dan waktunya; 0 = lebih dari satu orang atau tidak diketahui, null = perangkat kita yang lain. */
+    private suspend fun senderOf(localPage: String, from: String?): Pair<Long, Long>? {
+        val list = runCatching { cloud.api.get("/api/v1/notebooks/${link.remoteId}/pages/${link.pages[localPage]}/snapshots").getJSONArray("data").objects() }.getOrDefault(emptyList())
+            .takeWhile { it.optJSONObject("asset")?.text("id") != from }
+        val at = list.firstOrNull()?.let { runCatching { OffsetDateTime.parse(it.text("created_at")).toInstant().toEpochMilli() }.getOrNull() } ?: System.currentTimeMillis()
+        val who = list.map { it.optLong("created_by") }.distinct()
+        if (who.isNotEmpty() && who.all { it == me }) return null
+        return (who.filter { it != me }.singleOrNull() ?: 0L) to at
     }
 
     /** Satu permintaan gagal. */
@@ -304,6 +385,7 @@ class SyncSession(
         onWorker {
             openPage = localPage; caughtUp = null
             if (opening == localPage) opening = null
+            if (watching && watch.visited(localPage)) tellNews()
             announceViewing()
             if (_role.value.canEdit && previewStale(localPage)) dirtyPreviews.add(localPage)
             if (!awaitShown(localPage)) return@onWorker
@@ -655,6 +737,8 @@ class SyncSession(
             if (link.appliedSeq < new.seq) pull()
             val theirs = PageMerge.readZip(zip)
             val base = baseUpTo(localPage, new.seq)
+            val from = link.bases[localPage]
+            val had = if (watch.on) withContext(Dispatchers.Default) { (NewsWatch.things(watch.content(localPage)) + NewsWatch.things(base?.page.orEmpty())).mapTo(HashSet()) { it.second.seed } } else null
             repeat(MAX_ROUNDS) {
                 val r = when (localPage) {
                     openPage -> adoptOpen(localPage, new, zip, theirs, base)
@@ -666,6 +750,7 @@ class SyncSession(
                     // Goresan di layer yang baru datang bersama isi tadi.
                     if (localPage == openPage) opsLock.withLock { drawWaiting(localPage) }
                     if (localPage in link.unsent) markSnapshot(localPage)
+                    if (had != null) noteAdopted(localPage, theirs, had, from)
                     return true
                 }
             }
@@ -884,6 +969,8 @@ class SyncSession(
                 link.appliedSeq = max(link.appliedSeq, seq)
             }
         } finally {
+            // Sebelum seq-nya tercatat diterima, supaya tidak ada yang terlewat kalau aplikasinya mati di antaranya.
+            if (watch.flush()) tellNews()
             save()
         }
     }
@@ -897,6 +984,7 @@ class SyncSession(
         noteOp(local, seq)
         // Dicatat dulu, baru digambar; dihapus dari catatan setelah halamannya tersimpan.
         PendingOps.append(store, local, listOf(op))
+        if (op.optLong("user_id") != me) (!catching && watching).let { here -> watch.op(local, op, seen = here && local == openPage, here = here) }
         if (local == caughtUp && !withContext(Dispatchers.Main) { drawRemote(local, op) }) caughtUp = null
         else if (local != openPage) settleLater()
     }
@@ -1050,6 +1138,7 @@ class SyncSession(
             link.pages[local] = rid
             nb = nb.copy(pages = nb.pages + local)
             changed = true
+            if (watch.on && rp.optLong("created_by") != me) noteAdopted(local, withContext(Dispatchers.Default) { watch.content(local) }, emptySet(), null)
         }
         // Isi yang diganti anggota lain, atau perangkat kita yang lain, selama buku ini tidak dibuka.
         for (rp in remote) {

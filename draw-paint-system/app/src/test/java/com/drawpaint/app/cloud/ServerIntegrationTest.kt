@@ -650,7 +650,7 @@ class ServerIntegrationTest {
         // HP: halaman sudah ada, rekamannya belum diterima, dan HP punya kartu sendiri.
         val pLink = CloudLink(nbId, CloudRole.OWNER).also { it.pages["q1"] = page }
         val p = MemoryStudy(StudyData(listOf(testCard("b", "q1", 3))))
-        assertTrue(StudySync.sync(phone.api, pLink, p, version(phone)).examsChanged)
+        assertTrue(StudySync.sync(phone.api, pLink, p, version(phone)).alarmsChanged)
         assertEquals(listOf("a", "b"), p.data.cards.map { it.id })
         assertEquals("q1", p.data.cards[0].front.pageId)
         assertEquals(listOf(uts), p.data.exams)

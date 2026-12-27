@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
 use App\Models\Conversion;
 use App\Models\PaperTemplate;
+use App\Models\Story;
 use App\Models\User;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\JsonResponse;
@@ -205,6 +206,7 @@ class AuthController extends Controller
         }
         Storage::disk(config('collab.assets.disk'))->deleteDirectory(PaperTemplate::folderFor($user));
         Conversion::where('user_id', $user->id)->get()->each->delete();
+        Story::where('user_id', $user->id)->get()->each->delete();
         $user->tokens()->delete();
         $user->delete();
 

@@ -415,6 +415,7 @@ class PinShader : QuadShader(HEADER + """
     uniform float u_r;
     uniform float u_half;
     uniform float u_rim;
+    uniform float u_clock;
     float box(vec2 p, vec2 b, float r) {
         vec2 q = abs(p) - b + r;
         return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
@@ -429,6 +430,10 @@ class PinShader : QuadShader(HEADER + """
         float shade = 0.26 * (1.0 - body) * clamp(1.0 - d / (u_r - h), 0.0, 1.0);
         float t = h * 0.075;
         float g = min(box(p - vec2(0.0, -h * 0.17), vec2(h * 0.42, t), t), box(p - vec2(-h * 0.10, h * 0.17), vec2(h * 0.32, t), t));
+        if (u_clock > 0.5) {
+            float hands = min(box(p - vec2(0.0, -h * 0.13), vec2(t, h * 0.13 + t), t), box(p - vec2(h * 0.10, 0.0), vec2(h * 0.10 + t, t), t));
+            g = min(abs(length(p) - h * 0.50) - t, hands);
+        }
         vec3 c = mix(u_color.rgb, u_ink.rgb, clamp(0.5 - g, 0.0, 1.0));
         c = mix(vec3(1.0), c, fill);
         gl_FragColor = vec4(c * body, body + shade);

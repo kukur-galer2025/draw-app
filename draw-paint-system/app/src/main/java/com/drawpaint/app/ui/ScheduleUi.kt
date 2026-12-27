@@ -95,9 +95,9 @@ internal fun ScheduleSheet(nb: Notebook, onDismiss: () -> Unit, onSave: (List<Cl
 /** Pilih jam di muka jam. [minute] = menit sejak tengah malam. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TimeSheet(minute: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+internal fun TimeSheet(minute: Int, onDismiss: () -> Unit, title: String = tr("Jam mulai"), onPick: (Int) -> Unit) {
     val time = rememberTimePickerState(initialHour = minute / 60, initialMinute = minute % 60, is24Hour = true)
-    AppSheet(tr("Jam mulai"), onDismiss, width = 620.dp, footer = {
+    AppSheet(title, onDismiss, width = 620.dp, footer = {
         AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
         AppButton(tr("Pilih"), { onPick(time.hour * 60 + time.minute) })
     }) {

@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -45,6 +46,10 @@ import com.drawpaint.app.data.Flashcard
 import com.drawpaint.app.data.Flashcards
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
+import com.drawpaint.app.data.OpenQuestion
+import com.drawpaint.app.data.Questions
+import com.drawpaint.app.data.Reminder
+import com.drawpaint.app.data.Reminders
 import com.drawpaint.app.data.StudyStats
 import com.drawpaint.app.data.StudySummary
 import com.drawpaint.app.data.Today
@@ -53,26 +58,29 @@ import com.drawpaint.app.data.quietly
 import com.drawpaint.app.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDateTime
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /** Hitung isi "Hari ini"; diperbarui tiap menit selama tampil. */
 @Composable
 fun rememberToday(books: List<Notebook>, notebooks: NotebookStore, version: Int = 0): TodayInfo? {
-    val info by produceState<TodayInfo?>(null, books, version) {
+    val asked by Reminders.version.collectAsState()
+    val info by produceState<TodayInfo?>(null, books, version, asked) {
         while (true) {
-            value = withContext(Dispatchers.IO) { Today.build(books, ZonedDateTime.now()) { Flashcards.load(notebooks.cardsFile(it.id)) } }
+            value = withContext(Dispatchers.IO) { Today.build(books, ZonedDateTime.now(), { Reminders.load(notebooks.remindersFile(it.id)) }) { Flashcards.load(notebooks.cardsFile(it.id)) } }
             delay(60_000)
         }
     }
     return info
 }
 
-/** Jadwal hari ini, tanggal penting terdekat, timer fokus, dan kartu yang perlu diulang dari semua buku. */
+/** Pengingat, jadwal hari ini, tanggal penting terdekat, timer fokus, dan kartu yang perlu diulang dari semua buku. */
 @Composable
-internal fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Notebook>, onOpen: (Notebook) -> Unit, onDismiss: () -> Unit) {
+internal fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Notebook>, onOpen: (Notebook) -> Unit, onPlace: (NoteRequest.Place) -> Unit, onDismiss: () -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     val info = rememberToday(books, notebooks, version)
     var queue by remember { mutableStateOf<List<Flashcard>?>(null) }
@@ -86,6 +94,11 @@ internal fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: L
     val focusing = FocusTimer.state.collectAsState().value?.phase
     val stats by produceState<StudySummary?>(null, version, now.toLocalDate(), focusing) {
         value = withContext(Dispatchers.IO) { runCatching { StudyStats.of(context).summary(now.toLocalDate()) }.getOrNull() }
+    }
+    var asking by remember { mutableStateOf(false) }
+    val cleared by Questions.version.collectAsState()
+    val unclear by produceState<List<OpenQuestion>?>(null, books, asking, cleared) {
+        if (!asking) value = withContext(Dispatchers.IO) { Questions.collect(store, notebooks, books) { isActive } }
     }
     fun study(decks: List<DueDeck>) { studying = decks.map { it.book }; queue = Today.queue(decks) }
 
@@ -103,13 +116,14 @@ internal fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: L
                 val wide = maxWidth >= 760.dp
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     if (wide) Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp)) { Agenda(t, now, onOpen); Decks(t, ::study) }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp)) { Rhythm(stats) }
-                    } else { Agenda(t, now, onOpen); Decks(t, ::study); Rhythm(stats) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp)) { Asked(t, notebooks, now, onPlace); Unclear(unclear) { asking = true }; Agenda(t, now, onOpen) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp)) { Decks(t, ::study); Rhythm(stats) }
+                    } else { Asked(t, notebooks, now, onPlace); Unclear(unclear) { asking = true }; Agenda(t, now, onOpen); Decks(t, ::study); Rhythm(stats) }
                 }
             }
         }
     }
+    if (asking) QuestionsSheet(store, notebooks, null, { asking = false }) { asking = false; onPlace(it) }
     queue?.let { q ->
         FlashcardReview(
             store = store, queue = q, pageNumber = { p -> (bookOf(p)?.pages?.indexOf(p) ?: -1) + 1 },
@@ -130,6 +144,40 @@ internal fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: L
                 DrawPaintApp.ioScope.launch(Flashcards.writer) { withContext(Dispatchers.Main) { version++ } }
             },
         )
+    }
+}
+
+/** Pengingat dari tulisan. Yang baru dicentang tetap di tempatnya selama layar ini terbuka, supaya salah ketuk bisa dibatalkan. */
+@Composable
+private fun Asked(t: TodayInfo, notebooks: NotebookStore, now: ZonedDateTime, onPlace: (NoteRequest.Place) -> Unit) {
+    val ticked = remember { mutableStateMapOf<String, Pair<Notebook, Reminder>>() }
+    var all by remember { mutableStateOf(false) }
+    val clock = now.toLocalDateTime()
+    val list = (t.reminders.filter { it.second.id !in ticked } + ticked.values).sortedBy { it.second.at }
+    fun write(nb: Notebook, id: String, to: (Reminder) -> Reminder) = DrawPaintApp.ioScope.launch { quietly { Reminders.update(notebooks.remindersFile(nb.id)) { l -> l.map { if (it.id == id) to(it) else it } } } }
+    SettingGroup(tr("Pengingat")) {
+        if (list.isEmpty()) Quiet(tr("Tulis misalnya \"bayar listrik Jumat 10.00\", lingkari dengan alat Pilih, lalu ketuk Ingatkan."))
+        // Selalu terlihat: yang sudah waktunya dan tujuh hari ke depan.
+        val near = list.filter { it.second.at.isBefore(clock.plusDays(7)) }.ifEmpty { list.take(3) }
+        Rows(if (all) list else near) { (nb, r) ->
+            ReminderRow(nb, r, clock, r.id in ticked, onTick = {
+                if (r.id in ticked) { ticked.remove(r.id); write(nb, r.id) { r } }
+                else { ticked[r.id] = nb to r; write(nb, r.id) { Reminders.finish(it, LocalDateTime.now()) } }
+            }) { onPlace(NoteRequest.Place(nb.id, r.pageId, r.box())) }
+        }
+        if (list.size > near.size) AppButton(if (all) tr("Lebih sedikit") else tr("%1\$s lainnya", list.size - near.size), { all = !all }, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), ButtonKind.TEXT, height = 44.dp)
+    }
+}
+
+/** "?" di pinggir catatan yang belum dijawab. */
+@Composable
+private fun Unclear(list: List<OpenQuestion>?, onOpen: () -> Unit) {
+    SettingGroup(tr("Belum jelas")) {
+        when {
+            list == null -> Quiet(tr("Mencari tanda tanya di catatanmu…"))
+            list.isEmpty() -> Quiet(tr("Tulis ? sendirian di pinggir bagian yang belum kamu mengerti. Semuanya terkumpul di sini."))
+            else -> InfoRow("questions", tr("%1\$s bagian belum jelas", list.size), tr("Dari %1\$s buku", list.distinctBy { it.book.id }.size), onOpen)
+        }
     }
 }
 

@@ -62,9 +62,12 @@ data class PageExtras(
 /** Menyalin dan memindahkan halaman antarbuku. Semua fungsi memblokir. */
 object PageTransfer {
     /** Salin [ids] (urut seperti di buku asal) ke akhir [to], beserta selotip, kartu, judul, dan tautannya. */
-    fun copy(store: ArtworkStore, notebooks: NotebookStore, from: Notebook, ids: List<String>, to: Notebook): Notebook {
+    fun copy(store: ArtworkStore, notebooks: NotebookStore, from: Notebook, ids: List<String>, to: Notebook): Notebook = copied(store, notebooks, from, ids, to).first
+
+    /** Kedua: id halaman lama ke id salinannya. */
+    private fun copied(store: ArtworkStore, notebooks: NotebookStore, from: Notebook, ids: List<String>, to: Notebook): Pair<Notebook, Map<String, String>> {
         val ordered = from.pages.filter { it in ids.toSet() }
-        if (ordered.isEmpty()) return to
+        if (ordered.isEmpty()) return to to emptyMap()
         val map = LinkedHashMap<String, String>()
         try {
             for (id in ordered) map[id] = store.copyPage(id, to.id)
@@ -80,14 +83,20 @@ object PageTransfer {
             pages = to.pages + map.values, outline = to.outline + extras.outline,
             links = (to.links + extras.links).take(PageLinks.MAX_PER_BOOK), bookmarks = to.bookmarks + extras.bookmarks,
             outlineUpdatedAt = if (changed) maxOf(System.currentTimeMillis(), to.outlineUpdatedAt + 1) else to.outlineUpdatedAt,
-        ))
+        )) to map
     }
 
     /** Pindahkan [ids]; minimal satu halaman harus tetap di [from]. Mengembalikan (buku asal, buku tujuan). */
     fun move(store: ArtworkStore, notebooks: NotebookStore, from: Notebook, ids: List<String>, to: Notebook): Pair<Notebook, Notebook> {
         val gone = from.pages.filter { it in ids.toSet() }
         require(gone.size < from.pages.size) { "Minimal satu halaman harus tetap di buku asal" }
-        val target = copy(store, notebooks, from, gone, to)
+        val (target, map) = copied(store, notebooks, from, gone, to)
+        // Pengingat ikut halamannya. Saat disalin tidak: nanti berbunyi dua kali.
+        val going = Reminders.load(notebooks.remindersFile(from.id)).filter { it.pageId in map }
+        if (going.isNotEmpty()) {
+            Reminders.update(notebooks.remindersFile(target.id)) { all -> all + going.map { it.copy(pageId = map.getValue(it.pageId)) } }
+            Reminders.update(notebooks.remindersFile(from.id)) { all -> all.filterNot { it.pageId in map } }
+        }
         val left = notebooks.commit(from, from.copy(pages = from.pages.filter { it !in gone }))
         gone.forEach { store.delete(it) }
         return left to target

@@ -2,6 +2,7 @@ package com.drawpaint.app.data
 
 import com.drawpaint.app.engine.DocMeta
 import com.drawpaint.app.engine.InkFlip
+import com.drawpaint.app.engine.InkId
 import com.drawpaint.app.engine.LayerLook
 import com.drawpaint.app.engine.shrunkBy
 import com.drawpaint.app.tr
@@ -12,6 +13,7 @@ import android.graphics.Paint
 import com.drawpaint.app.engine.BlendMode
 import com.drawpaint.app.engine.LayerMeta
 import com.drawpaint.app.engine.LayerType
+import com.drawpaint.app.engine.ObjectArt
 import com.drawpaint.app.engine.THUMB_SIDE
 import com.drawpaint.app.engine.shrunkTo
 import org.json.JSONArray
@@ -22,6 +24,8 @@ import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.UUID
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import java.util.concurrent.ConcurrentHashMap
 
@@ -95,6 +99,12 @@ class NotebookStore(private val store: ArtworkStore) {
 
     /** Kartu hafalan buku ini beserta jadwal ulangnya (ikut sinkron, lihat StudySync). */
     fun cardsFile(id: String) = File(dir(id), "cards.json")
+
+    /** Pengingat dari tulisan di buku ini (ikut sinkron, lihat StudySync). */
+    fun remindersFile(id: String) = File(dir(id), "reminders.json")
+
+    /** Tanda tanya di buku ini yang sudah jelas (ikut sinkron, lihat [Questions]). */
+    fun clearedFile(id: String) = File(dir(id), "cleared.json")
 
     fun list(): List<Notebook> = store.root.listFiles().orEmpty()
         .filter { File(it, FILE).exists() }
@@ -479,6 +489,38 @@ object Flatten {
         val c = Canvas(out)
         c.drawColor(m.background)
         m.layers.forEach { draw(c, store, id, m, it, it.blend) }
+        return out
+    }
+
+    /** Seperti [page], tetapi sebelum goresan dan benda [hidden] ditambahkan. */
+    fun without(store: ArtworkStore, id: String, hidden: Set<InkId>): Bitmap {
+        val m = store.meta(id)
+        val out = Bitmap.createBitmap(m.width, m.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(m.background)
+        for (l in m.layers) {
+            val all = if (l.type.listed && l.visible && !l.hasMask) store.vectors(id, l.id) else emptyList()
+            val gone = all.filter { it.inkId in hidden }
+            if (gone.isEmpty()) { draw(c, store, id, m, l, l.blend); continue }
+            val kept = all.filter { it.inkId !in hidden }
+            val g = l.group?.let { group -> m.groups.firstOrNull { it.id == group } }
+            if (g?.visible == false) continue
+            val n = c.saveLayer(null, Paint().apply { alpha = (l.opacity * (g?.opacity ?: 1f) * 255).roundToInt().coerceIn(0, 255); blendMode = l.blend.android() })
+            if (l.type == LayerType.OBJECT) kept.forEach { ObjectArt.paint(c, it) }
+            else {
+                store.paintLayer(c, id, m, l, Paint())
+                // Layernya sudah berupa piksel: tempat goresannya dikosongkan, lalu yang lain di sana digambar lagi.
+                for (s in gone) {
+                    val b = s.box ?: continue
+                    c.save()
+                    c.clipRect(floor(b[0]), floor(b[1]), ceil(b[2]), ceil(b[3]))
+                    c.drawColor(0, android.graphics.BlendMode.CLEAR)
+                    PdfInk.draw(c, kept.filter { k -> k.box?.let { it[0] < b[2] && it[2] > b[0] && it[1] < b[3] && it[3] > b[1] } == true })
+                    c.restore()
+                }
+            }
+            c.restoreToCount(n)
+        }
         return out
     }
 

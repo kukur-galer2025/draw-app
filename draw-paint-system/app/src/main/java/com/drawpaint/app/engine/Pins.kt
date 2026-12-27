@@ -3,8 +3,8 @@ package com.drawpaint.app.engine
 import kotlin.math.abs
 import kotlin.math.hypot
 
-/** Penanda komentar di halaman. Ujung kiri bawah gelembungnya menunjuk ([x], [y]) dalam koordinat dokumen. */
-data class PagePin(val x: Float, val y: Float, val done: Boolean = false)
+/** Penanda komentar atau pengingat ([clock]) di halaman. Ujung kiri bawah gelembungnya menunjuk ([x], [y]) dalam koordinat dokumen. */
+data class PagePin(val x: Float, val y: Float, val done: Boolean = false, val clock: Boolean = false)
 
 /**
  * Letak gelembung komentar. Ukurannya tetap di layar dan selalu tegak, walau halamannya diperbesar, diputar, atau dicermin.

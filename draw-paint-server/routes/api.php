@@ -16,10 +16,12 @@ use App\Http\Controllers\Api\PaperTemplateController;
 use App\Http\Controllers\Api\RecordingController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\SnapshotController;
+use App\Http\Controllers\Api\StoryController;
 use App\Http\Controllers\Api\StudyController;
 use App\Http\Controllers\Api\StudyDaysController;
 use App\Http\Controllers\Api\TapeController;
 use App\Http\Controllers\Api\UploadController;
+use App\Models\Story;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('v1.')->group(function () {
@@ -64,6 +66,14 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('{conversion}', [ConversionController::class, 'show'])->name('show');
             Route::get('{conversion}/pdf', [ConversionController::class, 'pdf'])->name('pdf');
             Route::delete('{conversion}', [ConversionController::class, 'destroy'])->name('destroy');
+        });
+
+        Route::middleware('throttle:uploads')->prefix('stories')->name('stories.')->group(function () {
+            Route::get('/', [StoryController::class, 'index'])->name('index');
+            Route::post('/', [StoryController::class, 'store'])->name('store');
+            Route::put('{story}/files/{file}', [StoryController::class, 'content'])->where('file', Story::FILE)->name('content');
+            Route::post('{story}/publish', [StoryController::class, 'publish'])->name('publish');
+            Route::delete('{story}', [StoryController::class, 'destroy'])->name('destroy');
         });
 
         Route::middleware('throttle:ai')->prefix('ai')->name('ai.')->group(function () {

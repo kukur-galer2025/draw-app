@@ -77,6 +77,42 @@ class HandwritingTest {
         lines.forEach { assertEquals(12, it.strokes.size) } // 10 huruf + 2 titik
     }
 
+    /** Palang huruf B, T, atau 5 ditulis lebih dulu: tetap satu baris, dan urutannya tidak berubah. */
+    @Test fun aBarWrittenFirstStaysWithItsLetter() {
+        fun line(cy: Float) = buildList {
+            add(stroke(100f, cy - 33f, 125f, cy - 34f)); add(stroke(110f, cy - 32f, 111f, cy + 15f)) // T
+            repeat(6) { add(letter(135f + it * 16f, cy)) }
+            add(dot(151f, cy)) // titik huruf i menyusul setelah katanya selesai
+            add(stroke(260f, cy - 30f, 280f, cy - 31f)); add(stroke(262f, cy - 28f, 275f, cy + 15f)) // 5
+            add(stroke(290f, cy + 14f, 291f, cy + 15f, n = 2)) // titik di akhir kalimat
+        }
+        val strokes = line(100f) + line(170f)
+        val lines = InkLines.group(strokes)
+        assertEquals(2, lines.size)
+        assertEquals(strokes.take(12), lines[0].strokes)
+        assertEquals(strokes.drop(12), lines[1].strokes)
+    }
+
+    /** Huruf tinggi yang ditulis dalam dua potongan, dengan setengah atasnya jauh di atas pusat baris. */
+    @Test fun piecesOfATallLetterJoinTheLine() {
+        val strokes = (0 until 5).map { letter(100f + it * 16f, 100f) } +
+            stroke(184f, 48f, 186f, 82f) + stroke(186f, 82f, 188f, 115f) + (0 until 5).map { letter(200f + it * 16f, 100f) }
+        assertEquals(1, InkLines.group(strokes).size)
+    }
+
+    /** Dua baris miring yang rapat: tinggi keseluruhannya bertumpuk, tetapi tetap dua baris. */
+    @Test fun slopingLinesStayApart() {
+        fun line(y: Float) = (0 until 30).map { letter(100f + it * 16f, y + it * 3f) }
+        val lines = InkLines.group(line(100f) + line(160f))
+        assertEquals(listOf(30, 30), lines.map { it.strokes.size })
+    }
+
+    /** Halaman yang isinya hanya garis pendek tidak hilang. */
+    @Test fun loneDashesAreKept() {
+        val dashes = listOf(stroke(100f, 100f, 120f, 100f), stroke(130f, 101f, 150f, 101f), stroke(100f, 300f, 120f, 300f))
+        assertEquals(listOf(2, 1), InkLines.group(dashes).map { it.strokes.size })
+    }
+
     @Test fun separatesFarColumns() {
         val left = (0 until 4).map { letter(50f + it * 16f, 100f) }
         val right = (0 until 4).map { letter(900f + it * 16f, 100f) }

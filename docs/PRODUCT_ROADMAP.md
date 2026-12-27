@@ -38,6 +38,10 @@ Arti status: **Verified** = dibuat, lolos tes, dan dicoba di emulator. **Impleme
 | Pengenal tulisan tangan | Implemented | Berjalan di emulator; ketepatan untuk tulisan asli belum dinilai |
 | Transkrip | Implemented | Butuh pengenal suara Google di perangkat |
 | Kartu hafalan, timer, jadwal, selotip | Verified | |
+| Tulisan jadi pengingat | Implemented | Bunyinya di Xiaomi dan POCO perlu dipastikan di perangkatnya |
+| Daftar tanda tanya | Verified | Mengenali bentuk "?" di sisi kiri tulisan; ketepatan untuk tulisan asli belum dinilai |
+| Sejak terakhir kubuka | Verified | Goresan di layer piksel tidak ikut diputar |
+| Halaman bercerita | Verified | Paling lama 30 hari per link |
 | Riwayat versi per halaman | Verified | |
 
 ## P3: lanjutan

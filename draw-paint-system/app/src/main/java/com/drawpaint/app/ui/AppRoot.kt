@@ -105,6 +105,8 @@ fun DrawPaintRoot(
     onAudioHandled: () -> Unit = {},
     incomingNotebook: String? = null,
     onNotebookHandled: () -> Unit = {},
+    incomingPlace: NoteRequest.Place? = null,
+    onPlaceHandled: () -> Unit = {},
     incomingComment: CommentTarget? = null,
     onCommentHandled: () -> Unit = {},
     incomingQuickNote: Boolean = false,
@@ -195,7 +197,7 @@ fun DrawPaintRoot(
             tabs = settings.openTabs.let { t -> openNotebook?.id?.let { Tabs.opened(t, it) } ?: t }
             shelfVersion++
             r.onSuccess { res ->
-                if (res.examsChanged) DrawPaintApp.ioScope.launch { runCatching { ClassReminders.rescheduleAll(context) } }
+                if (res.alarmsChanged) DrawPaintApp.ioScope.launch { runCatching { ClassReminders.rescheduleAll(context) } }
                 if (force || res.downloaded > 0) {
                     val parts = listOfNotNull(
                         res.published.takeIf { it > 0 }?.let { tr("%1\$s diunggah", it) },
@@ -275,6 +277,20 @@ fun DrawPaintRoot(
             openBookChecked(book, book.pages.indexOf(page).coerceAtLeast(0))
         }
     }
+    fun openPlace(p: NoteRequest.Place) {
+        scope.launch {
+            val book = withContext(Dispatchers.IO) { runCatching { notebooks.load(p.bookId) }.getOrNull() }
+            if (book == null) { toast(tr("Buku catatan itu sudah tidak ada")); return@launch }
+            val at = book.pages.indexOf(p.pageId)
+            if (at < 0) {
+                if (p.pageId.isNotEmpty()) toast(tr("Halamannya sudah dihapus"))
+                openBookChecked(book)
+                return@launch
+            }
+            request = p
+            openBookChecked(book, at, onDenied = { request = null })
+        }
+    }
     fun quickNote() {
         val open = openNotebook
         if (open != null && open.id == settings.quickNoteId) { request = NoteRequest.Blank(open.id); return }
@@ -284,6 +300,7 @@ fun DrawPaintRoot(
         }
     }
     LaunchedEffect(incomingComment) { incomingComment?.let { onCommentHandled(); alertsOpen = false; openComment(it) } }
+    LaunchedEffect(incomingPlace) { incomingPlace?.let { onPlaceHandled(); openPlace(it) } }
     LaunchedEffect(incomingQuickNote) { if (incomingQuickNote) { onQuickNoteHandled(); quickNote() } }
 
     // ================================================================ berkas dari pengguna atau aplikasi lain
@@ -350,6 +367,7 @@ fun DrawPaintRoot(
             searchInside = { searching = it },
             alerts = { alertsOpen = true },
             share = { sharing = it },
+            openPlace = ::openPlace,
         ))
     }
     var introAgain by remember { mutableStateOf(false) }
@@ -413,8 +431,10 @@ fun DrawPaintRoot(
                             sync = session,
                             signedIn = cloudUser != null,
                             onShare = { sharing = openNotebook },
+                            onAccount = { accountOpen = true },
                             focus = openFocus,
                             request = request?.takeIf { it.bookId == nb.id },
+                            onPlace = { openPlace(it) },
                             onRequestDone = { request = null },
                         ),
                         closeRequest = closeRequest,

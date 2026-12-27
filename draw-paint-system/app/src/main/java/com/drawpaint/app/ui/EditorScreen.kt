@@ -121,6 +121,7 @@ import com.drawpaint.app.data.Workspace
 import com.drawpaint.app.data.cloud.CloudRole
 import com.drawpaint.app.data.cloud.Comments
 import com.drawpaint.app.data.cloud.PendingOps
+import com.drawpaint.app.data.cloud.SyncSession
 import com.drawpaint.app.data.cloud.WaitingInk
 import com.drawpaint.app.data.quietly
 import com.drawpaint.app.data.reasonOf
@@ -245,9 +246,9 @@ private fun panelOf(t: Tool) = when (t) {
     else -> null
 }
 /** Tombol yang tidak mengubah isi, jadi tetap ada saat membaca dan bagi yang hanya boleh melihat. */
-private val READING_ACTIONS = setOf("gallery", "pages", "search", "bookmark", "comments", "share", "export", "present", "split", "record", "summary", "cards", "tape", "focus", "flow", "settings")
+private val READING_ACTIONS = setOf("gallery", "pages", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "split", "record", "summary", "cards", "tape", "focus", "flow", "settings")
 /** Tombol di luar daftar alat yang bisa diatur pengguna. */
-private val NOTE_EXTRAS = listOf("undo", "redo", "record", "summary", "search", "bookmark", "comments", "share", "export", "present", "flow", "paper", "rename", "versions", "settings")
+private val NOTE_EXTRAS = listOf("undo", "redo", "record", "summary", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "flow", "paper", "rename", "versions", "settings")
 private val DRAW_EXTRAS = listOf("undo", "redo", "export", "workspace", "rename", "versions", "canvas", "settings")
 private val PAGES_WIDTH = 248.dp
 private val PANEL_WIDTH = 360.dp
@@ -499,6 +500,8 @@ fun EditorScreen(
     // Cari tulisan & ubah ke teks.
     var searchText by remember { mutableStateOf("") }
     var toText by remember { mutableStateOf(false) }
+    /** Pengingat dari tulisan di buku ini. */
+    val desk = remember { ReminderDesk() }
     var toTextSelection by remember { mutableStateOf<Triple<ByteArray, Int, Int>?>(null) }
     /** Halaman + area yang perlu disorot setelah halaman itu terbuka (hasil pencarian). */
     var pendingFocus by remember { mutableStateOf(note?.focus) }
@@ -844,6 +847,13 @@ fun EditorScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    // Yang ditulis teman selagi layarnya mati atau aplikasi lain di depan belum terlihat.
+    DisposableEffect(lifecycleOwner, sync) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_START) sync?.onWatching(true) else if (event == Lifecycle.Event.ON_STOP) sync?.onWatching(false) }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val news by remember(sync) { sync?.news ?: MutableStateFlow(SyncSession.NewsState()) }.collectAsState()
 
     // ================================================================ timelapse (UX-05)
     val recordFrames = prefs.timelapse && (!noteMode || prefs.timelapseNotes)
@@ -1617,13 +1627,14 @@ fun EditorScreen(
         e.setSideTapes(tapes.groupBy { it.pageId }.mapValues { (_, list) -> list.map { PaintEngine.TapeView(it.l, it.t, it.r, it.b, it.color, it.id in revealedTapes) } })
     }
     val checkTap = remember { arrayOf<(Float, Float) -> Boolean>({ _, _ -> false }) }
-    LaunchedEffect(engine, note?.notebook?.links, note?.pageId, comments, showResolvedComments, tapes) {
+    LaunchedEffect(engine, note?.notebook?.links, note?.pageId, comments, showResolvedComments, tapes, desk.all, doc.width) {
         val e = engine ?: return@LaunchedEffect
         val s = note
         if (s == null) { e.setLinkBoxes(emptyList()); e.setCommentPins(emptyList()); e.fingerTapHandler = null; return@LaunchedEffect }
         e.setLinkBoxes(PageLinks.on(s.notebook, s.pageId).map { it.box() })
         val threads = Comments.on(Comments.threads(comments), s.pageId, showResolvedComments)
-        e.setCommentPins(threads.map { PagePin(it.root.x, it.root.y, it.root.resolved) })
+        val asked = desk.on(s.pageId)
+        e.setCommentPins(threads.map { PagePin(it.root.x, it.root.y, it.root.resolved) } + desk.pins(s.pageId, doc.width))
         e.fingerTapHandler = fun(x: Float, y: Float): Boolean {
             val cur = note ?: return false
             docPick?.let { p -> if (p.active) { p.clear(); return true } }
@@ -1633,7 +1644,9 @@ fun EditorScreen(
                 revealedTapes = if (t.id in revealedTapes) revealedTapes - t.id else revealedTapes + t.id
                 return true
             }
-            threads.getOrNull(e.pinAt(x, y))?.let { openCommentId = it.root.id; return true }
+            val pin = e.pinAt(x, y)
+            threads.getOrNull(pin)?.let { openCommentId = it.root.id; return true }
+            if (pin >= 0) asked.getOrNull(pin - threads.size)?.let { desk.open = it; return true }
             val hit = PageLinks.hit(cur.notebook, cur.pageId, x, y, 3f * cur.pxPerMm) ?: return false
             val idx = cur.notebook.pages.indexOf(hit.target)
             if (idx < 0) return false
@@ -1662,6 +1675,11 @@ fun EditorScreen(
                 if (book.id == nb.id) book to book.pages[at] else nb to nb.pages.last()
             }
             is NoteRequest.Audio -> importAudio(r.uri)
+            is NoteRequest.Place -> {
+                val at = note.notebook.pages.indexOf(r.pageId)
+                if (at >= 0) { r.box?.let { pendingFocus = r.pageId to it }; goToPage(at) }
+                r.play?.let { (id, ms) -> note.notebook.recordings.firstOrNull { it.id == id }?.let { playRecording(it, ms) } }
+            }
             is NoteRequest.Thread -> {
                 if (sync == null) return@LaunchedEffect
                 // Komentar dan halamannya baru ada setelah buku ini tersinkron.
@@ -2212,6 +2230,9 @@ fun EditorScreen(
                 val marked = note.pageId in note.notebook.bookmarks
                 button(marked, icon = if (marked) "bookmark_fill" else "bookmark") { changeNotebook(saveFirst = false) { nb -> note.notebooks.toggleBookmark(nb, note.pageId) to null } }
             }
+            // Goresan terakhir harus tersimpan dulu supaya ikut dicari.
+            "questions" -> if (note == null) null else Action("questions", toolName("questions"), icon = "questions") { saveNow { panel = null; desk.questions = true } }
+            "news" -> if (sync == null || news.count == 0) null else Action("news", toolName("news"), icon = "news") { saveNow { panel = null; desk.news = true } }
             "comments" -> button(placingComment, open = panel == Panel.COMMENTS) {
                 if (sync == null) toast(context, tr("Komentar tersedia di buku yang dibagikan (Bagikan → buat buku bersama)")) else togglePanel(Panel.COMMENTS)
             }
@@ -2219,6 +2240,7 @@ fun EditorScreen(
                 Action(id, toolName(id), icon = toolIcon(id), menu = { close ->
                     IconMenuItems(listOf(
                         ShelfOption("person", tr("Undang teman"), note = tr("Menulis bersama lewat link")) { saveNow { open() } },
+                        ShelfOption("replay", tr("Halaman bercerita"), note = tr("Link berisi tulisan yang muncul bersama suaramu")) { saveNow { panel = null; desk.story = StoryAsk() } },
                         ShelfOption("export", tr("Ekspor"), note = tr("PDF, gambar, Word, atau cetak")) { openExport() },
                     ), close)
                 }) { saveNow { open() } }
@@ -2359,6 +2381,7 @@ fun EditorScreen(
             if (playback.recordingId == r.id) closePlayer()
             changeNotebook(saveFirst = false) { nb -> (note?.notebooks?.deleteRecording(nb, r.id) ?: nb) to null }
         }
+        override fun tell(r: Recording) = saveNow { panel = null; desk.story = StoryAsk(r.id) }
         override fun share(r: Recording) {
             val s = note ?: return
             DrawPaintApp.ioScope.launch {
@@ -2458,7 +2481,14 @@ fun EditorScreen(
         val words = picks.objects.isNotEmpty() && picks.objects.all { it.second.obj?.text != null }
         val pickedColor = picks.objects.mapNotNull { it.second.obj?.run { shape?.color ?: text?.color } }.distinct().singleOrNull()
         val grouped = picks.objects.map { it.second.obj?.group ?: 0L }.toSet().let { it.size == 1 && it.first() != 0L }
+        /** Dari teks ketikan tulisannya sudah diketahui; dari tulisan tangan dibaca dari halaman yang tersimpan. */
+        fun remind() {
+            val box = selectedArea() ?: return
+            val typed = if (words) picks.objects.joinToString("\n") { it.second.obj?.text?.body?.text.orEmpty() } else null
+            saveNow { desk.draft = RemindDraft(artworkId, box, typed, engine?.selectionSnapshot()) }
+        }
         fun marked(m: Marking) { selectedArea()?.let { b -> val outline = FrameMath.corners(b); startMarking(m); markArea(outline) } }
+        val remind = if (note != null) Action("remind", tr("Ingatkan"), icon = "bell") { remind() } else null
         val about = listOfNotNull(
             Action("link", tr("Tautan")) { linkArea = selectedArea() },
             Action("tape", tr("Tutup selotip")) { selectedArea()?.let { b -> if (coverArea(b)) { engine?.deselect(); toast(context, tr("Ketuk selotipnya dengan jari untuk membukanya")) } } },
@@ -2476,7 +2506,7 @@ fun EditorScreen(
                     RecolorMenu(recolors, null, { close(); recolorPicked(it) }) { close(); recolorSheet = true }
                 }) {} else null,
                 if (inkIsVector) Action("thickness", tr("Tebal"), icon = "weight", menu = { ThicknessMenu { engine?.resizeSelectedStrokes(it) } }) {} else null,
-                copy, cut, twin, turn, action("totext"), others(about), delete, done,
+                copy, cut, twin, turn, action("totext"), remind, others(about), delete, done,
             )
             PickKind.OBJECT -> listOfNotNull(
                 if (photo != null) Action("trim", tr("Pangkas"), icon = "crop") { trimPhoto() } else null,
@@ -2515,10 +2545,10 @@ fun EditorScreen(
                     if (picks.objects.size > 1 && !grouped) Action("group", tr("Kelompokkan")) { engine?.groupPicked(true); toast(context, tr("Sekarang terpilih dan bergerak bersama")) } else null,
                     if (grouped) Action("ungroup", tr("Lepas kelompok"), icon = "group") { engine?.groupPicked(false) } else null,
                     Action("lock", tr("Kunci")) { engine?.lockPicked(true) },
-                ) + about), delete, done,
+                ) + listOfNotNull(remind) + about), delete, done,
             )
             PickKind.LOCKED -> listOf(Action("lock", tr("Buka kunci")) { engine?.lockPicked(false) }, done)
-            else -> listOfNotNull(action("paste")) + about + done
+            else -> listOfNotNull(action("paste"), remind) + about + done
         }
     }
     /** Berderet di satu baris: di sebelah bar alat (tablet) atau di atasnya (HP). */
@@ -2953,6 +2983,10 @@ fun EditorScreen(
                             AppButton(if (m.canStepBack) tr("Selesai") else tr("Batal"), { endMarking() }, kind = ButtonKind.TEXT, height = 40.dp)
                         }
                     }
+                    if (news.offer.isNotEmpty() && !adjusting && !zoomOn && !focusMode) Banner(tr("Yang baru dari %1\$s: %2\$s", newsFrom(news.offer, news.names), newsPlaces(news.offer)), icon = "news") {
+                        AppButton(tr("Putar"), { saveNow { panel = null; desk.news = true } }, kind = ButtonKind.SOFT, height = 40.dp)
+                        IconBtn("close", tr("Nanti saja"), { sync?.onNewsDismissed() }, size = 40.dp, iconSize = 20.dp)
+                    }
                     if (tapToPlay) Banner(tr("Ketuk tulisan untuk memutar rekamannya"), icon = "play") { AppButton(tr("Selesai"), { tapToPlay = false }, kind = ButtonKind.TEXT, height = 40.dp) }
                     if (placingComment) Banner(tr("Ketuk titik di halaman untuk menaruh komentar"), icon = "comments") { AppButton(tr("Batal"), { placingComment = false }, kind = ButtonKind.TEXT, height = 40.dp) }
                     if (InkClipboard.offered && InkClipboard.clip != null && !reading && !zoomOn && !adjusting && !selecting) PasteOffer(onPaste = { pasteInk() }, onClose = { InkClipboard.dismiss() })
@@ -3134,6 +3168,14 @@ fun EditorScreen(
             onDismiss = { toText = false },
         )
     }
+    if (note != null && desk.questions) QuestionsSheet(store, note.notebooks, note.notebook, { desk.questions = false }) { desk.questions = false; note.onPlace(it) }
+    desk.story?.let { ask ->
+        // Buku yang disinkron belum tentu buku bersama: yang menentukan adalah anggota selain pemilik akun.
+        val shared by produceState(false, sync) { value = sync?.mentionable().orEmpty().isNotEmpty() }
+        if (note != null) StorySheet(ask, noteCloud, store, note.notebooks, note.notebook, note.pageId, live = recActive?.recordingId, shared = shared, onNeedAccount = note.onAccount) { desk.story = null }
+    }
+    if (desk.news && sync != null) NewsScreen(store, { sync.freshPages() }, news.names, sync::onNewsSeen, { desk.news = false; goToPage(it) }) { desk.news = false }
+    if (note != null) ReminderHost(desk, store, note.notebooks, note.notebook) { engine?.deselect() }
     // Ringkasan di halaman barunya: kotak teks biasa, jadi bisa digeser, diperbaiki, dan dihapus.
     LaunchedEffect(landing, loadedPage, doc.ready) {
         val (page, text) = landing ?: return@LaunchedEffect

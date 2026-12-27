@@ -87,6 +87,7 @@ import com.drawpaint.app.data.Shelf
 import com.drawpaint.app.data.ShelfFilter
 import com.drawpaint.app.data.ShelfSort
 import com.drawpaint.app.data.TextMatch
+import com.drawpaint.app.data.Reminders
 import com.drawpaint.app.data.Today
 import com.drawpaint.app.data.TodayInfo
 import com.drawpaint.app.data.cloud.DocImport
@@ -651,6 +652,10 @@ private fun TodayCard(sh: Shell, info: TodayInfo?, modifier: Modifier) {
         if (info == null) return@Column
         val focusing = FocusTimer.state.collectAsState().value != null
         val rows = buildList<@Composable () -> Unit> {
+            info.reminders.filter { !it.second.at.toLocalDate().isAfter(date) }.forEach { (nb, r) -> add {
+                InfoRow("bell", if (nb.locked) tr("Pengingat di buku terkunci") else r.text, "${Reminders.whenLabel(r.at, date)} · ${nb.name}",
+                    { sh.lib.actions.openPlace(NoteRequest.Place(nb.id, r.pageId, r.box())) }, tint = if (r.at.isAfter(now.toLocalDateTime())) AccentStrong else Warning)
+            } }
             info.classes.forEach { (nb, slot) -> add { InfoRow("clock", nb.name, "${slot.time} · ${Today.startsIn(slot, now)}", { sh.lib.actions.openBook(nb, null) }) } }
             info.exams.filter { Exams.daysLeft(it.second, date) <= Today.SOON_DAYS }.forEach { (nb, e) ->
                 add { InfoRow("target", Exams.countdown(e, date), nb.name, { sh.lib.actions.openBook(nb, null) }, tint = if (Exams.daysLeft(e, date) <= 7) Warning else AccentStrong) }
@@ -717,7 +722,7 @@ private fun Sheets(sh: Shell) {
         Ask.Create -> AppSheet(tr("Buat baru"), ::close) {
             Column { sh.createOptions().forEach { o -> LinkRow(o.label, { close(); o.onClick() }, icon = o.icon, trailing = null) } }
         }
-        Ask.Today -> TodayScreen(lib.store, lib.notebooks, d.books, onOpen = { close(); lib.actions.openBook(it, null) }) { close(); lib.refresh() }
+        Ask.Today -> TodayScreen(lib.store, lib.notebooks, d.books, onOpen = { close(); lib.actions.openBook(it, null) }, onPlace = { close(); lib.actions.openPlace(it) }) { close(); lib.refresh() }
         Ask.Sketch -> NewSketchSheet(tr("Sketsa %1\$s", d.sketches.size + 1), ::close) { name, w, h -> close(); lib.newSketch(name, w, h) }
         is Ask.Book -> NewBookScreen(a.draft, lib.store, d.folderPaths, ::close) { b -> close(); lib.create(b.name.trim(), b.paper, b.template?.id.orEmpty(), b.shownCover.code(), b.folder) }
         is Ask.Rename -> NameSheet(tr("Ganti nama buku"), a.nb.name, tr("Simpan"), ::close) { close(); lib.rename(a.nb, it) }
@@ -733,7 +738,7 @@ private fun Sheets(sh: Shell) {
                 lib.reschedule()
                 if (slots.isEmpty()) lib.toast(tr("Jadwal dihapus"))
                 else if (lib.notificationsBlocked) sh.allowNotifications()
-                else if (!ClassReminders.exactAllowed(lib.context)) lib.toast(tr("Jadwal disimpan. Izin alarm tepat waktu belum aktif, jadi pengingat bisa telat sekitar 2 menit."))
+                else if (!ClassReminders.exactAllowed(lib.context)) lib.toast(tr("Jadwal disimpan. Izin alarm tepat waktu belum aktif, jadi pengingat bisa telat sampai 10 menit."))
                 else lib.toast(tr("Jadwal disimpan"))
             }
         }

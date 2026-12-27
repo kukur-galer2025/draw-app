@@ -32,6 +32,8 @@ sealed interface NoteRequest {
     data class Blank(override val bookId: String) : NoteRequest
     /** Masukkan audio kiriman aplikasi lain sebagai rekaman. */
     data class Audio(override val bookId: String, val uri: Uri) : NoteRequest
+    /** Buka satu halaman, sorot [box] di sana, dan putar [play] (id rekaman, milidetik). [pageId] kosong = halaman terakhir yang dibuka. */
+    class Place(override val bookId: String, val pageId: String, val box: FloatArray?, val play: Pair<String, Long>? = null) : NoteRequest
 }
 
 /** Buku catatan yang sedang dibuka di editor. */
@@ -48,10 +50,14 @@ class NoteSession(
     val signedIn: Boolean = false,
     /** Buka dialog bagikan/anggota (halaman sudah disimpan). */
     val onShare: (() -> Unit)? = null,
+    /** Buka lembar masuk akun. */
+    val onAccount: () -> Unit = {},
     /** Sorot area di halaman tertentu begitu dibuka (dari pencarian tulisan di galeri). */
     val focus: Pair<String, FloatArray>? = null,
     /** Permintaan dari luar editor (notifikasi, catatan cepat) saat buku ini terbuka. */
     val request: NoteRequest? = null,
+    /** Buka tempat lain, di buku ini atau buku mana pun. */
+    val onPlace: (NoteRequest.Place) -> Unit = {},
     val onRequestDone: () -> Unit = {},
 ) {
     val paper get() = notebook.paper

@@ -18,6 +18,8 @@ data class TodayInfo(
     val decks: List<DueDeck>,
     /** Buku yang terakhir diubah. */
     val last: Notebook?,
+    /** Pengingat dari tulisan yang belum selesai, yang paling dekat dulu. */
+    val reminders: List<Pair<Notebook, Reminder>> = emptyList(),
 ) {
     val dueCount get() = decks.sumOf { it.due.size }
 }
@@ -28,7 +30,7 @@ object Today {
     const val SOON_DAYS = 14L
 
     /** [cards] = kartu satu buku. Kartu buku terkunci tidak ditampilkan (isinya terlihat saat latihan). */
-    fun build(books: List<Notebook>, now: ZonedDateTime, cards: (Notebook) -> List<Flashcard>): TodayInfo {
+    fun build(books: List<Notebook>, now: ZonedDateTime, reminders: (Notebook) -> List<Reminder> = { emptyList() }, cards: (Notebook) -> List<Flashcard>): TodayInfo {
         val byId = books.associateBy { it.id }
         val today = now.toLocalDate()
         val classes = ClassSchedule.agenda(books.map { it.id to it.schedule }, now).map { (id, slot) -> byId.getValue(id) to slot }
@@ -38,7 +40,8 @@ object Today {
         val ms = now.toInstant().toEpochMilli()
         val decks = books.filterNot { it.locked }.map { DueDeck(it, Flashcards.due(Flashcards.valid(cards(it), it.pages), ms)) }
             .filter { it.due.isNotEmpty() }.sortedByDescending { it.due.size }
-        return TodayInfo(classes, next, exams, decks, books.maxByOrNull { it.updatedAt })
+        val asked = books.flatMap { nb -> Reminders.open(reminders(nb)).map { nb to it } }.sortedBy { it.second.at }
+        return TodayInfo(classes, next, exams, decks, books.maxByOrNull { it.updatedAt }, asked)
     }
 
     /** Tanggal berikutnya setelah hari ini untuk jadwal [s]. */

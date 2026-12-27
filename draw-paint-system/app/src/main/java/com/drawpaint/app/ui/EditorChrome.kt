@@ -140,6 +140,8 @@ internal fun toolName(id: String): String = when (id) {
     "hand" -> tr("Geser")
     "workspace" -> tr("Susunan alat")
     "bookmark" -> tr("Penanda")
+    "questions" -> tr("Tanda tanya")
+    "news" -> tr("Yang baru dari teman")
     "search" -> tr("Cari")
     "comments" -> tr("Komentar")
     "share" -> tr("Bagikan")
@@ -201,9 +203,9 @@ internal object ToolLayout {
     fun groups(): List<Pair<String, List<String>>> = listOf(
         tr("Tulis & gambar") to listOf("pen", "pencil", "brushpen", "highlighter", "brush", "eraser", "color", "eyedropper", "smudge", "blur", "fill", "gradient", "liquify", "vector", "layers", "adjust", "guides"),
         tr("Pilih & sisipkan") to listOf("select", "transform", "shape", "text", "insert", "image", "stickers", "tape", "paste", "reference"),
-        tr("Olah catatan") to listOf("record", "summary", "totext", "tidy", "paper", "cards", "focus"),
+        tr("Olah catatan") to listOf("record", "summary", "totext", "tidy", "paper", "cards", "questions", "focus"),
         tr("Tampilan") to listOf("pages", "flow", "zoombox", "split", "present", "laser", "hand", "workspace"),
-        tr("Berkas") to listOf("search", "bookmark", "comments", "share", "export", "rename", "versions", "canvas", "settings"),
+        tr("Berkas") to listOf("search", "bookmark", "news", "comments", "share", "export", "rename", "versions", "canvas", "settings"),
     )
 
     /** Tombol bar atas (setelah urungkan/ulangi) untuk layar selebar [widthDp]. */

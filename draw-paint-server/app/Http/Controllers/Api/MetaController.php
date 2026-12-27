@@ -48,6 +48,8 @@ class MetaController extends Controller
             'convert' => OfficeConverter::enabled() ? ['extensions' => Conversion::EXTENSIONS, 'max_mb' => config('collab.convert.max_mb')] : null,
             // Summaries and flashcards from pages, or null when this server has no key for it.
             'ai' => NoteAi::offer(),
+            // Pages shared as a story that plays in a browser.
+            'stories' => ['max_pages' => config('collab.stories.max_pages'), 'max_mb' => config('collab.stories.max_mb')],
             'google_login' => (bool) config('collab.google.client_ids'),
             'server_time' => now()->toIso8601String(),
         ]);

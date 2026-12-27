@@ -39,7 +39,6 @@ object DocImport {
     val MIME: Array<String> = (listOf(PDF) + OFFICE.keys + "application/octet-stream").toTypedArray()
 
     private const val PIECE = 4 * 1024 * 1024
-    private const val TRIES = 4
     private const val MAX_WAIT_MS = 15 * 60_000L
 
     /** Ekstensi dokumen Office, atau null bila bukan (PDF dan lainnya). Nama file lebih dipercaya daripada [mime]. */
@@ -130,15 +129,18 @@ object DocImport {
         }
     }
 
-    /** Sinyal putus sebentar tidak membatalkan impor; potongan yang diulang dikenali server. */
-    private suspend fun <T> retrying(block: suspend () -> T): T {
-        var wait = 1000L
-        repeat(TRIES - 1) {
-            try { return block() } catch (e: CancellationException) { throw e } catch (e: ApiException) {
-                if (e.status != 409 && e.status < 500) throw e
-            } catch (_: IOException) { /* coba lagi */ }
-            delay(wait); wait *= 2
-        }
-        return block()
+}
+
+private const val TRIES = 4
+
+/** Sinyal putus sebentar tidak membatalkan pengiriman; potongan yang diulang dikenali server. */
+internal suspend fun <T> retrying(block: suspend () -> T): T {
+    var wait = 1000L
+    repeat(TRIES - 1) {
+        try { return block() } catch (e: CancellationException) { throw e } catch (e: ApiException) {
+            if (e.status != 409 && e.status < 500) throw e
+        } catch (_: IOException) { /* coba lagi */ }
+        delay(wait); wait *= 2
     }
+    return block()
 }

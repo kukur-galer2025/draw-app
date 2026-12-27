@@ -438,22 +438,26 @@ private fun GradeButton(label: String, interval: String, color: Color, modifier:
     }
 }
 
-/** Gambar halaman terakhir disimpan supaya dua sisi kartu di halaman yang sama tidak digabung dua kali. */
-private class PageCache(private val store: ArtworkStore) {
+/** Gambar halaman terakhir disimpan supaya beberapa potongan dari halaman yang sama tidak digabung berulang kali. */
+internal class PageCache(private val store: ArtworkStore) {
     private var id: String? = null
     private var page: Bitmap? = null
 
+    fun crop(side: CardSide, maxSide: Int = 1600): Bitmap = crop(side.pageId, maxSide) { _, _ -> floatArrayOf(side.l, side.t, side.r, side.b) }
+
+    /** Potongan [area] (dihitung dari lebar dan tinggi halamannya). */
     @Synchronized
-    fun crop(side: CardSide, maxSide: Int = 1600): Bitmap {
-        val full = if (id == side.pageId && page?.isRecycled == false) page!! else {
+    fun crop(pageId: String, maxSide: Int, area: (Int, Int) -> FloatArray): Bitmap {
+        val full = if (id == pageId && page?.isRecycled == false) page!! else {
             page?.recycle()
-            Flatten.page(store, side.pageId).also { page = it; id = side.pageId }
+            Flatten.page(store, pageId).also { page = it; id = pageId }
         }
         val pad = 8
-        val l = (side.l.roundToInt() - pad).coerceIn(0, full.width - 1)
-        val t = (side.t.roundToInt() - pad).coerceIn(0, full.height - 1)
-        val r = (side.r.roundToInt() + pad).coerceIn(l + 1, full.width)
-        val b = (side.b.roundToInt() + pad).coerceIn(t + 1, full.height)
+        val a = area(full.width, full.height)
+        val l = (a[0].roundToInt() - pad).coerceIn(0, full.width - 1)
+        val t = (a[1].roundToInt() - pad).coerceIn(0, full.height - 1)
+        val r = (a[2].roundToInt() + pad).coerceIn(l + 1, full.width)
+        val b = (a[3].roundToInt() + pad).coerceIn(t + 1, full.height)
         val crop = Bitmap.createBitmap(full, l, t, r - l, b - t)
         val scaled = crop.shrunkTo(maxSide)
         if (scaled === full) return scaled.copy(Bitmap.Config.ARGB_8888, false)

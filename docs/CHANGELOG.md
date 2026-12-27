@@ -1,5 +1,32 @@
 # Catatan perubahan
 
+## 0.12.0 (27 Desember 2026)
+
+### Tulisan jadi pengingat
+- Lingkari tulisan seperti "bayar listrik Jumat 10.00", lalu ketuk **Ingatkan**. Tanggal, jam, dan pengulangannya sudah terisi, dan kamu memeriksanya sebelum disimpan. Teks ketikan juga bisa.
+- Tulisan aslinya tampil di lembar yang sama, jadi angka yang salah terbaca langsung kelihatan.
+- Pembacaannya berjalan di perangkat. Tulisanmu tidak dikirim ke mana pun.
+- Pengingat tampil di Hari ini, di widget, dan sebagai pin jam di samping tulisannya. Ketuk pinnya untuk mengubah atau menyelesaikannya.
+- Notifikasinya membuka halaman asalnya. Untuk buku terkunci, isi pengingatnya tidak ditampilkan.
+
+### Tanda tanya
+- Tulis **?** di samping bagian yang belum jelas. Semuanya terkumpul di daftar "Tanda tanya", untuk satu buku atau semua buku.
+- Ketuk satu butir untuk membuka halamannya. Kalau saat itu sedang merekam, rekamannya diputar dari detik yang sama.
+- Bagian yang sudah dipahami ditandai "Sudah jelas" tanpa mengubah tulisanmu.
+
+### Sejak terakhir kubuka
+- Di buku bersama, tulisan teman yang belum kamu lihat diputar ulang goresan demi goresan, lengkap dengan nama penulisnya.
+
+### Halaman bercerita
+- **Bagikan → Halaman bercerita** membuat link yang memutar ulang tulisanmu bersama rekaman suaramu, atau tanpa suara. Penerimanya cukup membuka browser, tanpa akun dan tanpa aplikasi.
+- Bisa dijeda, dilompati, dipercepat, dan diperbesar mengikuti pena. Mengetuk tulisan melompat ke saat tulisan itu dibuat.
+- Link berlaku 1, 7, atau 30 hari dan bisa dicabut kapan saja. Sebelum link dibuat, aplikasi menyebutkan apa saja yang akan terlihat dan terdengar.
+- Paling banyak 20 halaman per link. Yang diputar adalah goresan pena; gambar dan teks ketikan tampil sejak awal.
+
+### Perbaikan
+- Tulisan tangan lebih sering terbaca benar di "Ke teks", pencarian, dan pengingat. Huruf yang palangnya ditulis lebih dulu (B, T, F, 5) dan baris yang miring dulu terpotong menjadi beberapa baris. Halaman lama dibaca ulang saat dicari.
+- Bahasa Inggris: pilihan "Kotak" pada alat Pilih dan pemilih warna tidak lagi tertulis "Grid", dan ukuran kertas "Persegi" tidak lagi tertulis "Rectangle".
+
 ## 0.11.0 (27 Desember 2026)
 
 Aplikasi berganti nama menjadi **Prima-Notes** dan pusatnya sekarang buku catatan. Melukis tetap ada di "Sketsa" dan mode "Menggambar". Semua buku, sketsa, dan akun dari versi 0.10 tetap terbaca.

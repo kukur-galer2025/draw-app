@@ -67,6 +67,7 @@ internal val I18N_EN_MANY: Map<String, String> = mapOf(
     "Buku catatan" to "Notebooks",
     "Favorit" to "Favorites",
     "Folder" to "Folders",
+    "Kotak" to "Grid",
     "Sketsa" to "Sketches",
     "Template" to "Templates",
 )

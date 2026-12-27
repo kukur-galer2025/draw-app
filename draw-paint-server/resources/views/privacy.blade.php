@@ -23,7 +23,7 @@
   <ul>
     <li><strong>Akun:</strong> nama, alamat email, kata sandi (disimpan sebagai hash, tidak bisa dibaca), dan warna avatar.</li>
     <li><strong>Isi buku yang disinkron:</strong> halaman, gambar pratinjau halaman, teks PDF dan tulisan tangan yang sudah dikenali (untuk pencarian), daftar isi, tautan antarhalaman, rekaman suara, transkrip, dan komentar.</li>
-    <li><strong>Data pribadimu di buku:</strong> favorit, folder, tag, sampul, tab yang terbuka, selotip, kartu hafalan, tanda penting di rekaman, tanggal penting, template kertas buatan sendiri, serta jumlah kartu yang diulang dan menit belajar per hari. Hanya kamu yang melihatnya.</li>
+    <li><strong>Data pribadimu di buku:</strong> favorit, folder, tag, sampul, tab yang terbuka, selotip, kartu hafalan, tanda penting di rekaman, tanggal penting, pengingat, tanda tanya yang sudah kamu tandai jelas, template kertas buatan sendiri, serta jumlah kartu yang diulang dan menit belajar per hari. Hanya kamu yang melihatnya.</li>
     <li><strong>Menulis bersama:</strong> daftar anggota buku, link undangan, dan halaman yang sedang dibuka anggota (hanya selama terhubung, tidak disimpan). Komentar yang menyebut atau membalasmu dicatat sebagai notifikasi selama 90 hari.</li>
     <li><strong>PowerPoint dan Word yang kamu impor:</strong> dikirim ke server kami untuk diubah ke PDF, lalu langsung dihapus begitu PDF-nya diterima aplikasi, atau paling lama {{ $convertHours }} jam kemudian. Isinya tidak dibaca atau dibagikan ke siapa pun.</li>
     <li><strong>Data teknis:</strong> alamat IP dan waktu akses di log server untuk keamanan dan pembatasan penyalahgunaan.</li>
@@ -49,10 +49,19 @@
   </ul>
   <p>Persetujuanmu bisa ditarik kapan saja di <strong>Pengaturan → Akun &amp; privasi</strong>.</p>
 
+  <h2 id="cerita">Halaman bercerita (opsional)</h2>
+  <p>Kamu bisa membuat link yang memutar ulang tulisanmu, dengan atau tanpa rekaman suara. Link hanya dibuat kalau kamu menekan <strong>Buat link</strong>.</p>
+  <ul>
+    <li><strong>Yang disimpan di server kami:</strong> gambar halaman yang kamu pilih, urutan goresannya, potongan rekaman kalau kamu menyertakannya, judul, dan namamu.</li>
+    <li><strong>Siapa yang bisa membuka:</strong> siapa pun yang memegang link itu, tanpa akun. Link berisi kode acak dan mesin pencari diminta tidak mencatatnya. Kalau rekamannya memuat suara orang lain, minta izin mereka dulu.</li>
+    <li><strong>Berapa lama:</strong> sampai masa berlaku yang kamu pilih, paling lama {{ $storyDays }} hari. Sesudah itu link langsung berhenti bekerja, dan isinya dihapus dari server paling lambat sehari kemudian.</li>
+    <li><strong>Mencabutnya:</strong> kapan saja di aplikasi lewat <strong>Bagikan → Halaman bercerita</strong>. Isinya langsung dihapus. Menghapus halaman di buku tidak mencabut linknya.</li>
+  </ul>
+
   <h2>Izin aplikasi</h2>
   <ul>
     <li><strong>Mikrofon:</strong> hanya saat kamu menekan rekam.</li>
-    <li><strong>Notifikasi dan alarm:</strong> untuk pengingat jadwal, komentar baru, timer fokus, dan rekaman yang sedang berjalan.</li>
+    <li><strong>Notifikasi dan alarm:</strong> untuk pengingat jadwal, pengingat dari tulisanmu, komentar baru, timer fokus, dan rekaman yang sedang berjalan.</li>
     <li><strong>Internet:</strong> untuk sinkron, menulis bersama, fitur AI, pemeriksaan versi baru, serta unduhan huruf dan model pengenal.</li>
   </ul>
 
@@ -68,7 +77,7 @@
   </ul>
 
   <h2 id="hapus-akun">Menghapus akun dan data</h2>
-  <p>Di aplikasi: buka <strong>Pengaturan → Akun &amp; privasi</strong>, ketuk nama akunmu, lalu pilih <strong>Hapus akun…</strong> dan masukkan kata sandi. Akun, bukumu di cloud (juga di perangkat anggota), rekaman, transkrip, dan komentarmu langsung dihapus dari server. Buku di perangkatmu tetap ada sebagai buku lokal.</p>
+  <p>Di aplikasi: buka <strong>Pengaturan → Akun &amp; privasi</strong>, ketuk nama akunmu, lalu pilih <strong>Hapus akun…</strong> dan masukkan kata sandi. Akun, bukumu di cloud (juga di perangkat anggota), rekaman, transkrip, komentar, dan link ceritamu langsung dihapus dari server. Buku di perangkatmu tetap ada sebagai buku lokal.</p>
   @if ($contact)
     <p>Tidak bisa membuka aplikasi? Minta penghapusan lewat <a href="{{ str_contains($contact, '@') ? 'mailto:'.$contact : $contact }}">{{ $contact }}</a> dari alamat email akunmu.</p>
   @endif

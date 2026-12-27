@@ -49,7 +49,7 @@ import kotlinx.coroutines.CancellationException
 
 /** Ajakan masuk, untuk hal yang memerlukan akun. */
 @Composable
-private fun NeedAccount(text: String, onNeedAccount: () -> Unit) = Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+internal fun NeedAccount(text: String, onNeedAccount: () -> Unit) = Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
     EmptyState("person", tr("Masuk dulu"), text) { AppButton(tr("Masuk atau buat akun"), onNeedAccount) }
 }
 

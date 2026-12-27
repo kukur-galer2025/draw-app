@@ -213,7 +213,7 @@ class PerspectiveGuide(
 // ================================================================ QuickShape (BR-12) dan alat bentuk (TL-04)
 
 enum class ShapeKind(val label: String) {
-    LINE(tr("Garis lurus")), ARROW(tr("Panah")), RECT(tr("Persegi")), ELLIPSE(tr("Elips")), TRIANGLE(tr("Segitiga")),
+    LINE(tr("Garis lurus")), ARROW(tr("Panah")), RECT(tr("Persegi panjang")), ELLIPSE(tr("Elips")), TRIANGLE(tr("Segitiga")),
     DIAMOND(tr("Belah ketupat")), HEXAGON(tr("Segi enam")), STAR(tr("Bintang")),
     RIGHT_TRIANGLE(tr("Segitiga siku-siku")), PENTAGON(tr("Segi lima")), OCTAGON(tr("Segi delapan")), PARALLELOGRAM(tr("Jajaran genjang")),
     TRAPEZOID(tr("Trapesium")), PILL(tr("Kapsul")), PLUS(tr("Tambah")), BLOCK_ARROW(tr("Panah tebal")), HEART(tr("Hati")),

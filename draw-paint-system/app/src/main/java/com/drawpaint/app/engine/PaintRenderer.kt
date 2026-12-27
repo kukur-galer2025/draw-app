@@ -905,7 +905,7 @@ class PaintRenderer(
                 val at = PinMath.away(m, p.x, p.y, h + UNIT_UV[i * 2] * r, UNIT_UV[i * 2 + 1] * r - h) ?: return
                 quad[i * 2] = at[0]; quad[i * 2 + 1] = at[1]
             }
-            pinShader.use(mvp).f4("u_color", c[0], c[1], c[2], 1f).f4("u_ink", ink, ink, ink, 1f).f("u_r", r).f("u_half", h).f("u_rim", 2f * density)
+            pinShader.use(mvp).f4("u_color", c[0], c[1], c[2], 1f).f4("u_ink", ink, ink, ink, 1f).f("u_r", r).f("u_half", h).f("u_rim", 2f * density).f("u_clock", if (p.clock) 1f else 0f)
             pinShader.draw(quad, UNIT_UV)
         }
     }

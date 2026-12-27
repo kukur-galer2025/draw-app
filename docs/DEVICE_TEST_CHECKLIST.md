@@ -41,6 +41,9 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 16 | Kunci satu buku, tekan Home, kembali | Isi tertutup sampai kunci dibuka | |
 | 17 | Pasang pengingat 2 menit dari sekarang | Notifikasi muncul tepat waktu | |
 | 18 | Pasang widget dan ubin Setelan Cepat | Keduanya membuka catatan | |
+| 29 | Tulis "telepon ibu" dan jam lima menit lagi, lingkari, ketuk Ingatkan, lalu kunci layar | Tanggal dan jamnya terbaca benar, notifikasi muncul tepat waktu | |
+| 30 | Rekam sambil menulis, tulis ? di samping satu baris, lalu buka Tanda tanya | Butirnya muncul dan rekaman terputar dari saat itu | |
+| 31 | Buat Halaman bercerita dari rekaman itu, kirim linknya, buka di HP lain | Suara dan tulisannya serasi | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 
@@ -52,13 +55,14 @@ Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke 
 | 20 | Matikan internet, tulis di kedua perangkat, nyalakan lagi | Tidak ada yang hilang atau dobel | |
 | 21 | Jadikan teman "Bisa melihat" | Ia tidak bisa menulis | |
 | 22 | Sebut @nama di komentar | Notifikasi muncul paling lama ±15 menit | |
+| 32 | Tutup buku bersama, minta teman menulis, buka lagi | Ditawari memutar ulang tulisan teman, nama penulisnya benar | |
 
-## D. Pembaruan dari 0.10
+## D. Pembaruan dari versi lama
 
 | # | Lakukan | Seharusnya | Hasil |
 |---|---|---|---|
 | 23 | Buat cadangan di versi lama | Berkasnya tersimpan | |
-| 24 | Pasang 0.11 di atasnya, **jangan hapus aplikasi lama** | Terpasang tanpa menghapus data | |
+| 24 | Pasang versi baru di atasnya, **jangan hapus aplikasi lama** | Terpasang tanpa menghapus data | |
 | 25 | Buka beberapa buku, sketsa, dan rekaman lama | Isinya utuh | |
 | 26 | Tulis, tunggu 3 detik, tutup paksa, buka lagi | Tulisannya ada | |
 

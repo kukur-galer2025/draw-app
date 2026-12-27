@@ -91,7 +91,7 @@ internal fun rememberRecognizer(language: InkLanguage): ModelState {
 
 /** Pekerjaan yang sedang berjalan, dalam satu baris. */
 @Composable
-private fun Working(text: String) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+internal fun Working(text: String) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
     CircularProgressIndicator(Modifier.size(16.dp), color = Accent, strokeWidth = 2.dp)
     Text(text, color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
 }
