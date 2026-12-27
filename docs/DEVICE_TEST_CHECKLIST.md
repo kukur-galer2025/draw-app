@@ -1,0 +1,72 @@
+# Daftar uji di tablet
+
+Untuk POCO Pad M1 dengan POCO Smart Pen, tetapi berlaku juga untuk tablet dan HP lain. Belum ada satu pun butir di sini yang dijalankan di perangkat asli. Tulis hasilnya di kolom kosong.
+
+**Kalau waktumu sedikit, kerjakan bagian A saja.** Itu yang tidak bisa dinilai dari emulator.
+
+## A. Pena (±10 menit)
+
+Buka Pengaturan → Pena & telapak → **Uji pena**, ikuti enam kotaknya, lalu buka buku dan coba:
+
+| # | Lakukan | Seharusnya | Hasil |
+|---|---|---|---|
+| 1 | Tulis satu paragraf dengan telapak menempel | Tidak ada titik atau garis liar, halaman diam | |
+| 2 | Tempelkan telapak dulu, baru menulis | Goresan pertama utuh | |
+| 3 | Tulis kata kecil, titik, koma, dan titik di atas "i" | Semuanya muncul | |
+| 4 | Gores secepat mungkin bolak-balik | Tidak patah, tidak ada garis penghubung antargoresan | |
+| 5 | Gores pelan lalu tekan makin kuat dengan Bolpoin dan Pena tinta | Ketebalan mengikuti tekanan | |
+| 6 | Tekan tiap tombol pena | Berfungsi sesuai pilihan di pengaturan | |
+| 7 | Sentuh tombol bilah alat dengan pena sementara telapak menempel | Tombolnya tertekan sekali | |
+| 8 | Geser dengan satu jari, perbesar dengan dua jari | Halus, dan tidak ada coretan | |
+| 9 | Perbesar 300%, lalu tulis di dekat keempat tepi halaman | Tinta tepat di ujung pena | |
+| 10 | Isi daya tablet sambil menulis | Garis tidak bergetar | |
+
+Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau halaman sulit digeser setelah menulis, turunkan ke **Ringan**.
+
+### Mengukur jeda sampai layar
+1. Rekam tablet dengan HP lain dalam gerak lambat 240 fps.
+2. Gerakkan pena cepat dalam garis lurus.
+3. Hitung bingkai antara ujung pena dan ujung garis. Satu bingkai = 4,2 ms. Targetnya paling banyak 5 bingkai.
+4. Ulangi dengan "Prediksi gerakan" dimatikan.
+
+## B. Fitur yang bergantung pada perangkat
+
+| # | Lakukan | Seharusnya | Hasil |
+|---|---|---|---|
+| 11 | Rekam 10 menit, kunci layar, buka lagi | Rekaman utuh, tulisan tersorot saat diputar | |
+| 12 | Buat transkrip dari rekaman orang berbicara | Teks masuk akal; kalau perlu internet, izinnya ditanyakan dulu | |
+| 13 | Lasso satu paragraf tulisan → Ke teks | Sebagian besar kata benar | |
+| 14 | Pindai dua lembar kertas | Menjadi buku baru | |
+| 15 | Sambungkan layar lewat USB-C lalu mulai Presentasi | Halaman tampil di layar kedua | |
+| 16 | Kunci satu buku, tekan Home, kembali | Isi tertutup sampai kunci dibuka | |
+| 17 | Pasang pengingat 2 menit dari sekarang | Notifikasi muncul tepat waktu | |
+| 18 | Pasang widget dan ubin Setelan Cepat | Keduanya membuka catatan | |
+
+Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
+
+## C. Berdua (dua perangkat)
+
+| # | Lakukan | Seharusnya | Hasil |
+|---|---|---|---|
+| 19 | Undang teman, tulis bersama di satu halaman | Goresan saling muncul tanpa memuat ulang | |
+| 20 | Matikan internet, tulis di kedua perangkat, nyalakan lagi | Tidak ada yang hilang atau dobel | |
+| 21 | Jadikan teman "Bisa melihat" | Ia tidak bisa menulis | |
+| 22 | Sebut @nama di komentar | Notifikasi muncul paling lama ±15 menit | |
+
+## D. Pembaruan dari 0.10
+
+| # | Lakukan | Seharusnya | Hasil |
+|---|---|---|---|
+| 23 | Buat cadangan di versi lama | Berkasnya tersimpan | |
+| 24 | Pasang 0.11 di atasnya, **jangan hapus aplikasi lama** | Terpasang tanpa menghapus data | |
+| 25 | Buka beberapa buku, sketsa, dan rekaman lama | Isinya utuh | |
+| 26 | Tulis, tunggu 3 detik, tutup paksa, buka lagi | Tulisannya ada | |
+
+## E. HP tanpa pena
+
+| # | Lakukan | Seharusnya | Hasil |
+|---|---|---|---|
+| 27 | Tulis dengan jari | Langsung menulis, dua jari menggeser | |
+| 28 | Putar ke mendatar, buka beberapa panel | Tidak ada yang terpotong | |
+
+Kalau aplikasi tertutup sendiri, buka lagi dan kirim laporan yang ditawarkan.

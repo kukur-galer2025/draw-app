@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Teks asli halaman PDF yang diimpor (artworks/<page>/pdf_text.json), per baris dengan kotak dalam piksel halaman.
@@ -65,22 +66,38 @@ object PdfText {
 
     fun save(dir: File, lines: List<TextLine>) {
         if (lines.isEmpty()) return
-        val json = JSONObject().put("v", 1).put("lines", JSONArray().apply {
-            lines.forEach { l -> put(JSONObject().put("t", l.text).put("b", JSONArray().apply { l.bounds.forEach { put(it.toDouble()) } })) }
-        })
-        File(dir, FILE).writeText(json.toString())
+        File(dir, FILE).writeText(encode(lines))
     }
+
+    /** Batas huruf disimpan sebagai selisih bilangan bulat supaya berkasnya kecil. */
+    internal fun encode(lines: List<TextLine>): String = JSONObject().put("v", 2).put("lines", JSONArray().apply {
+        lines.forEach { l ->
+            val o = JSONObject().put("t", l.text).put("b", JSONArray().apply { l.bounds.forEach { put((it * 10).roundToInt() / 10.0) } })
+            l.edges?.let { e ->
+                var last = 0
+                o.put("x", JSONArray().apply { e.forEach { x -> val at = x.roundToInt(); put(at - last); last = at } })
+            }
+            if (l.turn != 0) o.put("d", l.turn)
+            put(o)
+        }
+    }).toString()
+
+    internal fun decode(json: String): List<TextLine> {
+        val a = JSONObject(json).getJSONArray("lines")
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i); val b = o.getJSONArray("b"); val t = o.getString("t")
+            val x = o.optJSONArray("x")?.takeIf { it.length() == t.length + 1 }
+            var at = 0
+            TextLine(listOf(t), FloatArray(4) { b.getDouble(it).toFloat() }, x?.let { d -> FloatArray(d.length()) { at += d.getInt(it); at.toFloat() } }, o.optInt("d"))
+        }
+    }
+
+    fun exists(dir: File) = File(dir, FILE).exists()
 
     fun load(dir: File): List<TextLine> {
         val f = File(dir, FILE)
         if (!f.exists()) return emptyList()
-        return runCatching {
-            val a = JSONObject(f.readText()).getJSONArray("lines")
-            (0 until a.length()).map { i ->
-                val o = a.getJSONObject(i); val b = o.getJSONArray("b")
-                TextLine(listOf(o.getString("t")), FloatArray(4) { b.getDouble(it).toFloat() })
-            }
-        }.getOrDefault(emptyList())
+        return runCatching { decode(f.readText()) }.getOrDefault(emptyList())
     }
 
     /**
@@ -92,13 +109,23 @@ object PdfText {
         lines.forEach { line ->
             val text = line.text
             val (l, t, r, b) = line.bounds.let { listOf(it[0], it[1], it[2], it[3]) }
-            val h = b - t; val w = r - l
+            val standing = line.turn % 180 != 0
+            val h = if (standing) r - l else b - t; val w = if (standing) b - t else r - l
             if (text.isBlank() || h <= 1f || w <= 1f) return@forEach
             paint.textScaleX = 1f
             paint.textSize = h * 0.8f
             val measured = paint.measureText(text)
             if (measured > 0f) paint.textScaleX = min(5f, max(0.2f, w / measured))
-            canvas.drawText(text, l, b - h * 0.2f, paint)
+            canvas.save()
+            when (line.turn) {
+                90 -> canvas.translate(r, b)
+                180 -> canvas.translate(r, t)
+                270 -> canvas.translate(l, t)
+                else -> canvas.translate(l, b)
+            }
+            canvas.rotate(-line.turn.toFloat())
+            canvas.drawText(text, 0f, -h * 0.2f, paint)
+            canvas.restore()
         }
     }
 }

@@ -1,6 +1,6 @@
 # Dibuat dari deploy/cloudpanel/konversi. Hanya user situs yang bisa membuka soket ini.
 [Unit]
-Description=Draw Paint: soket konversi PowerPoint dan Word
+Description=Prima-Notes: soket konversi PowerPoint dan Word
 
 [Socket]
 ListenStream=/run/drawpaint-konversi.sock

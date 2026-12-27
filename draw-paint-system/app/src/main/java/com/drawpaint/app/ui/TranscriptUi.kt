@@ -1,25 +1,23 @@
 package com.drawpaint.app.ui
 
-import com.drawpaint.app.tr
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,18 +30,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.DrawPaintApp
+import com.drawpaint.app.data.Exporter
+import com.drawpaint.app.data.Moments
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.Recording
 import com.drawpaint.app.data.SpeechTranscriber
-import com.drawpaint.app.data.TextMatch
 import com.drawpaint.app.data.Transcript
 import com.drawpaint.app.data.TranscriptSearch
+import com.drawpaint.app.data.reasonOf
+import com.drawpaint.app.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,6 +55,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.widget.Toast
+import com.drawpaint.app.I18n
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * Transkrip yang sedang dibuat, per id rekaman. Berjalan di scope aplikasi, jadi panel boleh ditutup;
@@ -79,7 +87,7 @@ object TranscriptJobs {
             } catch (e: CancellationException) {
                 update(rec.id) { it.copy(running = false, version = it.version + 1) }
             } catch (e: Exception) {
-                update(rec.id) { it.copy(running = false, error = e.message ?: tr("Transkrip gagal"), version = it.version + 1) }
+                update(rec.id) { it.copy(running = false, error = reasonOf(e), version = it.version + 1) }
             }
         }
     }
@@ -88,15 +96,16 @@ object TranscriptJobs {
 }
 
 /**
- * Bagian transkrip di bawah satu rekaman: buat / lanjutkan / batal, teks yang sedang diucapkan saat diputar,
- * dan tombol untuk membuka seluruh transkrip.
+ * Transkrip di bawah satu rekaman: buat, lanjutkan, atau batal; kalimat yang sedang diucapkan saat diputar;
+ * dan seluruh transkripnya.
  */
 @Composable
-fun TranscriptSection(
-    notebooks: NotebookStore, nb: Notebook, rec: Recording, playback: PlaybackState, recordingNow: Boolean,
-    canEdit: Boolean, onPlayAt: (Long) -> Unit, onChanged: () -> Unit, moments: List<Long> = emptyList(),
+internal fun TranscriptSection(
+    notebooks: NotebookStore, nb: Notebook, rec: Recording, playback: PlaybackState,
+    canEdit: Boolean, onPlayAt: (Long) -> Unit, onChanged: () -> Unit, moments: List<Long>,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val jobs by TranscriptJobs.states.collectAsState()
     val job = jobs[rec.id] ?: TranscriptJobs.State()
     var edits by remember { mutableStateOf(0) }
@@ -107,62 +116,55 @@ fun TranscriptSection(
     var showing by remember { mutableStateOf(false) }
     val t = transcript
 
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // Sejajar dengan nama rekamannya, di sebelah tombol putar.
+    val under = Modifier.padding(start = 44.dp)
+    Column {
         when {
             job.running -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("Mentranskrip %1\$s%%", (job.progress * 100).toInt()), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { TranscriptJobs.cancel(rec.id) }) { Text(tr("Batal")) }
+                    Text(tr("Membuat transkrip, %1\$s%%", (job.progress * 100).toInt()), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    AppButton(tr("Batal"), { TranscriptJobs.cancel(rec.id) }, kind = ButtonKind.TEXT, height = 40.dp)
                 }
-                LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator({ job.progress }, Modifier.fillMaxWidth(), color = AccentFill, trackColor = ChromeBorder)
             }
             t != null && t.complete -> {
-                if (playback.recordingId == rec.id) {
-                    t.at(playback.positionMs)?.let { seg ->
-                        Text("“${seg.text}”", color = TextPrimary, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    }
+                if (playback.recordingId == rec.id) t.at(playback.positionMs)?.let { seg ->
+                    Text("“${seg.text}”", color = TextPrimary, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 56.dp, bottom = 4.dp))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ToolButton(tr("📝 Transkrip (%1\$s)", t.segments.size), Modifier.weight(1f)) { showing = true }
-                    if (canEdit) ToolButton(tr("Buat ulang")) { asking = true }
-                }
+                AppButton(tr("Transkrip, %1\$s kalimat", t.segments.size), { showing = true }, under, ButtonKind.TEXT, "text", height = 40.dp)
             }
             t != null -> {
                 val pct = if (rec.durationMs > 0) (t.doneMs * 100 / rec.durationMs).coerceIn(0, 99) else 0
-                ToolButton(tr("📝 Lanjutkan transkrip (%1\$s%%)", pct), Modifier.fillMaxWidth(), enabled = !recordingNow && canEdit) { asking = true }
+                AppButton(tr("Lanjutkan transkrip, %1\$s%%", pct), { asking = true }, under, ButtonKind.TEXT, "text", enabled = canEdit, height = 40.dp)
             }
-            canEdit -> ToolButton(tr("📝 Buat transkrip"), Modifier.fillMaxWidth(), enabled = !recordingNow && rec.durationMs > 0) { asking = true }
+            canEdit && rec.durationMs > 0 -> AppButton(tr("Buat transkrip"), { asking = true }, under, ButtonKind.TEXT, "text", height = 40.dp)
         }
-        job.error?.let { Text(it, color = Danger, fontSize = 12.sp) }
+        job.error?.let { Text(it, color = Danger, fontSize = 13.sp, lineHeight = 18.sp) }
     }
 
-    if (asking) {
-        TranscribeDialog(replacing = t != null && t.complete, onDismiss = { asking = false }) { language, onDevice ->
-            asking = false
-            // Buat ulang: transkrip lama dihapus supaya mulai dari awal.
-            if (t != null && t.complete) Transcript.file(notebooks, nb, rec.id).delete()
-            TranscriptJobs.start(context, notebooks, nb, rec, language, onDevice, onChanged)
-        }
+    if (asking) TranscribeSheet(replacing = t != null && t.complete, onDismiss = { asking = false }) { language, onDevice ->
+        asking = false
+        // Buat ulang: transkrip lama dihapus supaya mulai dari awal.
+        if (t != null && t.complete) Transcript.file(notebooks, nb, rec.id).delete()
+        TranscriptJobs.start(context, notebooks, nb, rec, language, onDevice, onChanged)
     }
-    if (showing && t != null) {
-        val scope = rememberCoroutineScope()
-        TranscriptDialog(
-            t, rec.label, rec.startedAt, moments,
-            onSave = if (!canEdit || job.running) null else ({ updated ->
-                scope.launch {
-                    withContext(Dispatchers.IO) { Transcript.save(notebooks, nb, rec.id, updated) }
-                    edits++
-                    onChanged()
-                }
-            }),
-            onDismiss = { showing = false },
-        ) { ms -> showing = false; onPlayAt(ms) }
-    }
+    if (showing && t != null) TranscriptSheet(
+        t, rec.label, rec.startedAt, moments,
+        onSave = if (!canEdit || job.running) null else ({ updated ->
+            scope.launch {
+                withContext(Dispatchers.IO) { Transcript.save(notebooks, nb, rec.id, updated) }
+                edits++
+                onChanged()
+            }
+        }),
+        onRedo = if (canEdit && !job.running) ({ showing = false; asking = true }) else null,
+        onDismiss = { showing = false },
+    ) { ms -> showing = false; onPlayAt(ms) }
 }
 
-/** Pilih bahasa dan cek apakah pengenal suara di perangkat siap (unduh model bila perlu). */
+/** Pilih bahasa, dan pastikan pengenal suara di perangkat siap (unduh modelnya bila perlu). */
 @Composable
-private fun TranscribeDialog(replacing: Boolean, onDismiss: () -> Unit, onStart: (language: String, onDevice: Boolean) -> Unit) {
+private fun TranscribeSheet(replacing: Boolean, onDismiss: () -> Unit, onStart: (language: String, onDevice: Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var language by remember { mutableStateOf(Transcript.LANGUAGE_ID) }
@@ -171,119 +173,113 @@ private fun TranscribeDialog(replacing: Boolean, onDismiss: () -> Unit, onStart:
         value = null
         value = SpeechTranscriber.support(context, language)
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(tr("Transkrip rekaman")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tr("Ucapan di rekaman diubah menjadi teks yang bisa dicari dan diketuk untuk memutar dari detik itu. ") +
-                    tr("Prosesnya bisa sampai sepanjang rekaman; boleh menutup panel, tapi biarkan aplikasi terbuka."),
-                    color = TextSecondary, fontSize = 12.sp)
-                if (replacing) Text(tr("Transkrip yang ada, termasuk kalimat yang sudah diperbaiki, akan diganti."), color = Warning, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ToolButton(tr("Indonesia"), Modifier.weight(1f), selected = language == Transcript.LANGUAGE_ID) { language = Transcript.LANGUAGE_ID }
-                    ToolButton("English", Modifier.weight(1f), selected = language == Transcript.LANGUAGE_EN) { language = Transcript.LANGUAGE_EN }
-                }
-                when (val s = support) {
-                    null -> Text(tr("Memeriksa pengenal suara…"), color = TextSecondary, fontSize = 12.sp)
-                    SpeechTranscriber.Support.OnDevice -> Text(tr("Siap. Dikenali di perangkat, tanpa internet."), color = Success, fontSize = 12.sp)
-                    SpeechTranscriber.Support.Online -> Text(tr("Model di perangkat tidak tersedia, jadi memakai pengenal online: butuh internet, dan audio dikirim ke layanan pengenal suara Google."),
-                        color = Warning, fontSize = 12.sp)
-                    SpeechTranscriber.Support.Downloading -> {
-                        Text(tr("Model bahasa sedang diunduh. Tunggu sebentar, lalu periksa lagi."), color = Warning, fontSize = 12.sp)
-                        ToolButton(tr("Periksa lagi")) { check++ }
-                    }
-                    SpeechTranscriber.Support.NeedsDownload -> {
-                        Text(tr("Model bahasa perlu diunduh sekali (butuh internet), setelah itu transkrip berjalan tanpa internet."), color = Warning, fontSize = 12.sp)
-                        ToolButton(tr("Unduh model bahasa")) { scope.launch { runCatching { SpeechTranscriber.download(context, language) }; check++ } }
-                    }
-                    is SpeechTranscriber.Support.Unsupported -> Text(s.message, color = Danger, fontSize = 12.sp)
-                }
+    // Audio hanya keluar dari perangkat setelah disetujui, untuk tiap transkrip.
+    var sendAudio by remember(language) { mutableStateOf(false) }
+    val s = support
+    AppSheet(tr("Buat transkrip"), onDismiss, width = 480.dp, note = tr("Ucapan di rekaman menjadi teks yang bisa dicari."), footer = {
+        AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
+        AppButton(tr("Mulai"), { onStart(language, s == SpeechTranscriber.Support.OnDevice) }, enabled = s == SpeechTranscriber.Support.OnDevice || (s == SpeechTranscriber.Support.Online && sendAudio))
+    }) {
+        if (replacing) StatusLine("warning", tr("Transkrip yang ada, termasuk kalimat yang sudah diperbaiki, akan diganti."), Warning)
+        Text(tr("Bahasa yang diucapkan"), color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Segmented(listOf(Transcript.LANGUAGE_ID to tr("Indonesia"), Transcript.LANGUAGE_EN to "English"), language, { language = it }, Modifier.fillMaxWidth())
+        when (s) {
+            null -> StatusLine("info", tr("Memeriksa pengenal suara…"), TextSecondary)
+            SpeechTranscriber.Support.OnDevice -> StatusLine("shield", tr("Dikenali di perangkat ini, tanpa internet."), Success)
+            SpeechTranscriber.Support.Online -> SettingGroup(null) {
+                ToggleRow(tr("Kirim audio ke pengenal suara Google"), sendAudio, { sendAudio = it }, tr("Bahasa ini belum bisa dikenali di perangkat. Nyalakan hanya jika kamu setuju rekaman ini dikirim lewat internet."), "cloud")
             }
-        },
-        confirmButton = {
-            val s = support
-            TextButton(
-                enabled = s == SpeechTranscriber.Support.OnDevice || s == SpeechTranscriber.Support.Online,
-                onClick = { onStart(language, s == SpeechTranscriber.Support.OnDevice) },
-            ) { Text(tr("Mulai")) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Batal")) } },
-    )
+            SpeechTranscriber.Support.Downloading -> {
+                StatusLine("import", tr("Model bahasa sedang diunduh. Tunggu sebentar, lalu periksa lagi."), Warning)
+                AppButton(tr("Periksa lagi"), { check++ }, kind = ButtonKind.OUTLINE, height = 44.dp)
+            }
+            SpeechTranscriber.Support.NeedsDownload -> {
+                StatusLine("import", tr("Model bahasanya perlu diunduh sekali. Setelah itu transkrip berjalan tanpa internet."), Warning)
+                AppButton(tr("Unduh model bahasa"), { scope.launch { runCatching { SpeechTranscriber.download(context, language) }; check++ } }, kind = ButtonKind.OUTLINE, height = 44.dp)
+            }
+            is SpeechTranscriber.Support.Unsupported -> StatusLine("warning", s.message, Danger)
+        }
+        PanelNote(tr("Lamanya bisa sepanjang rekamannya. Panel boleh ditutup, tapi biarkan aplikasi terbuka."))
+    }
+}
+
+/** Keterangan keadaan dengan ikon; warnanya bukan satu-satunya penanda. */
+@Composable
+internal fun StatusLine(icon: String, text: String, color: Color, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().clip(Radii.button).background(ChromeRaised).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(ToolIcons.of(icon), null, Modifier.size(20.dp), tint = color)
+        Text(text, color = TextPrimary, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.weight(1f))
+    }
 }
 
 /**
  * Seluruh transkrip: cari kata, ketuk kalimat untuk memutar dari situ. Bila [onSave] ada, tiap kalimat bisa
- * diperbaiki atau dihapus (pengenal suara sering salah dengar istilah kuliah).
+ * diperbaiki atau dihapus, karena pengenal suara sering salah dengar nama dan istilah.
  */
 @Composable
-private fun TranscriptDialog(original: Transcript, title: String, startedAt: Long, moments: List<Long>, onSave: ((Transcript) -> Unit)?, onDismiss: () -> Unit, onPlayAt: (Long) -> Unit) {
+private fun TranscriptSheet(original: Transcript, title: String, startedAt: Long, moments: List<Long>, onSave: ((Transcript) -> Unit)?, onRedo: (() -> Unit)?, onDismiss: () -> Unit, onPlayAt: (Long) -> Unit) {
     val context = LocalContext.current
     var t by remember { mutableStateOf(original) }
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Int?>(null) }
-    val starred = remember(t, moments) { com.drawpaint.app.data.Moments.segments(t.segments, moments) }
+    val starred = remember(t, moments) { Moments.segments(t.segments, moments) }
     var onlyStarred by remember { mutableStateOf(false) }
-    val found = if (query.trim().length >= 2) TranscriptSearch.matches(t, query).toHashSet() else null
     // Indeks asli dipakai supaya dua kalimat yang isinya sama tidak tertukar saat diubah.
-    val shown = t.segments.withIndex().filter { (i, seg) -> (found == null || seg in found) && (!onlyStarred || i in starred) }
-    AlertDialog(
-        scrollable = false,
-        onDismissRequest = onDismiss,
-        title = { Text(tr("Transkrip · %1\$s", title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(query, { query = it.take(80) }, singleLine = true, label = { Text(tr("Cari di transkrip")) }, modifier = Modifier.fillMaxWidth())
-                if (starred.isNotEmpty()) SwitchRow(tr("★ Bagian penting saja (%1\$s)", starred.size), onlyStarred) { onlyStarred = it }
-                if (t.segments.isEmpty()) Text(tr("Tidak ada ucapan yang dikenali di rekaman ini."), color = TextSecondary, fontSize = 13.sp)
-                else if (shown.isEmpty()) Text(tr("Tidak ditemukan."), color = TextSecondary, fontSize = 13.sp)
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    shown.forEach { (i, seg) ->
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onPlayAt(maxOf(0L, seg.startMs - 500)) }
-                                .background(Color.Transparent).padding(horizontal = 6.dp, vertical = 6.dp),
-                        ) {
-                            Text(formatMs(seg.startMs), color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(52.dp))
-                            Text((if (i in starred) "★ " else "") + if (query.isBlank()) seg.text else TextMatch.snippet(seg.text), color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                            if (onSave != null) TextButton(onClick = { editing = i }) { Text(tr("Ubah"), fontSize = 12.sp) }
-                        }
-                    }
+    val shown = remember(t, query, onlyStarred, starred) {
+        val found = if (query.trim().length >= 2) TranscriptSearch.matches(t, query).toHashSet() else null
+        t.segments.withIndex().filter { (i, seg) -> (found == null || seg in found) && (!onlyStarred || i in starred) }
+    }
+    AppSheet(tr("Transkrip"), onDismiss, width = 640.dp, scroll = false, note = title, footer = {
+        if (onRedo != null) AppButton(tr("Buat ulang"), onRedo, kind = ButtonKind.TEXT)
+        Box(Modifier.weight(1f))
+        AppButton(tr("Bagikan teks"), {
+            runCatching {
+                val recorded = if (startedAt > 0) DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT, I18n.locale).format(Date(startedAt)) else null
+                val file = Exporter.exportFile(context, tr("Transkrip %1\$s", title), "txt")
+                file.writeText(t.toText(title, recorded, starred))
+                context.startActivity(Exporter.shareFile(context, file, "text/plain"))
+            }.onFailure { Toast.makeText(context, tr("Gagal membagikan: %1\$s", reasonOf(it)), Toast.LENGTH_SHORT).show() }
+        }, kind = ButtonKind.OUTLINE, icon = "share", enabled = t.segments.isNotEmpty())
+    }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchField(query, { query = it.take(80) }, tr("Cari di transkrip"), Modifier.weight(1f))
+            if (starred.isNotEmpty()) IconBtn(if (onlyStarred) "star_fill" else "star", tr("Hanya bagian penting"), { onlyStarred = !onlyStarred }, selected = onlyStarred)
+        }
+        if (t.segments.isEmpty()) Text(tr("Tidak ada ucapan yang dikenali di rekaman ini."), color = TextSecondary, fontSize = 14.sp)
+        else if (shown.isEmpty()) Text(tr("Tidak ditemukan."), color = TextSecondary, fontSize = 14.sp)
+        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(shown, key = { it.index }) { (i, seg) ->
+                Row(Modifier.fillMaxWidth().clip(Radii.small).clickable { onPlayAt(maxOf(0L, seg.startMs - 500)) }.heightIn(min = 48.dp).padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)) {
+                    Text(formatMs(seg.startMs), color = AccentStrong, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(56.dp).padding(top = 6.dp))
+                    if (i in starred) Icon(ToolIcons.of("star_fill"), tr("Bagian penting"), Modifier.padding(top = 8.dp, end = 6.dp).size(16.dp), tint = Favorite)
+                    Text(marked(seg.text, query.trim()), color = TextPrimary, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                    if (onSave != null) IconBtn("rename", tr("Perbaiki kalimat"), { editing = i }, size = 40.dp, iconSize = 18.dp, tint = TextSecondary)
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Tutup")) } },
-        dismissButton = {
-            TextButton(onClick = {
-                runCatching {
-                    val recorded = if (startedAt > 0) java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.LONG, java.text.DateFormat.SHORT,
-                        com.drawpaint.app.I18n.locale).format(java.util.Date(startedAt)) else null
-                    val file = com.drawpaint.app.data.Exporter.exportFile(context, tr("Transkrip %1\$s", title), "txt")
-                    file.writeText(t.toText(title, recorded, starred))
-                    context.startActivity(com.drawpaint.app.data.Exporter.shareFile(context, file, "text/plain"))
-                }.onFailure { android.widget.Toast.makeText(context, tr("Gagal membagikan: %1\$s", it.message), android.widget.Toast.LENGTH_SHORT).show() }
-            }) { Text(tr("Bagikan TXT")) }
-        },
-    )
+        }
+    }
     val index = editing
     if (index != null && onSave != null && index in t.segments.indices) {
         var text by remember(index) { mutableStateOf(t.segments[index].text) }
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text(tr("Perbaiki kalimat · %1\$s", formatMs(t.segments[index].startMs))) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(text, { text = it.take(Transcript.MAX_TEXT) }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                    Text(tr("Kosongkan untuk menghapus kalimat ini."), color = TextSecondary, fontSize = 12.sp)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    editing = null
-                    t = t.edit(index, text, System.currentTimeMillis())
-                    onSave(t)
-                }) { Text(tr("Simpan")) }
-            },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text(tr("Batal")) } },
-        )
+        fun done(v: String) { editing = null; t = t.edit(index, v, System.currentTimeMillis()); onSave(t) }
+        AppSheet(tr("Perbaiki kalimat"), { editing = null }, width = 480.dp, note = formatMs(t.segments[index].startMs), footer = {
+            AppButton(tr("Hapus kalimat"), { done("") }, kind = ButtonKind.TEXT)
+            Box(Modifier.weight(1f))
+            AppButton(tr("Simpan"), { done(text) }, enabled = text.isNotBlank())
+        }) { AppField(text, { text = it }, tr("Kalimat"), Modifier.fillMaxWidth(), max = Transcript.MAX_TEXT, focus = true, lines = 3) }
     }
+}
+
+/** [text] dengan semua [query] disorot. */
+@Composable
+private fun marked(text: String, query: String) = buildAnnotatedString {
+    var from = 0
+    while (query.length >= 2) {
+        val at = text.indexOf(query, from, ignoreCase = true)
+        if (at < 0) break
+        append(text.substring(from, at))
+        withStyle(SpanStyle(background = AccentSelected, color = AccentStrong, fontWeight = FontWeight.SemiBold)) { append(text.substring(at, at + query.length)) }
+        from = at + query.length
+    }
+    append(text.substring(from))
 }

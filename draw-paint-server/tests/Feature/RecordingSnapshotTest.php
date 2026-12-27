@@ -204,6 +204,53 @@ class RecordingSnapshotTest extends TestCase
         $this->assertSame(0, Op::where('page_id', $pageGone)->count());
     }
 
+    public function test_prune_thins_out_old_page_contents_but_never_the_current_one(): void
+    {
+        $owner = $this->user();
+        $nb = $this->notebookOf($owner, ['pages' => 2]);
+        [$page, $quiet] = $nb->pages()->pluck('id')->all();
+        $save = function (int $seed, string $pageId) use ($nb): string {
+            $id = $this->asset($nb, 'snapshot', $this->pngBytes($seed), "s{$seed}.png");
+            $this->postJson("/api/v1/notebooks/{$nb->id}/pages/{$pageId}/snapshots", ['asset_id' => $id, 'seq' => 0])->assertCreated();
+
+            return $id;
+        };
+
+        $this->travelTo(now()->startOfDay()->addHours(9));
+        $untouched = $save(1, $quiet);
+        $ancient = $save(2, $page);
+        $this->travel(40)->days();
+        $morning = $save(3, $page);
+        $this->travel(2)->hours();
+        $noon = $save(4, $page);
+        $this->travel(5)->days();
+        $rejected = $this->asset($nb, 'snapshot', $this->pngBytes(5), 'never-accepted.png');
+        $this->travel(2)->days();
+        $recent = $save(6, $page);
+        $this->travel(1)->hours();
+        $current = $save(7, $page);
+        $uploading = $this->asset($nb, 'snapshot', $this->pngBytes(8), 'uploading.png');
+
+        Artisan::call('collab:prune');
+
+        $this->assertEqualsCanonicalizing([$noon, $recent, $current], $nb->pages()->find($page)->snapshots()->pluck('asset_id')->all());
+        $this->assertSame([$untouched], $nb->pages()->find($quiet)->snapshots()->pluck('asset_id')->all());
+        $this->assertEqualsCanonicalizing([$untouched, $noon, $recent, $current, $uploading], Asset::where('kind', 'snapshot')->pluck('id')->all());
+        foreach (Asset::where('kind', 'snapshot')->get() as $asset) {
+            Storage::disk('local')->assertExists($asset->path);
+        }
+        $this->assertCount(5, Storage::disk('local')->allFiles("notebooks/{$nb->id}"));
+        $this->assertDatabaseMissing('assets', ['id' => $ancient]);
+        $this->assertDatabaseMissing('assets', ['id' => $morning]);
+        $this->assertDatabaseMissing('assets', ['id' => $rejected]);
+
+        // The same file sent again counts as new, so it is not taken away before it is used.
+        $this->travel(3)->days();
+        $this->assertSame($uploading, $this->asset($nb, 'snapshot', $this->pngBytes(8), 'uploading.png'));
+        Artisan::call('collab:prune');
+        $this->assertDatabaseHas('assets', ['id' => $uploading]);
+    }
+
     public function test_newest_transcript_wins_and_only_shows_on_the_recording_detail(): void
     {
         $owner = $this->user();

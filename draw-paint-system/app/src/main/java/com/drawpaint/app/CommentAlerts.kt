@@ -28,6 +28,7 @@ import com.drawpaint.app.data.cloud.Cloud
 import com.drawpaint.app.data.cloud.CloudLink
 import com.drawpaint.app.data.cloud.CommentAlert
 import java.util.concurrent.TimeUnit
+import java.io.IOException
 
 /** Komentar yang dibuka dari notifikasi atau daftar pemberitahuan (id server). */
 data class CommentTarget(val notebookId: String, val pageId: String, val threadId: String)
@@ -79,7 +80,7 @@ object CommentAlerts {
     }
 
     fun title(a: CommentAlert): String = when (a.kind) {
-        AlertKind.MENTION -> tr("%1\$s menyebut Anda", a.userName.ifEmpty { tr("Seseorang") })
+        AlertKind.MENTION -> tr("%1\$s menyebutmu", a.userName.ifEmpty { tr("Seseorang") })
         AlertKind.REPLY -> tr("%1\$s membalas komentar", a.userName.ifEmpty { tr("Seseorang") })
         AlertKind.COMMENT -> tr("%1\$s berkomentar", a.userName.ifEmpty { tr("Seseorang") })
     }
@@ -92,7 +93,7 @@ object CommentAlerts {
         val nm = context.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Komentar"), NotificationManager.IMPORTANCE_DEFAULT)
-                .apply { description = tr("Komentar baru, balasan, dan saat nama Anda disebut") })
+                .apply { description = tr("Komentar baru, balasan, dan saat namamu disebut") })
         }
         val open = PendingIntent.getActivity(context, a.threadId.hashCode(),
             Intent(context, MainActivity::class.java).setAction(ACTION_OPEN)
@@ -100,7 +101,7 @@ object CommentAlerts {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title(a))
             // Isi buku terkunci tidak boleh terbaca tanpa membuka kuncinya.
             .setContentText(if (locked) a.notebookTitle else a.body)
@@ -128,7 +129,7 @@ class CommentAlertWorker(context: Context, params: WorkerParameters) : Coroutine
         Result.success()
     } catch (e: ApiException) {
         if (e.status >= 500) Result.retry() else Result.success() // sesi berakhir: tidak ada gunanya mengulang
-    } catch (_: java.io.IOException) {
+    } catch (_: IOException) {
         Result.retry()
     }
 }

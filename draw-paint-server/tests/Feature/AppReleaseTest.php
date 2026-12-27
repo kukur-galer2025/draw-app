@@ -29,7 +29,7 @@ class AppReleaseTest extends TestCase
         $this->get('/unduh')->assertOk()->assertSee('0.9.0')->assertSee(route('download.apk'), false);
         $this->get('/unduh/draw-paint.apk')->assertOk()
             ->assertHeader('Content-Type', 'application/vnd.android.package-archive')
-            ->assertDownload('DrawPaint-0.9.0.apk');
+            ->assertDownload('Prima-Notes-0.9.0.apk');
     }
 
     public function test_notes_written_as_text_do_not_break_the_config(): void

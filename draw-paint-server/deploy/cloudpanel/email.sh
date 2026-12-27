@@ -23,7 +23,7 @@ email="$email" pass="$pass" awk '
   BEGIN {
     v["MAIL_MAILER"]="smtp"; v["MAIL_HOST"]="smtp.gmail.com"; v["MAIL_PORT"]="587"
     v["MAIL_USERNAME"]=ENVIRON["email"]; v["MAIL_PASSWORD"]=ENVIRON["pass"]
-    v["MAIL_FROM_ADDRESS"]="\"" ENVIRON["email"] "\""; v["MAIL_FROM_NAME"]="\"Draw Paint\""
+    v["MAIL_FROM_ADDRESS"]="\"" ENVIRON["email"] "\""; v["MAIL_FROM_NAME"]="\"Prima-Notes\""
   }
   { k=$0; sub(/=.*/, "", k); if (k in v) { if (!(k in done)) print k "=" v[k]; done[k]=1; next } print }
   END { for (k in v) if (!(k in done)) print k "=" v[k] }' "$ENV_FILE" > "$ENV_FILE.baru"

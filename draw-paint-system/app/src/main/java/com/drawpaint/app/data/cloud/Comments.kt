@@ -1,5 +1,6 @@
 package com.drawpaint.app.data.cloud
 
+import com.drawpaint.app.data.text
 import org.json.JSONObject
 
 /**
@@ -26,22 +27,22 @@ data class NoteComment(
     companion object {
         /** Dari respons server; null bila halamannya belum ada di perangkat ini. */
         fun from(o: JSONObject, localPage: (String) -> String?): NoteComment? {
-            val page = localPage(o.optString("page_id")) ?: return null
+            val page = localPage(o.text("page_id")) ?: return null
             val user = o.optJSONObject("user")
             fun str(k: String) = if (o.isNull(k)) null else o.optString(k)
             return NoteComment(
                 id = o.getString("id"),
                 pageId = page,
                 parentId = str("parent_id"),
-                body = o.optString("body"),
+                body = o.text("body"),
                 x = if (o.isNull("x")) 0f else o.optDouble("x").toFloat(),
                 y = if (o.isNull("y")) 0f else o.optDouble("y").toFloat(),
                 userId = user?.optLong("id") ?: -1L,
-                userName = user?.optString("name")?.takeIf { it.isNotEmpty() } ?: "Anggota terhapus",
-                userColor = user?.optString("color")?.takeIf { it.isNotEmpty() } ?: "#73737D",
+                userName = user?.text("name")?.takeIf { it.isNotEmpty() } ?: "Anggota terhapus",
+                userColor = user?.text("color")?.takeIf { it.isNotEmpty() } ?: "#73737D",
                 resolved = str("resolved_at") != null,
-                createdAt = o.optString("created_at"),
-                mentions = o.optJSONArray("mentions")?.objects().orEmpty().map { it.optString("name") },
+                createdAt = o.text("created_at"),
+                mentions = o.optJSONArray("mentions")?.objects().orEmpty().map { it.text("name") },
             )
         }
     }
@@ -58,12 +59,9 @@ object Comments {
         return all.filter { it.isRoot }.map { CommentThread(it, replies[it.id].orEmpty()) }
     }
 
-    /** Utas yang titiknya paling dekat dengan (x, y) di halaman [pageId], dalam radius [radius]. */
-    fun hit(threads: List<CommentThread>, pageId: String, x: Float, y: Float, radius: Float, showResolved: Boolean): CommentThread? =
+    /** Utas yang tampil di halaman [pageId]. */
+    fun on(threads: List<CommentThread>, pageId: String, showResolved: Boolean) =
         threads.filter { it.root.pageId == pageId && (showResolved || !it.root.resolved) }
-            .map { it to (it.root.x - x) * (it.root.x - x) + (it.root.y - y) * (it.root.y - y) }
-            .filter { it.second <= radius * radius }
-            .minByOrNull { it.second }?.first
 
     fun canEdit(c: NoteComment, me: Long) = c.userId == me
     fun canResolve(c: NoteComment, me: Long, role: CloudRole) = c.isRoot && (c.userId == me || role.canEdit)

@@ -3,29 +3,17 @@ package com.drawpaint.app.ui
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.ArtworkStore
@@ -40,13 +28,19 @@ import com.drawpaint.app.data.cloud.Cloud
 import com.drawpaint.app.data.cloud.CloudLink
 import com.drawpaint.app.data.cloud.DocImport
 import com.drawpaint.app.data.cloud.DocImportException
+import com.drawpaint.app.data.reasonOf
 import com.drawpaint.app.tr
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import kotlinx.coroutines.CoroutineStart
 
 /** Impor yang sedang berjalan: kemajuan, pembatalan, dan kesalahannya tampil di [ImportDialog]. */
 internal class ImportTask(private val scope: CoroutineScope) {
@@ -56,12 +50,24 @@ internal class ImportTask(private val scope: CoroutineScope) {
     var progress by mutableStateOf<Float?>(null)
     var failure by mutableStateOf<Throwable?>(null)
     private var job: Job? = null
+    /** Dokumen terkunci: kata sandinya sedang ditanyakan. True = yang sebelumnya salah. */
+    var asking by mutableStateOf<Boolean?>(null)
+        private set
+    private var answer: CompletableDeferred<String>? = null
+
+    suspend fun password(wrong: Boolean): String {
+        val a = CompletableDeferred<String>()
+        withContext(Dispatchers.Main) { answer = a; asking = wrong }
+        return try { a.await() } finally { asking = null }
+    }
+
+    fun unlock(word: String) { answer?.complete(word) }
 
     /** Jalankan [work] di thread latar, lalu [done] di thread utama bila berhasil. */
     fun <T> start(first: String, work: suspend (say: (String) -> Unit) -> T, done: (T) -> Unit) {
         if (job?.isActive == true) return
         message = first; progress = null; failure = null
-        val mine = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        val mine = scope.launch(start = CoroutineStart.LAZY) {
             val me = coroutineContext[Job]
             try {
                 val r = withContext(Dispatchers.IO) { work { if (job === me && me?.isActive == true) message = it } }
@@ -86,13 +92,15 @@ internal fun ImportTask.importBook(
     context: Context, cloud: Cloud?, store: ArtworkStore, notebooks: NotebookStore, uri: Uri, name: String?, done: (Notebook) -> Unit,
 ) = start(tr("Membaca dokumen…"), work = { say ->
     DocImport.open(context, cloud, uri, say).use { doc ->
-        val pages = PdfImport.info(context, doc.uri).pages
-        if (pages > PdfImport.MAX_PAGES) withContext(Dispatchers.Main) {
-            Toast.makeText(context, tr("Dokumen berisi %1\$s halaman. Hanya %2\$s halaman pertama yang diimpor.", pages, PdfImport.MAX_PAGES), Toast.LENGTH_LONG).show()
-        }
-        PdfImport.createNotebook(context, store, notebooks, doc.uri, name ?: doc.name) { n, total ->
-            progress = n.toFloat() / total
-            say(tr("Mengimpor halaman %1\$s dari %2\$s…", n, total))
+        PdfImport.unlocked(context, doc.uri, ::password) { file ->
+            val pages = PdfImport.info(context, file).pages
+            if (pages > PdfImport.MAX_PAGES) withContext(Dispatchers.Main) {
+                Toast.makeText(context, tr("Dokumen berisi %1\$s halaman. Hanya %2\$s halaman pertama yang diimpor.", pages, PdfImport.MAX_PAGES), Toast.LENGTH_LONG).show()
+            }
+            PdfImport.createNotebook(context, store, notebooks, file, name ?: doc.name) { n, total ->
+                progress = n.toFloat() / total
+                say(tr("Mengimpor halaman %1\$s dari %2\$s…", n, total))
+            }
         }
     }
 }, done = done)
@@ -106,43 +114,35 @@ internal fun rememberImportTask(): ImportTask {
 @Composable
 internal fun ImportDialog(task: ImportTask, onAccount: (() -> Unit)? = null) {
     task.failure?.let { e ->
-        // Dialog, bukan toast: pesannya sering perlu dibaca dua kali dan toast terpotong di dua baris.
+        // Lembar, bukan toast: pesannya sering perlu dibaca dua kali dan toast terpotong di dua baris.
         val signIn = onAccount?.takeIf { (e as? DocImportException)?.needsAccount == true }
-        AlertDialog(
-            onDismissRequest = { task.failure = null },
-            text = { Text(importError(e)) },
-            confirmButton = {
-                if (signIn != null) TextButton(onClick = { task.failure = null; signIn() }) { Text(tr("Masuk / daftar")) }
-                else TextButton(onClick = { task.failure = null }) { Text(tr("Tutup")) }
-            },
-            dismissButton = if (signIn == null) null else ({ TextButton(onClick = { task.failure = null }) { Text(tr("Tutup")) } }),
-        )
+        AppSheet(if (signIn != null) tr("Perlu masuk dulu") else tr("Belum bisa diimpor"), { task.failure = null }, width = 440.dp, footer = {
+            AppButton(tr("Tutup"), { task.failure = null }, kind = if (signIn == null) ButtonKind.FILL else ButtonKind.TEXT)
+            if (signIn != null) AppButton(tr("Masuk atau daftar"), { task.failure = null; signIn() })
+        }) { Text(importError(e), color = TextPrimary, fontSize = 14.sp, lineHeight = 21.sp) }
         return
     }
     val msg = task.message ?: return
-    // Layar yang mati menghentikan aplikasi di latar belakang, dan impornya ikut berhenti.
-    val view = LocalView.current
-    DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
-    AlertDialog(
-        onDismissRequest = {},
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(msg)
-                val p = task.progress
-                if (p == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator({ p }, Modifier.fillMaxWidth())
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = { task.cancel() }) { Text(tr("Batal")) } },
-    )
+    task.asking?.let { wrong ->
+        var word by remember(wrong) { mutableStateOf("") }
+        AppSheet(tr("Dokumen ini dikunci"), { task.cancel() }, width = 440.dp, note = tr("Masukkan kata sandinya untuk membuka. Kata sandi tidak disimpan."), footer = {
+            AppButton(tr("Batal"), { task.cancel() }, kind = ButtonKind.TEXT)
+            AppButton(tr("Buka"), { task.unlock(word) }, enabled = word.isNotEmpty())
+        }) {
+            PasswordField(word, { word = it }, tr("Kata sandi"), onDone = { if (word.isNotEmpty()) task.unlock(word) })
+            if (wrong) Text(tr("Kata sandinya belum cocok. Coba lagi."), color = Danger, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        return
+    }
+    WorkSheet(tr("Mengimpor"), msg, task.progress) { task.cancel() }
 }
 
 private fun importError(e: Throwable): String = when (e) {
     is DocImportException -> e.message ?: tr("Gagal mengimpor dokumen")
     is AudioImportException -> AudioImport.message(e)
     is PdfImportException, is OutOfMemoryError -> PdfImport.message(e)
-    is ApiException, is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException -> cloudError(e)
-    else -> tr("Gagal mengimpor dokumen: %1\$s", e.message)
+    is ApiException, is UnknownHostException, is ConnectException, is SocketTimeoutException -> cloudError(e)
+    else -> tr("Gagal mengimpor dokumen: %1\$s", reasonOf(e))
 }
 
 /** Audio kiriman dari aplikasi lain (mis. WhatsApp): masuk ke buku yang mana. */
@@ -155,28 +155,15 @@ internal fun AudioTargetDialog(fileName: String, openId: String?, store: Artwork
         }
     }
     var naming by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf(AudioImport.label(fileName)) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        scrollable = false,
-        title = { Text(tr("Masukkan audio ke buku…")) },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                item { Text(tr("\"%1\$s\" akan muncul di panel Rekam buku itu, dan bisa ditranskrip.", AudioImport.label(fileName)), color = TextSecondary, fontSize = 13.sp) }
-                item {
-                    if (!naming) ToolButton(tr("+ Buku baru"), Modifier.fillMaxWidth(), selected = books?.isEmpty() == true) { naming = true }
-                    else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(name, { name = it.take(80) }, Modifier.weight(1f), singleLine = true, label = { Text(tr("Nama buku")) })
-                        ToolButton(tr("Buat"), enabled = name.isNotBlank(), selected = name.isNotBlank()) { onPick(PageTarget(null, name.trim())) }
-                    }
-                }
-                items(books.orEmpty(), key = { it.id }) { b ->
-                    val label = tr("%1\$s · %2\$s halaman", (if (b.locked) "🔒 " else "") + b.name, b.pages.size)
-                    ToolButton(if (b.id == openId) tr("%1\$s (sedang dibuka)", label) else label, Modifier.fillMaxWidth(), selected = b.id == openId) { onPick(PageTarget(b.id, null)) }
-                }
+    val label = AudioImport.label(fileName)
+    AppSheet(tr("Simpan audio ke buku"), onDismiss, note = tr("\"%1\$s\" akan ada di panel Rekaman buku itu, dan bisa ditranskrip.", label), scroll = false) {
+        LazyColumn(Modifier.weight(1f, fill = false)) {
+            item { LinkRow(tr("Buku baru"), { naming = true }, icon = "add") }
+            items(books.orEmpty(), key = { it.id }) { b ->
+                RowDivider()
+                LinkRow(b.name, { onPick(PageTarget(b.id, null)) }, note = tr("%1\$s halaman", b.pages.size), value = if (b.id == openId) tr("Sedang dibuka") else null, icon = if (b.locked) "lock" else "book")
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Batal")) } },
-    )
+        }
+    }
+    if (naming) NameSheet(tr("Buku baru"), label, tr("Buat"), { naming = false }, tr("Nama buku"), 80) { onPick(PageTarget(null, it.trim())) }
 }

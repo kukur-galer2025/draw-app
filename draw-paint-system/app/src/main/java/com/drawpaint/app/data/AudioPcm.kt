@@ -76,7 +76,7 @@ object AudioPcm {
     }
 }
 
-/** Ubah laju sampel (interpolasi linear, cukup untuk suara kuliah). */
+/** Ubah laju sampel (interpolasi linear, cukup untuk suara orang bicara). */
 class MonoResampler(private val inRate: Int, private val outRate: Int, private val emit: (Float) -> Unit) {
     private var pos = 0.0
     private var prev = 0f

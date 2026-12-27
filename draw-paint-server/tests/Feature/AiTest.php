@@ -1,0 +1,255 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+class AiTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->aiKeys(gemini: 'kunci-uji');
+        config(['collab.ai.services.gemini.models' => ['model-a', 'model-b'], 'collab.ai.daily_per_user' => 30]);
+        Http::preventStrayRequests();
+    }
+
+    /** @return array<string, mixed> */
+    private function gemini(mixed $answer, string $finish = 'STOP'): array
+    {
+        return ['candidates' => [['content' => ['parts' => [['text' => is_string($answer) ? $answer : json_encode($answer)]]], 'finishReason' => $finish]]];
+    }
+
+    /** @return array<string, mixed> */
+    private function chat(mixed $answer, string $finish = 'stop'): array
+    {
+        return ['choices' => [['message' => ['content' => is_string($answer) ? $answer : json_encode($answer)], 'finish_reason' => $finish]]];
+    }
+
+    private function send(string $what, ?array $pages = null, string $language = 'id'): TestResponse
+    {
+        $pages ??= [['image' => UploadedFile::fake()->image('halaman.jpg', 40, 60)]];
+
+        return $this->post("/api/v1/ai/{$what}", ['language' => $language, 'pages' => $pages], ['Accept' => 'application/json']);
+    }
+
+    public function test_pages_are_summarised_and_the_key_travels_only_in_the_header(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini(['overview' => ' Cara merawat monstera. ', 'points' => ['Siram seminggu sekali', '  ', 'Cahaya tidak langsung']]))]);
+        $image = UploadedFile::fake()->image('halaman.jpg', 40, 60);
+        $bytes = $image->getContent();
+
+        $this->as($this->user());
+        $this->send('summary', [['image' => $image, 'text' => 'teks dari PDF'], ['text' => 'halaman kedua']])->assertOk()
+            ->assertExactJson(['overview' => 'Cara merawat monstera.', 'points' => ['Siram seminggu sekali', 'Cahaya tidak langsung'], 'by' => 'Google Gemini', 'left' => 29]);
+
+        Http::assertSent(function (Request $r) use ($bytes) {
+            $parts = $r['contents'][0]['parts'];
+
+            return str_contains($r->url(), '/models/model-a:generateContent') && ! str_contains($r->url(), 'kunci-uji') && ! str_contains($r->body(), 'kunci-uji')
+                && $r->hasHeader('x-goog-api-key', 'kunci-uji')
+                && $parts[1] === ['text' => 'teks dari PDF']
+                && $parts[2]['inline_data'] === ['mime_type' => 'image/jpeg', 'data' => base64_encode($bytes)]
+                && $parts[4] === ['text' => 'halaman kedua'];
+        });
+    }
+
+    public function test_cards_point_to_the_page_they_came_from(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini(['cards' => [
+            ['page' => 2, 'front' => 'Rumus luas lingkaran?', 'back' => 'L = πr²'],
+            ['page' => 9, 'front' => 'Halaman ngawur', 'back' => 'tetap dipakai'],
+            ['page' => 1, 'front' => 'Tanpa jawaban', 'back' => ''],
+            'bukan kartu',
+        ]]))]);
+
+        $this->as($this->user());
+        $this->send('cards', [['text' => 'satu'], ['text' => 'dua']])->assertOk()->assertJsonPath('cards', [
+            ['page' => 1, 'front' => 'Rumus luas lingkaran?', 'back' => 'L = πr²'],
+            ['page' => 1, 'front' => 'Halaman ngawur', 'back' => 'tetap dipakai'],
+        ]);
+    }
+
+    public function test_the_next_model_takes_over_when_one_is_used_up_or_gone(): void
+    {
+        foreach ([429, 404, 503] as $status) {
+            Http::swap(new Factory);
+            Http::fake([
+                '*model-a*' => Http::response(['error' => ['status' => 'X']], $status),
+                '*model-b*' => Http::response($this->gemini(['overview' => 'Dari model kedua', 'points' => []])),
+            ]);
+            $this->as($this->user());
+            $this->send('summary')->assertOk()->assertJsonPath('overview', 'Dari model kedua');
+        }
+    }
+
+    public function test_a_backup_service_takes_over_and_gets_only_its_own_key(): void
+    {
+        $this->aiKeys(gemini: 'kunci-uji', groq: 'kunci-groq', openrouter: 'kunci-or');
+        Http::fake([
+            '*googleapis*' => Http::response(['error' => ['status' => 'RESOURCE_EXHAUSTED']], 429),
+            '*groq*' => Http::response($this->chat("```json\n{\"overview\": \"Luas = πr²\\u007f\", \"points\": [\"satu\"]}\n```")),
+        ]);
+        $image = UploadedFile::fake()->image('halaman.jpg', 40, 60);
+        $data = 'data:image/jpeg;base64,'.base64_encode($image->getContent());
+        $this->as($this->user());
+        $this->send('summary', [['image' => $image, 'text' => 'teks dari PDF']])->assertOk()
+            ->assertExactJson(['overview' => 'Luas = πr²', 'points' => ['satu'], 'by' => 'Groq', 'left' => 29]);
+
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'groq.com') && $r->hasHeader('Authorization', 'Bearer kunci-groq') && ! str_contains($r->body(), 'kunci')
+            && $r['messages'][1]['content'][1] === ['type' => 'text', 'text' => 'teks dari PDF']
+            && $r['messages'][1]['content'][2] === ['type' => 'image_url', 'image_url' => ['url' => $data]]);
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'openrouter'));
+    }
+
+    public function test_a_service_that_takes_fewer_pages_is_passed_over(): void
+    {
+        $this->aiKeys(groq: 'kunci-groq', openrouter: 'kunci-or');
+        Http::fake(['*openrouter*' => Http::response($this->chat(['cards' => [['page' => 4, 'front' => 'T', 'back' => 'J']]]))]);
+        $pages = fn (int $n) => array_map(fn () => ['image' => UploadedFile::fake()->image('halaman.jpg', 40, 60)], range(1, $n));
+        $this->as($this->user());
+        $this->send('cards', $pages(4))->assertOk()->assertExactJson(['cards' => [['page' => 3, 'front' => 'T', 'back' => 'J']], 'by' => 'OpenRouter', 'left' => 29]);
+
+        $this->aiKeys(groq: 'kunci-groq');
+        $this->send('cards', $pages(4))->assertStatus(502)->assertJsonPath('code', 'ai_incomplete');
+        Http::assertSentCount(1);
+    }
+
+    public function test_backup_problems_are_told_apart(): void
+    {
+        $this->aiKeys(openrouter: 'kunci-or');
+        config(['collab.ai.services.openrouter.models' => ['model-c']]);
+        $this->as($this->user());
+        $cases = [
+            [Http::response(['error' => ['code' => 429, 'message' => 'Rate limit exceeded: free-models-per-day']], 429), 'ai_quota'],
+            [Http::response(['error' => ['code' => 'rate_limit_exceeded', 'message' => 'Limit reached on requests per day (RPD)']], 429), 'ai_quota'],
+            [Http::response(['error' => ['code' => 'rate_limit_exceeded', 'message' => 'Request too large']], 413), 'ai_incomplete'],
+            // OpenRouter also reports trouble of the model behind it with a 200.
+            [Http::response(['error' => ['code' => 502, 'message' => 'Provider returned error']]), 'ai_busy'],
+            [Http::response($this->chat(['points' => ['tanpa ringkasan']])), 'ai_incomplete'],
+            [Http::response($this->chat('Maaf, tidak bisa.')), 'ai_incomplete'],
+            [Http::response($this->chat('', 'content_filter')), 'ai_blocked'],
+            [Http::response(['error' => ['code' => 401]], 401), 'ai_off'],
+        ];
+        foreach ($cases as [$answer, $code]) {
+            Http::swap(new Factory);
+            Http::fake(['*' => $answer]);
+            $this->travel(1)->minutes();
+            $this->send('summary')->assertJsonPath('code', $code);
+        }
+    }
+
+    public function test_google_problems_become_clear_messages_and_do_not_use_up_the_daily_share(): void
+    {
+        $this->as($this->user());
+        $perDay = ['error' => ['status' => 'RESOURCE_EXHAUSTED', 'details' => [['violations' => [['quotaId' => 'GenerateRequestsPerDayPerProjectPerModel-FreeTier']]]]]];
+        $cases = [
+            [Http::response($perDay, 429), 503, 'ai_quota'],
+            [Http::response(['error' => ['status' => 'RESOURCE_EXHAUSTED']], 429), 503, 'ai_busy'],
+            [Http::response('', 500), 503, 'ai_busy'],
+            [Http::failedConnection(), 503, 'ai_busy'],
+            [Http::response(['error' => ['status' => 'UNAUTHENTICATED']], 401), 503, 'ai_off'],
+        ];
+        foreach ($cases as [$answer, $status, $code]) {
+            Http::swap(new Factory);
+            Http::fake(['*' => $answer]);
+            $this->send('summary')->assertStatus($status)->assertJsonPath('code', $code);
+        }
+
+        Http::swap(new Factory);
+        Http::fake(['*' => Http::response($this->gemini(['overview' => 'Ada', 'points' => []]))]);
+        $this->travel(2)->minutes();
+        $this->send('summary')->assertOk()->assertJsonPath('left', 29);
+    }
+
+    public function test_refused_and_broken_answers_are_reported(): void
+    {
+        $this->as($this->user());
+        $cases = [
+            [['promptFeedback' => ['blockReason' => 'SAFETY']], 422, 'ai_blocked'],
+            [$this->gemini('', 'PROHIBITED_CONTENT'), 422, 'ai_blocked'],
+            [$this->gemini('{"overview": "terpot', 'MAX_TOKENS'), 502, 'ai_incomplete'],
+            [$this->gemini('bukan json'), 502, 'ai_incomplete'],
+        ];
+        foreach ($cases as [$answer, $status, $code]) {
+            Http::swap(new Factory);
+            Http::fake(['*' => Http::response($answer)]);
+            $this->send('summary')->assertStatus($status)->assertJsonPath('code', $code);
+        }
+    }
+
+    public function test_nothing_from_the_pages_reaches_the_log(): void
+    {
+        $log = Log::spy();
+        Http::fake(['*' => Http::response(['error' => ['status' => 'INVALID_ARGUMENT', 'message' => 'isi rahasia']], 400)]);
+
+        $this->as($this->user());
+        $this->send('summary', [['text' => 'isi rahasia']])->assertStatus(503);
+
+        $log->shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context) => ! str_contains($message.json_encode($context), 'rahasia') && ! str_contains(json_encode($context), 'kunci-uji'));
+    }
+
+    public function test_everyone_has_their_own_daily_share(): void
+    {
+        config(['collab.ai.daily_per_user' => 2]);
+        Http::fake(['*' => Http::response($this->gemini(['cards' => []]))]);
+        $this->as($this->user());
+
+        $this->send('cards')->assertOk()->assertJsonPath('left', 1);
+        $this->send('cards')->assertOk()->assertJsonPath('left', 0);
+        $this->send('cards')->assertTooManyRequests()->assertJsonPath('code', 'ai_daily');
+        Http::assertSentCount(2);
+
+        $this->as($this->user());
+        $this->send('cards')->assertOk();
+        $this->travel(1)->days();
+        $this->send('cards')->assertOk()->assertJsonPath('left', 1);
+    }
+
+    public function test_the_key_can_be_tried_from_the_terminal(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini(['overview' => 'Air mendidih pada 100 °C.', 'points' => []]))]);
+        $this->artisan('collab:tes-ai')->expectsOutputToContain('Air mendidih')->assertSuccessful();
+
+        Http::swap(new Factory);
+        Http::fake(['*' => Http::response(['error' => ['status' => 'UNAUTHENTICATED']], 401)]);
+        $this->artisan('collab:tes-ai')->expectsOutputToContain('Google Gemini menolak kuncinya')->assertFailed();
+
+        $this->aiKeys(gemini: 'kunci-uji', groq: 'kunci-groq');
+        Http::swap(new Factory);
+        Http::fake(['*groq*' => Http::response(['error' => ['message' => 'Limit reached']], 429)]);
+        $this->artisan('collab:tes-ai groq')->expectsOutputToContain('Groq: AI sedang ramai')->assertSuccessful();
+        Http::assertSentCount(1);
+
+        $this->aiKeys();
+        $this->artisan('collab:tes-ai')->expectsOutputToContain('masih kosong')->assertFailed();
+    }
+
+    public function test_bad_requests_never_reach_google(): void
+    {
+        Http::fake();
+        $this->send('summary')->assertUnauthorized();
+
+        $this->as($this->user());
+        $this->send('summary', [])->assertUnprocessable();
+        $this->send('summary', [['text' => '']])->assertUnprocessable();
+        $this->send('summary', array_fill(0, 11, ['text' => 'x']))->assertUnprocessable();
+        // A real file: fakes report the type that belongs to their name.
+        $path = tempnam(sys_get_temp_dir(), 'ai');
+        file_put_contents($path, 'bukan gambar');
+        $this->send('summary', [['image' => new UploadedFile($path, 'x.jpg', 'image/jpeg', null, true)]])->assertUnprocessable();
+        unlink($path);
+        $this->travel(2)->minutes();
+        $this->send('summary', [['text' => 'x']], 'fr')->assertUnprocessable();
+
+        $this->aiKeys();
+        $this->send('summary')->assertStatus(503)->assertJsonPath('code', 'ai_off');
+        Http::assertNothingSent();
+    }
+}

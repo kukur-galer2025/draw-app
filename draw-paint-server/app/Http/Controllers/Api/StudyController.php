@@ -14,10 +14,15 @@ use Illuminate\Validation\ValidationException;
  * Study data: each member's own flashcards, exam dates and marked moments. Only synced between the
  * same user's devices. A device sends the version it merged with; if another device saved in the
  * meantime the answer is 409 with the current data, so nothing is overwritten.
+ *
+ * Cards with written text are kept apart in "typed": app 0.10 and older only know cards cut out of a page and would
+ * drop the others when saving. A request without "typed" leaves them as they are.
  */
 class StudyController extends Controller
 {
     public const MAX_CARDS = 5000;
+
+    public const MAX_CARD_TEXT = 2000;
 
     public const MAX_EXAMS = 12;
 
@@ -39,6 +44,7 @@ class StudyController extends Controller
         $data = $request->validate([
             'base_version' => ['required', 'integer', 'min:0'],
             'cards' => ['present', 'array', 'max:'.self::MAX_CARDS],
+            'typed' => ['sometimes', 'array', 'max:'.self::MAX_CARDS],
             'exams' => ['present', 'array', 'max:'.self::MAX_EXAMS],
             'exams.*.title' => ['required', 'string', 'max:40'],
             'exams.*.date' => ['required', 'date_format:Y-m-d'],
@@ -46,7 +52,8 @@ class StudyController extends Controller
         ]);
         $study = [
             // Checked by hand: wildcard rules on thousands of cards take seconds.
-            'cards' => array_map($this->card(...), array_values($request->input('cards'))),
+            'cards' => array_map(fn (mixed $c) => $this->card($c), array_values($request->input('cards'))),
+            'typed' => $request->has('typed') ? array_map(fn (mixed $c) => $this->card($c, written: true), array_values($request->input('typed'))) : null,
             'exams' => array_map(fn (array $e) => ['title' => $e['title'], 'date' => $e['date']], array_values($data['exams'])),
             'moments' => $this->moments($request->input('moments')),
         ];
@@ -56,6 +63,7 @@ class StudyController extends Controller
             if ((int) $member->study_version !== $data['base_version']) {
                 return [$member->study, (int) $member->study_version, true];
             }
+            $study['typed'] ??= $member->study['typed'] ?? [];
             $member->study = $study;
             $member->study_version = $data['base_version'] + 1;
             $member->save();
@@ -69,14 +77,16 @@ class StudyController extends Controller
     }
 
     /**
+     * @param  bool  $written  a side may be text instead of an area on its page
      * @return array<string, mixed>
      */
-    private function card(mixed $c): array
+    private function card(mixed $c, bool $written = false): array
     {
+        $isSide = fn (mixed $s) => $this->isSide($s) || ($written && $this->isText($s));
         $valid = is_array($c)
             && $this->isKey($c['id'] ?? null)
-            && $this->isSide($c['front'] ?? null)
-            && $this->isSide($c['back'] ?? null)
+            && $isSide($c['front'] ?? null)
+            && $isSide($c['back'] ?? null)
             && ! array_filter(['created', 'due', 'interval', 'ease', 'reps', 'lapses'], fn (string $k) => ! is_numeric($c[$k] ?? null) || $c[$k] < 0);
         if (! $valid) {
             throw ValidationException::withMessages(['cards' => 'Ada kartu hafalan yang isinya tidak lengkap.']);
@@ -108,12 +118,22 @@ class StudyController extends Controller
             && $s['r'] > $s['l'] && $s['b'] > $s['t'];
     }
 
+    private function isText(mixed $s): bool
+    {
+        return is_array($s) && $this->isKey($s['page'] ?? null)
+            && is_string($s['text'] ?? null) && $s['text'] !== '' && mb_strlen($s['text']) <= self::MAX_CARD_TEXT;
+    }
+
     /**
      * @param  array<string, mixed>  $s
-     * @return array{page: string, l: float, t: float, r: float, b: float}
+     * @return array{page: string, text: string}|array{page: string, l: float, t: float, r: float, b: float}
      */
     private function side(array $s): array
     {
+        if (isset($s['text'])) {
+            return ['page' => $s['page'], 'text' => (string) $s['text']];
+        }
+
         return ['page' => $s['page'], 'l' => (float) $s['l'], 't' => (float) $s['t'], 'r' => (float) $s['r'], 'b' => (float) $s['b']];
     }
 
@@ -138,12 +158,13 @@ class StudyController extends Controller
 
     /**
      * @param  array<string, mixed>|null  $study
-     * @return array{cards: array<int, mixed>, exams: array<int, mixed>, moments: object, version: int}
+     * @return array{cards: array<int, mixed>, typed: array<int, mixed>, exams: array<int, mixed>, moments: object, version: int}
      */
     private function payload(?array $study, int $version): array
     {
         return [
             'cards' => $study['cards'] ?? [],
+            'typed' => $study['typed'] ?? [],
             'exams' => $study['exams'] ?? [],
             // An empty map must stay an object in JSON.
             'moments' => (object) ($study['moments'] ?? []),

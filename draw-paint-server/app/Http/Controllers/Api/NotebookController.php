@@ -91,6 +91,8 @@ class NotebookController extends Controller
                 return (new NotebookResource($existing->load('owner')->loadCount(['members', 'pages'])))
                     ->response()->setStatusCode(200);
             }
+            // Uploaded again after being removed from the cloud: the one in the trash stays there, this is a new notebook.
+            $user->ownedNotebooks()->onlyTrashed()->where('client_ref', $data['client_ref'])->update(['client_ref' => null]);
         }
 
         abort_if(
@@ -210,6 +212,8 @@ class NotebookController extends Controller
             'folder' => ['present', 'nullable', 'string', 'max:120'],
             'tags' => ['present', 'array', 'max:30'],
             'tags.*' => ['string', 'max:40'],
+            // "rrggbb:PATTERN", or empty for the default. Older apps do not send it.
+            'cover' => ['sometimes', 'nullable', 'string', 'max:40'],
             'updated_at' => ['required', 'integer', 'min:0'],
         ]);
 
@@ -223,6 +227,7 @@ class NotebookController extends Controller
                 'favorite' => $data['favorite'],
                 'folder' => $data['folder'] ?? '',
                 'tags' => array_values(array_unique($data['tags'])),
+                'cover' => (string) (array_key_exists('cover', $data) ? $data['cover'] : ($current['cover'] ?? '')),
                 'updated_at' => $data['updated_at'],
             ];
             $member->save();
@@ -280,7 +285,7 @@ class NotebookController extends Controller
         Activity::log($notebook, $user, 'member.left');
         Realtime::notebook($notebook, 'member.removed', ['user_id' => $user->id], $user);
 
-        return response()->json(['message' => 'Anda keluar dari buku ini.']);
+        return response()->json(['message' => 'Kamu keluar dari buku ini.']);
     }
 
     public function transfer(Request $request, Notebook $notebook): NotebookResource
@@ -288,7 +293,7 @@ class NotebookController extends Controller
         Gate::authorize('manage', $notebook);
         $data = $request->validate(['user_id' => ['required', 'integer']]);
         $me = $request->user();
-        abort_if($data['user_id'] === $me->id, 422, 'Anda sudah pemiliknya.');
+        abort_if($data['user_id'] === $me->id, 422, 'Kamu sudah pemiliknya.');
         $target = $notebook->members()->where('user_id', $data['user_id'])->firstOrFail();
 
         DB::transaction(function () use ($notebook, $target, $me) {

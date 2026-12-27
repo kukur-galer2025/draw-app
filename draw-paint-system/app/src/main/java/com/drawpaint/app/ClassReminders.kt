@@ -19,9 +19,10 @@ import com.drawpaint.app.data.Exams
 import com.drawpaint.app.data.NotebookStore
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
+import android.app.Notification
 
 /**
- * Pengingat jadwal kuliah: satu alarm per buku untuk jadwal terdekatnya. Saat alarm berbunyi, notifikasi muncul
+ * Pengingat jadwal mingguan dan tanggal penting: satu alarm per buku untuk jadwal terdekatnya. Saat alarm berbunyi, notifikasi muncul
  * (ketuk = buka bukunya) dan alarm berikutnya dipasang. Dipasang ulang saat aplikasi dibuka, perangkat dinyalakan,
  * aplikasi diperbarui, dan jam/zona waktu berubah.
  */
@@ -52,7 +53,7 @@ object ClassReminders {
         }
         (before - scheduled).forEach { cancel(app, it) }
         prefs.edit().putStringSet(KEY_IDS, scheduled).apply()
-        // Ujian: satu alarm untuk pengingat terdekat dari semua buku.
+        // Tanggal penting: satu alarm untuk pengingat terdekat dari semua buku.
         val exam = Exams.nextReminder(books.flatMap { it.exams }, now)
         if (exam != null) setAlarm(app, examIntent(app), exam.toInstant().toEpochMilli())
         else app.getSystemService(AlarmManager::class.java)?.cancel(examIntent(app))
@@ -96,13 +97,12 @@ object ClassReminders {
         val nb = runCatching { NotebookStore(ArtworkStore(context)).load(notebookId) }.getOrNull() ?: return
         val slot = ClassSchedule.due(nb.schedule, ZonedDateTime.now()) ?: return
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Jadwal kuliah"), NotificationManager.IMPORTANCE_HIGH)
-                .apply { description = tr("Pengingat sebelum kuliah dimulai, langsung membuka bukunya") })
-        }
+        // Dibuat ulang tiap kali supaya namanya mengikuti bahasa aplikasi; pilihan pengguna untuk salurannya tidak berubah.
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Jadwal mingguan"), NotificationManager.IMPORTANCE_HIGH)
+            .apply { description = tr("Pengingat sebelum jadwalnya mulai, langsung membuka bukunya") })
         // Buku terkunci: nama bukunya tetap terlihat (dipilih sendiri oleh pengguna), isinya tidak.
         val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(nb.name)
             .setContentText(ClassSchedule.message(slot) + tr(" · ketuk untuk membuka catatan"))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -113,7 +113,7 @@ object ClassReminders {
         show(context, nb.id.hashCode(), n)
     }
 
-    private fun show(context: Context, id: Int, n: android.app.Notification): Boolean {
+    private fun show(context: Context, id: Int, n: Notification): Boolean {
         // Android 13+: tanpa izin notifikasi, pengingat tidak bisa tampil.
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -126,7 +126,7 @@ object ClassReminders {
     }
 
     /**
-     * Tampilkan pengingat ujian H-7/H-1 hari ini yang belum pernah tampil. Dipanggil setiap alarm dan setelah
+     * Tampilkan pengingat tanggal penting H-7/H-1 hari ini yang belum pernah tampil. Dipanggil setiap alarm dan setelah
      * perangkat dinyalakan, jadi pengingat tidak hilang walau perangkat mati saat jamnya tiba.
      */
     @Synchronized
@@ -140,12 +140,10 @@ object ClassReminders {
             val key = "${now.toLocalDate()}|${nb.id}|${exam.title}|${exam.date}"
             if (key in shown) continue
             val nm = context.getSystemService(NotificationManager::class.java)
-            if (nm.getNotificationChannel(EXAM_CHANNEL) == null) {
-                nm.createNotificationChannel(NotificationChannel(EXAM_CHANNEL, tr("Pengingat ujian"), NotificationManager.IMPORTANCE_HIGH)
-                    .apply { description = tr("7 hari dan 1 hari sebelum ujian") })
-            }
+            nm.createNotificationChannel(NotificationChannel(EXAM_CHANNEL, tr("Tanggal penting"), NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = tr("Pengingat 7 hari dan 1 hari sebelumnya") })
             val n = NotificationCompat.Builder(context, EXAM_CHANNEL)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(nb.name)
                 .setContentText(Exams.countdown(exam, now.toLocalDate()) + tr(" · ketuk untuk membuka catatan"))
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)

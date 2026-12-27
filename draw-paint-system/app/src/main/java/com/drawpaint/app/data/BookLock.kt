@@ -23,13 +23,13 @@ object BookLock {
 
     /**
      * Minta pengguna membuka kunci. [onResult] (di thread utama): true = berhasil. Kalau kunci layar perangkat
-     * sudah dihapus, buku tetap bisa dibuka (tidak ada lagi yang bisa dipakai untuk memeriksa) dan [noLock] dipanggil.
+     * sudah dihapus, buku tetap bisa dibuka (tidak ada lagi yang bisa dipakai untuk memeriksa).
      */
-    fun authenticate(context: Context, title: String, noLock: () -> Unit = {}, onResult: (Boolean) -> Unit) {
-        if (!available(context)) { noLock(); onResult(true); return }
+    fun authenticate(context: Context, title: String, note: String = tr("Buku ini dikunci. Buka dengan sidik jari, wajah, atau kunci layar."), onResult: (Boolean) -> Unit) {
+        if (!available(context)) { onResult(true); return }
         val builder = BiometricPrompt.Builder(context)
             .setTitle(title)
-            .setSubtitle(tr("Buku ini dikunci. Buka dengan sidik jari, wajah, atau kunci layar."))
+            .setSubtitle(note)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             builder.setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL)
         } else {

@@ -8,25 +8,24 @@ import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 
-/** Ujian satu mata kuliah: [title] (UTS, UAS, Kuis…) pada tanggal [date]. */
+/** Tanggal penting sebuah buku: [title] (Tenggat, Ujian, Rapat…) pada [date]. */
 data class Exam(val title: String, val date: LocalDate)
 
-/** Hitung mundur ujian dan pengingat H-7 dan H-1. */
+/** Hitung mundur tanggal penting dan pengingat H-7 dan H-1. */
 object Exams {
     const val MAX = 12
     const val MAX_TITLE = 40
-    /** Diingatkan sekian hari sebelum ujian, jam [REMIND_HOUR]. */
+    /** Diingatkan sekian hari sebelumnya, jam [REMIND_HOUR]. */
     val REMIND_DAYS = listOf(7L, 1L)
     const val REMIND_HOUR = 8
 
     fun daysLeft(e: Exam, today: LocalDate): Long = ChronoUnit.DAYS.between(today, e.date)
 
-    /** Ujian yang belum lewat (termasuk hari ini), terdekat dulu. */
+    /** Tanggal yang belum lewat (termasuk hari ini), terdekat dulu. */
     fun upcoming(all: List<Exam>, today: LocalDate): List<Exam> = all.filter { !it.date.isBefore(today) }.sortedBy { it.date }
 
-    /** "UTS 12 hari lagi", "UTS besok", "UTS hari ini". */
+    /** "Rapat 12 hari lagi", "Rapat besok", "Rapat hari ini". */
     fun countdown(e: Exam, today: LocalDate): String = when (val d = daysLeft(e, today)) {
         0L -> tr("%1\$s hari ini", e.title)
         1L -> tr("%1\$s besok", e.title)
@@ -34,15 +33,15 @@ object Exams {
     }
 
     fun formatDate(d: LocalDate): String =
-        d.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", com.drawpaint.app.I18n.locale))
+        d.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", I18n.locale))
 
-    /** Pengingat berikutnya setelah [now] dari semua ujian; null = tidak ada. */
+    /** Pengingat berikutnya setelah [now] dari semua tanggal; null = tidak ada. */
     fun nextReminder(all: List<Exam>, now: ZonedDateTime): ZonedDateTime? =
         all.flatMap { e -> REMIND_DAYS.map { e.date.minusDays(it).atTime(REMIND_HOUR, 0).atZone(now.zone) } }
             .filter { it.isAfter(now) }.minOrNull()
 
     /**
-     * Pengingat hari ini yang jamnya sudah tiba: (ujian, sisa hari). Alarm yang telat (perangkat mati saat jam
+     * Pengingat hari ini yang jamnya sudah tiba: (tanggal, sisa hari). Alarm yang telat (perangkat mati saat jam
      * [REMIND_HOUR]) tetap tampil sampai hari itu berakhir.
      */
     fun due(all: List<Exam>, now: ZonedDateTime): List<Pair<Exam, Long>> {

@@ -2,7 +2,9 @@ package com.drawpaint.app.data.cloud
 
 import com.drawpaint.app.data.PageTemplates
 import com.drawpaint.app.data.PaperSpec
+import com.drawpaint.app.data.text
 import java.io.File
+import java.io.IOException
 
 /** Sinkron template kertas buatan sendiri antar perangkat pengguna yang sama. Template tidak pernah berubah, hanya dibuat atau dihapus. */
 object TemplateSync {
@@ -28,7 +30,7 @@ object TemplateSync {
                 val tmp = File.createTempFile("tpl", ".img")
                 try {
                     api.download("$PATH/$id/image", tmp)
-                    templates.import(id, o.optString("name"), PaperSpec.fromJson(o.optJSONObject("paper")), o.optLong("created_at"), tmp)
+                    templates.import(id, o.text("name"), PaperSpec.fromJson(o.optJSONObject("paper")), o.optLong("created_at"), tmp)
                 } finally { tmp.delete() }
             }.onFailure { failed++ }
         }
@@ -38,7 +40,7 @@ object TemplateSync {
                 api.uploadTemplate(PATH, t.id, t.name, t.paper.toJson(), t.createdAt, templates.imageFile(t.id))
             } catch (e: ApiException) {
                 if (e.status == 410) templates.remove(t.id) else failed++
-            } catch (e: java.io.IOException) {
+            } catch (e: IOException) {
                 failed++
             }
         }

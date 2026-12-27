@@ -8,10 +8,17 @@ import com.drawpaint.app.data.Grade
 import com.drawpaint.app.data.cloud.StudyData
 import com.drawpaint.app.data.cloud.StudyFiles
 import com.drawpaint.app.data.cloud.StudySync
+import com.drawpaint.app.data.cloud.CloudApi
+import com.drawpaint.app.data.cloud.CloudLink
+import com.drawpaint.app.data.cloud.CloudRole
+import com.drawpaint.app.data.cloud.CloudUser
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.net.InetSocketAddress
 import java.time.LocalDate
 
 /** Penyimpanan data belajar di memori, untuk dua "perangkat" di satu tes. */
@@ -68,6 +75,59 @@ class StudySyncTest {
         assertEquals(listOf(a2, b), Flashcards.commit(f, listOf(a), listOf(a2)))
         assertEquals(listOf(a2, b), Flashcards.load(f))
         f.delete()
+    }
+
+    @Test fun writtenCardsTravelApartFromTheOthers() {
+        val typed = Flashcards.write(listOf(Triple("p", "Tanya", "Jawab"))).single()
+        val o = org.json.JSONObject(StudyData(listOf(a, typed)).toJson().toString())
+        // Aplikasi 0.10 hanya membaca "cards"; kartu yang tidak dikenalnya tidak boleh ada di sana.
+        assertEquals("a", o.getJSONArray("cards").getJSONObject(0).getString("id")); assertEquals(1, o.getJSONArray("cards").length())
+        assertEquals(listOf(a, typed), StudyData.fromJson(o).cards)
+    }
+
+    @Test fun correctingOnOneDeviceAndReviewingOnTheOtherKeepsBoth() {
+        val typed = Flashcards.write(listOf(Triple("p", "Tanya", "Jwab"))).single()
+        val fixed = typed.copy(back = CardSide.written("p", "Jawab"))
+        val reviewed = Flashcards.review(typed, Grade.GOOD, typed.created + 1_000)
+        val both = reviewed.copy(back = fixed.back)
+        assertEquals(listOf(both), StudySync.mergeCards(listOf(typed), listOf(fixed), listOf(reviewed)))
+        assertEquals(listOf(both), StudySync.mergeCards(listOf(typed), listOf(reviewed), listOf(fixed)))
+    }
+
+    @Test fun anOldServerDoesNotEraseWrittenCards() = runBlocking {
+        val typed = Flashcards.write(listOf(Triple("lokal", "Tanya", "Jawab"))).single()
+        val link = CloudLink("nb", CloudRole.OWNER).also { it.pages["lokal"] = "p" }
+        val here = MemoryStudy(StudyData(listOf(testCard("a", "lokal"), typed)))
+        var version = 0L; var stored = "[]"; var sent = 0; var knows = false; var written = "[]"
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { x ->
+            val body = x.requestBody.readBytes().decodeToString()
+            if (x.requestMethod == "PUT") {
+                val o = org.json.JSONObject(body)
+                sent++; version++; stored = o.getJSONArray("cards").toString()
+                if (knows) written = o.getJSONArray("typed").toString()
+            }
+            val answer = """{"version":$version,"cards":$stored,"exams":[],"moments":{}${if (knows) ""","typed":$written""" else ""}}""".toByteArray()
+            x.responseHeaders.add("Content-Type", "application/json"); x.sendResponseHeaders(200, answer.size.toLong()); x.responseBody.use { it.write(answer) }
+        }
+        server.start()
+        try {
+            val api = CloudApi(MemoryAccount("http://127.0.0.1:${server.address.port}").also { it.signIn("t", CloudUser(1, "R", "r@test.local", "#000000")) })
+            repeat(3) { StudySync.sync(api, link, here, version) }
+            assertEquals(setOf("a", typed.id), here.data.cards.map { it.id }.toSet())
+            // Kartu dari perangkat lain datang lewat server lama: kartu ketikan di sini tetap ada.
+            stored = Flashcards.toJson(listOf(testCard("a", "p"), testCard("b", "p"))); version++
+            StudySync.sync(api, link, here, version)
+            assertEquals(setOf("a", "b", typed.id), here.data.cards.map { it.id }.toSet())
+            // Sesudah servernya diperbarui, kartunya terkirim, lalu tidak ada lagi yang perlu dikirim.
+            knows = true
+            StudySync.sync(api, link, here, version)
+            assertTrue(written.contains("Tanya"))
+            val before = sent
+            StudySync.sync(api, link, here, version)
+            assertEquals(before, sent)
+            assertEquals(3, here.data.cards.size)
+        } finally { server.stop(0) }
     }
 
     @Test fun dataSurvivesJson() {

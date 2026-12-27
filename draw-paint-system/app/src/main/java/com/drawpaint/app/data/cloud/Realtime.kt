@@ -1,5 +1,6 @@
 package com.drawpaint.app.data.cloud
 
+import com.drawpaint.app.data.text
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,7 +21,7 @@ data class RealtimeConfig(val key: String, val host: String, val port: Int, val 
     val url get() = "${if (scheme == "https") "wss" else "ws"}://$host:$port/app/$key?protocol=7&client=drawpaint-android&version=1.0"
 
     companion object {
-        fun from(o: JSONObject) = RealtimeConfig(o.getString("key"), o.getString("host"), o.optInt("port", 443), o.optString("scheme", "https"))
+        fun from(o: JSONObject) = RealtimeConfig(o.getString("key"), o.getString("host"), o.optInt("port", 443), o.text("scheme", "https"))
     }
 }
 
@@ -100,7 +101,7 @@ class RealtimeClient(
 
     private fun handle(text: String) {
         val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
-        val event = msg.optString("event")
+        val event = msg.text("event")
         // Pusher mengirim data sebagai string JSON.
         val data = msg.opt("data").let { d ->
             when (d) {
@@ -111,7 +112,7 @@ class RealtimeClient(
         }
         when (event) {
             "pusher:connection_established" -> {
-                val sid = data?.optString("socket_id") ?: return
+                val sid = data?.text("socket_id") ?: return
                 attempt = 0
                 _socketId.value = sid
                 _connected.value = true
@@ -121,7 +122,7 @@ class RealtimeClient(
             "pusher:ping" -> send(JSONObject().put("event", "pusher:pong").put("data", JSONObject()))
             "pusher:error" -> Unit
             else -> {
-                val channel = msg.optString("channel")
+                val channel = msg.text("channel")
                 handlers[channel]?.onEvent(event, data)
             }
         }
@@ -146,7 +147,7 @@ class RealtimeClient(
                 return
             }
             data.put("auth", auth.getString("auth"))
-            auth.optString("channel_data").takeIf { it.isNotEmpty() }?.let { data.put("channel_data", it) }
+            auth.text("channel_data").takeIf { it.isNotEmpty() }?.let { data.put("channel_data", it) }
         }
         if (_socketId.value == socketId) send(JSONObject().put("event", "pusher:subscribe").put("data", data))
     }

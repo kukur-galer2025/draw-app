@@ -2,12 +2,20 @@ package com.drawpaint.app.data
 
 import com.drawpaint.app.tr
 import android.content.Context
+import com.drawpaint.app.engine.BrushPresets
 import com.drawpaint.app.engine.BrushSettings
 import com.drawpaint.app.engine.PenButtonAction
+import com.drawpaint.app.engine.InputMode
+import com.drawpaint.app.engine.PalmGuard
 import com.drawpaint.app.engine.PressureProfile
+import com.drawpaint.app.engine.Smoothing
 import com.drawpaint.app.engine.StabilizerMode
 import org.json.JSONArray
 import org.json.JSONObject
+import com.drawpaint.app.data.cloud.TabPrefs
+import com.drawpaint.app.engine.PageFlow
+import com.drawpaint.app.engine.ShapeKind
+import com.drawpaint.app.engine.ShapeSpec
 
 /** UX-04: workspace tersimpan (alat di toolbar, brush, stabilizer). */
 data class Workspace(
@@ -19,17 +27,44 @@ data class Workspace(
     val quickShape: Boolean,
 )
 
+/** Halaman terakhir sebuah buku dan kapan dibuka. [index] dipakai kalau halamannya sudah tidak ada. */
+data class LastPage(val pageId: String, val index: Int, val at: Long) {
+    fun indexIn(nb: Notebook): Int = nb.pages.indexOf(pageId).takeIf { it >= 0 } ?: index.coerceIn(0, maxOf(0, nb.pages.lastIndex))
+
+    companion object {
+        /** Buku untuk "Lanjut": yang terakhir dibuka di perangkat ini, atau yang terakhir berubah kalau belum pernah ada. */
+        fun latest(books: List<Notebook>, pages: Map<String, LastPage>): Notebook? =
+            books.filter { it.id in pages }.maxByOrNull { pages.getValue(it.id).at } ?: books.maxByOrNull { it.updatedAt }
+    }
+}
+
 /** Pengaturan aplikasi di SharedPreferences. */
-class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
+class AppSettings(context: Context) : TabPrefs {
     private val prefs = context.getSharedPreferences("draw_paint", Context.MODE_PRIVATE)
 
-    var fingerDraws: Boolean
-        // Belum diatur: jari boleh menulis sampai pen pertama kali dipakai, supaya HP tanpa pen langsung bisa mencatat.
-        get() = prefs.getBoolean("finger_draws", !penSeen)
-        set(v) { if (v != fingerDraws) prefs.edit().putBoolean("finger_draws", v).apply() }
+    /** Siapa yang menulis di kanvas. Sebelum 0.11 hanya ada sakelar "jari ikut menggambar"; pilihan lamanya tetap berlaku. */
+    var inputMode: InputMode
+        get() = InputMode.entries.firstOrNull { it.name == prefs.getString("input_mode", null) } ?: when {
+            !prefs.contains("finger_draws") -> InputMode.AUTO
+            prefs.getBoolean("finger_draws", false) -> InputMode.PEN_FINGER
+            else -> InputMode.PEN_NAVIGATE
+        }
+        set(v) = prefs.edit().putString("input_mode", v.name).apply()
 
-    /** Pengguna sudah memilih sendiri apakah jari menggambar. */
-    val fingerDrawsChosen get() = prefs.contains("finger_draws")
+    /** Kepekaan penolakan telapak. */
+    var palmGuard: PalmGuard
+        get() = PalmGuard.entries.firstOrNull { it.name == prefs.getString("palm_guard", null) } ?: PalmGuard.NORMAL
+        set(v) = prefs.edit().putString("palm_guard", v.name).apply()
+
+    /** Siapa yang setuju halamannya dikirim ke layanan AI mana (NoteAi.Offer.consent); kosong = belum. */
+    var aiConsent: String
+        get() = prefs.getString("ai_consent", "").orEmpty()
+        set(v) = prefs.edit().putString("ai_consent", v).apply()
+
+    /** Lingkaran ujung pena saat pen melayang. */
+    var hoverCursor: Boolean
+        get() = prefs.getBoolean("hover_cursor", true)
+        set(v) = prefs.edit().putBoolean("hover_cursor", v).apply()
 
     /** Pen pernah dipakai di perangkat ini. */
     var penSeen: Boolean
@@ -40,6 +75,16 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
     var theme: String
         get() = prefs.getString("theme", null) ?: "SYSTEM"
         set(v) = prefs.edit().putString("theme", v).apply()
+
+    /** Warna aksen aplikasi (nama ui.AccentChoice). */
+    var accent: String
+        get() = prefs.getString("accent", null) ?: "INDIGO"
+        set(v) = prefs.edit().putString("accent", v).apply()
+
+    /** Getaran ringan saat memilih sesuatu. */
+    var haptics: Boolean
+        get() = prefs.getBoolean("haptics", true)
+        set(v) = prefs.edit().putBoolean("haptics", v).apply()
 
     var prediction: Boolean
         get() = prefs.getBoolean("prediction", true)
@@ -76,9 +121,10 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
 
     // ---------------------------------------------------------------- profil tekanan (IN-05)
 
+    /** Pilihan bawaan, lalu hasil kalibrasi pengguna. */
     var pressureProfiles: List<PressureProfile>
         get() {
-            val s = prefs.getString("pressure_profiles", null) ?: return listOf(PressureProfile.Default)
+            val s = prefs.getString("pressure_profiles", null) ?: return PressureProfile.presets
             val list = runCatching {
                 val a = JSONArray(s)
                 (0 until a.length()).map { i ->
@@ -87,11 +133,11 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
                         o.getDouble("min").toFloat(), o.getDouble("max").toFloat(), o.optDouble("gamma", 1.0).toFloat())
                 }
             }.getOrDefault(emptyList())
-            return if (list.none { it.id == PressureProfile.Default.id }) listOf(PressureProfile.Default) + list else list
+            return PressureProfile.presets + list.filter { p -> PressureProfile.presets.none { it.id == p.id } }
         }
         set(v) {
             val a = JSONArray()
-            v.forEach { p ->
+            v.filter { p -> PressureProfile.presets.none { it.id == p.id } }.forEach { p ->
                 a.put(JSONObject().put("id", p.id).put("name", p.name).put("min", p.min.toDouble())
                     .put("max", p.max.toDouble()).put("gamma", p.gamma.toDouble()))
             }
@@ -102,26 +148,81 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
         get() = prefs.getString("active_profile", PressureProfile.Default.id) ?: PressureProfile.Default.id
         set(v) = prefs.edit().putString("active_profile", v).apply()
 
-    fun activeProfile(): PressureProfile =
-        pressureProfiles.firstOrNull { it.id == activeProfileId } ?: PressureProfile.Default
+    /** Pena (deskriptor InputDevice) yang selalu mengirim tekanan yang sama. */
+    var fixedPens: Set<String>
+        get() = prefs.getStringSet("fixed_pens", null)?.toSet().orEmpty()
+        set(v) = prefs.edit().putStringSet("fixed_pens", v).apply()
+
+    /** Huruf ([com.drawpaint.app.engine.TextArt.fonts]), ukuran (pt), dan warna teks ketikan berikutnya. */
+    /** Gaya bentuk di buku catatan; tebal garisnya dalam milimeter, warna [QuickPen.PAPER_INK] mengikuti kertas. */
+    var shapeStyle: ShapeSpec
+        get() = prefs.getString("shape_style", null)?.let { runCatching { ObjectCodec.shape(JSONObject(it)) }.getOrNull() }
+            ?: ShapeSpec(ShapeKind.RECT, QuickPen.PAPER_INK, 0.5f)
+        set(v) = prefs.edit().putString("shape_style", ObjectCodec.shape(v).toString()).apply()
+    /** Format ekspor terakhir, untuk buku dan untuk sketsa. */
+    fun exportFormat(book: Boolean): String? = prefs.getString(if (book) "export_book" else "export_sketch", null)
+    fun setExportFormat(book: Boolean, v: String) = prefs.edit().putString(if (book) "export_book" else "export_sketch", v).apply()
+    var straightMarker: Boolean
+        get() = prefs.getBoolean("straight_marker", false)
+        set(v) = prefs.edit().putBoolean("straight_marker", v).apply()
+    var textFont: String
+        get() = prefs.getString("text_font", null).orEmpty()
+        set(v) = prefs.edit().putString("text_font", v).apply()
+    var textSize: Float
+        get() = prefs.getFloat("text_size", 14f)
+        set(v) = prefs.edit().putFloat("text_size", v).apply()
+    var textColor: Int
+        get() = prefs.getInt("text_color", QuickPen.PAPER_INK)
+        set(v) = prefs.edit().putInt("text_color", v).apply()
+
+    /** Jenis pena dan pensil yang terakhir dipakai di buku catatan. */
+    var penType: String
+        get() = prefs.getString("pen_type", null) ?: BrushPresets.notePen.id
+        set(v) = prefs.edit().putString("pen_type", v).apply()
+    var pencilType: String
+        get() = prefs.getString("pencil_type", null) ?: BrushPresets.notePencil.id
+        set(v) = prefs.edit().putString("pencil_type", v).apply()
+
+    var smoothing: Smoothing
+        get() = Smoothing.entries.firstOrNull { it.name == prefs.getString("smoothing", null) } ?: Smoothing.LOW
+        set(v) = prefs.edit().putString("smoothing", v.name).apply()
 
     // ---------------------------------------------------------------- input & gestur (IN-06, IN-07, UX-02)
 
     var penButton: PenButtonAction
-        get() = runCatching { PenButtonAction.valueOf(prefs.getString("pen_button", "EYEDROPPER")!!) }.getOrDefault(PenButtonAction.EYEDROPPER)
+        get() = PenButtonAction.entries.firstOrNull { it.name == prefs.getString("pen_button", null) } ?: PenButtonAction.ERASER
         set(v) = prefs.edit().putString("pen_button", v.name).apply()
+    var penButton2: PenButtonAction
+        get() = PenButtonAction.entries.firstOrNull { it.name == prefs.getString("pen_button2", null) } ?: PenButtonAction.SELECT
+        set(v) = prefs.edit().putString("pen_button2", v.name).apply()
+    /** Tombol keyboard yang dikirim pena Bluetooth -> tombol pena (1 atau 2), hasil "ajari tombol". */
+    var penKeys: Map<Int, Int>
+        get() = runCatching {
+            val o = JSONObject(prefs.getString("pen_keys", null) ?: "{}")
+            o.keys().asSequence().associate { it.toInt() to o.getInt(it) }
+        }.getOrDefault(emptyMap())
+        set(v) = prefs.edit().putString("pen_keys", JSONObject(v.mapKeys { it.key.toString() }).toString()).apply()
     var gestureUndo: Boolean
         get() = prefs.getBoolean("g_undo", true)
         set(v) = prefs.edit().putBoolean("g_undo", v).apply()
     var gestureRedo: Boolean
         get() = prefs.getBoolean("g_redo", true)
         set(v) = prefs.edit().putBoolean("g_redo", v).apply()
+    /** Mati dari awal: telapak yang menempel diam setengah detik tidak boleh mengganti warna pena. */
     var longPressPick: Boolean
-        get() = prefs.getBoolean("g_pick", true)
-        set(v) = prefs.edit().putBoolean("g_pick", v).apply()
+        get() = prefs.getBoolean("g_hold_pick", false)
+        set(v) = prefs.edit().putBoolean("g_hold_pick", v).apply()
     var rotateCanvas: Boolean
         get() = prefs.getBoolean("g_rotate", true)
         set(v) = prefs.edit().putBoolean("g_rotate", v).apply()
+    /** Cara berpindah halaman di buku. */
+    var pageFlow: PageFlow
+        get() = runCatching { PageFlow.valueOf(prefs.getString("page_flow", "DOWN")!!) }.getOrDefault(PageFlow.DOWN)
+        set(v) = prefs.edit().putString("page_flow", v.name).apply()
+    /** Ketuk dua kali dengan jari untuk memperbesar dan kembali. */
+    var doubleTapZoom: Boolean
+        get() = prefs.getBoolean("g_double_tap", true)
+        set(v) = prefs.edit().putBoolean("g_double_tap", v).apply()
     var stabilizerMode: StabilizerMode
         get() = runCatching { StabilizerMode.valueOf(prefs.getString("stab_mode", "OFF")!!) }.getOrDefault(StabilizerMode.OFF)
         set(v) = prefs.edit().putString("stab_mode", v.name).apply()
@@ -135,42 +236,104 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
         get() = prefs.getBoolean("quick_shape", true)
         set(v) = prefs.edit().putBoolean("quick_shape", v).apply()
 
+    /** Benda yang digeser menempel rata ke benda lain. */
+    var alignThings: Boolean
+        get() = prefs.getBoolean("g_align", true)
+        set(v) = prefs.edit().putBoolean("g_align", v).apply()
+
+    /** Coret bolak-balik di atas tulisan untuk menghapusnya. */
+    var scribbleErase: Boolean
+        get() = prefs.getBoolean("g_scribble", true)
+        set(v) = prefs.edit().putBoolean("g_scribble", v).apply()
+    /** Lingkari tulisan, lalu ketuk di dalamnya untuk memilihnya. */
+    var loopSelect: Boolean
+        get() = prefs.getBoolean("g_loop", true)
+        set(v) = prefs.edit().putBoolean("g_loop", v).apply()
+
+    // ---------------------------------------------------------------- penghapus di buku catatan
+
+    var eraseTarget: EraseTarget
+        get() = EraseTarget.entries.firstOrNull { it.name == prefs.getString("erase_target", null) } ?: EraseTarget.INK
+        set(v) = prefs.edit().putString("erase_target", v.name).apply()
+    var erasePartial: Boolean
+        get() = prefs.getBoolean("erase_partial", false)
+        set(v) = prefs.edit().putBoolean("erase_partial", v).apply()
+    /** Alat kembali ke pen setelah satu usapan penghapus. */
+    var eraseOnce: Boolean
+        get() = prefs.getBoolean("erase_once", false)
+        set(v) = prefs.edit().putBoolean("erase_once", v).apply()
+
+    /** Petunjuk singkat [id] masih perlu ditampilkan? Hanya beberapa kali pertama, supaya tidak mengganggu yang sudah terbiasa. */
+    fun hint(id: String, times: Int = 3): Boolean {
+        val shown = prefs.getInt("hint_$id", 0)
+        if (shown < times) prefs.edit().putInt("hint_$id", shown + 1).apply()
+        return shown < times
+    }
+
     // ---------------------------------------------------------------- tampilan (UX-01, UX-03)
 
     var leftHanded: Boolean
         get() = prefs.getBoolean("left_handed", false)
         set(v) = prefs.edit().putBoolean("left_handed", v).apply()
 
-    var toolbar: List<String>
-        get() = prefs.getString("toolbar", null)?.split(",")?.filter { it.isNotBlank() } ?: DEFAULT_TOOLBAR
-        set(v) = prefs.edit().putString("toolbar", v.joinToString(",")).apply()
+    private fun ids(key: String) = prefs.getString(key, null)?.split(",")?.filter { it.isNotBlank() }
+    /** Susunan awal tidak disimpan, supaya pengguna yang tidak pernah mengubahnya ikut susunan versi berikutnya. */
+    private fun saveTools(key: String, old: String, v: List<String>, note: Boolean) =
+        prefs.edit().remove(old).apply { if (v == Tools.default(note)) remove(key) else putString(key, v.joinToString(",")) }.apply()
 
-    /** NT: toolbar mode catatan. */
-    var noteToolbar: List<String>
-        get() {
-            val saved = prefs.getString("note_toolbar", null)?.split(",")?.filter { it.isNotBlank() } ?: return DEFAULT_NOTE_TOOLBAR
-            // Toolbar yang sudah diatur sebelum ada fitur baru: tombolnya ditambahkan sekali (kalau dihapus lagi, tidak kembali).
-            var list = saved
-            list = addOnce(list, "comments", before = "settings")
-            list = addOnce(list, "stickers", after = "image")
-            list = addOnce(list, "tape", after = "stickers")
-            list = addOnce(list, "cards", after = "tape")
-            list = addOnce(list, "split", after = "zoombox")
-            return list
-        }
-        set(v) = prefs.edit().putString("note_toolbar", v.joinToString(",")).apply()
+    /** Alat di bar alat saat menulis di buku, urut. */
+    var noteTools: List<String>
+        get() = ids("note_tools") ?: Tools.fromOld(ids("note_toolbar"), note = true)
+        set(v) = saveTools("note_tools", "note_toolbar", v, note = true)
 
-    private fun addOnce(list: List<String>, id: String, before: String? = null, after: String? = null): List<String> {
-        val flag = "note_toolbar_$id"
-        if (prefs.getBoolean(flag, false)) return list
-        val out = if (id in list) list else list.toMutableList().apply {
-            val a = after?.let { indexOf(it) }?.takeIf { it >= 0 }?.plus(1)
-            val b = before?.let { indexOf(it) }?.takeIf { it >= 0 }
-            add(a ?: b ?: (indexOf("settings").takeIf { it >= 0 } ?: size), id)
-        }
-        prefs.edit().putString("note_toolbar", out.joinToString(",")).putBoolean(flag, true).apply()
-        return out
+    /** Alat di bar alat saat menggambar, urut. */
+    var drawTools: List<String>
+        get() = ids("draw_tools") ?: Tools.fromOld(ids("toolbar"), note = false)
+        set(v) = saveTools("draw_tools", "toolbar", v, note = false)
+
+    /** Tepi tempat bar alat menempel di tablet. */
+    var toolDock: Dock
+        get() = Dock.entries.firstOrNull { it.name == prefs.getString("tool_dock", null) } ?: Dock.TOP
+        set(v) = prefs.edit().putString("tool_dock", v.name).apply()
+
+    // ---------------------------------------------------------------- pilihan cepat pena
+
+    /** Tiga tebal garis pena [id] di buku catatan (mm). */
+    fun penWidths(id: String): PenWidths {
+        PenWidths.parse(prefs.getString("mm_$id", null))?.let { return it }
+        val defaults = QuickPen.widths(id)
+        // Sebelum 0.11 ukurannya disimpan dalam piksel halaman 200 dpi, satu untuk tiap pena.
+        val old = if (id == QuickPen.ERASER) 0f else prefs.getFloat("size_$id", 0f)
+        return if (old <= 0f) PenWidths(defaults, 1) else PenWidths.adopt(defaults, old * 25.4f / 200f)
     }
+    fun setPenWidths(id: String, w: PenWidths) = prefs.edit().putString("mm_$id", w.toString()).apply()
+
+    /** Pengaruh tekanan dan kepekatan pena [id] yang diubah pengguna. */
+    fun penTweak(id: String): PenTweak = PenTweak.parse(prefs.getString("tweak_$id", null))
+    fun setPenTweak(id: String, t: PenTweak) = prefs.edit().apply { if (t == PenTweak()) remove("tweak_$id") else putString("tweak_$id", t.toString()) }.apply()
+
+    private fun colors(key: String, default: List<Int>) = prefs.getString(key, null)?.let { s ->
+        runCatching { JSONArray(s).let { a -> (0 until a.length()).map { a.getInt(it) } } }.getOrNull()
+    }?.takeIf { it.isNotEmpty() } ?: default
+
+    /** Warna tinta di bar alat; [QuickPen.PAPER_INK] mengikuti kertas. */
+    var quickInks: List<Int>
+        get() = colors("quick_inks", QuickPen.INKS)
+        set(v) = prefs.edit().putString("quick_inks", JSONArray(v).toString()).apply()
+    var quickHighlights: List<Int>
+        get() = colors("quick_highlights", BrushPresets.highlightColors)
+        set(v) = prefs.edit().putString("quick_highlights", JSONArray(v).toString()).apply()
+
+    /** Pena favorit, urut. */
+    var favPens: List<FavPen>
+        get() = prefs.getString("fav_pens", null)?.let { s ->
+            runCatching { JSONArray(s).let { a -> (0 until a.length()).map { a.getJSONObject(it).let { o -> FavPen(o.getString("b"), o.getDouble("mm").toFloat(), o.getInt("c")) } } } }.getOrNull()
+        } ?: emptyList()
+        set(v) = prefs.edit().putString("fav_pens", JSONArray().apply { v.forEach { put(JSONObject().put("b", it.brushId).put("mm", it.mm.toDouble()).put("c", it.color)) } }.toString()).apply()
+
+    var laserColor: Int
+        get() = prefs.getInt("laser_color", 0xFFFF3B30.toInt())
+        set(v) = prefs.edit().putInt("laser_color", v).apply()
 
     /** Buku catatan yang sedang dibuka dan halamannya (pemulihan setelah crash). */
     var openNotebookId: String?
@@ -196,10 +359,38 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
         get() = prefs.getString("quick_note", null)
         set(v) = prefs.edit().putString("quick_note", v).apply()
 
-    /** Tab rak yang terakhir dibuka: true = Catatan, false = Karya. */
-    var shelfNotes: Boolean
-        get() = prefs.getBoolean("shelf_notes", true)
-        set(v) = prefs.edit().putBoolean("shelf_notes", v).apply()
+    // ---------------------------------------------------------------- rak
+
+    /** Halaman terakhir tiap buku (id buku -> halaman). Hanya [MAX_LAST_PAGES] buku terakhir yang diingat. */
+    var lastPages: Map<String, LastPage>
+        get() = runCatching {
+            val o = JSONObject(prefs.getString("last_pages", null) ?: "{}")
+            o.keys().asSequence().associateWith { k -> o.getJSONObject(k).let { LastPage(it.getString("p"), it.optInt("i"), it.optLong("t")) } }
+        }.getOrDefault(emptyMap())
+        set(v) {
+            val o = JSONObject()
+            v.entries.sortedByDescending { it.value.at }.take(MAX_LAST_PAGES)
+                .forEach { (id, p) -> o.put(id, JSONObject().put("p", p.pageId).put("i", p.index).put("t", p.at)) }
+            prefs.edit().putString("last_pages", o.toString()).apply()
+        }
+
+    /** Catat halaman yang sedang dibuka. */
+    fun visited(nb: Notebook, index: Int) {
+        val page = nb.pages.getOrNull(index) ?: return
+        lastPages = lastPages + (nb.id to LastPage(page, index, System.currentTimeMillis()))
+    }
+
+    /** Rak ditampilkan sebagai daftar, bukan sampul. */
+    var shelfList: Boolean
+        get() = prefs.getBoolean("shelf_list", false)
+        set(v) = prefs.edit().putBoolean("shelf_list", v).apply()
+    var shelfSort: ShelfSort
+        get() = ShelfSort.entries.firstOrNull { it.name == prefs.getString("shelf_sort", null) } ?: ShelfSort.RECENT
+        set(v) = prefs.edit().putString("shelf_sort", v.name).apply()
+    /** Panel samping rak dibuka penuh (tablet); kalau tidak, hanya ikon. */
+    var sidebarOpen: Boolean
+        get() = prefs.getBoolean("sidebar_open", true)
+        set(v) = prefs.edit().putBoolean("sidebar_open", v).apply()
 
     /** Panduan awal sudah dilihat. */
     var onboarded: Boolean
@@ -238,6 +429,10 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
     var timelapse: Boolean
         get() = prefs.getBoolean("timelapse", true)
         set(v) = prefs.edit().putBoolean("timelapse", v).apply()
+    /** Timelapse juga di halaman buku. Mati dari awal: tiap halaman menyimpan ratusan gambar dan jarang ada yang membuka videonya. */
+    var timelapseNotes: Boolean
+        get() = prefs.getBoolean("timelapse_notes", false)
+        set(v) = prefs.edit().putBoolean("timelapse_notes", v).apply()
 
     // ---------------------------------------------------------------- cadangan (FL-08)
 
@@ -251,6 +446,20 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
     var autoBackup: Boolean
         get() = prefs.getBoolean("auto_backup", false)
         set(v) = prefs.edit().putBoolean("auto_backup", v).apply()
+    /** Kapan cadangan terakhir berhasil ditulis; 0 = belum pernah. */
+    var backupAt: Long
+        get() = prefs.getLong("backup_at", 0L)
+        set(v) = prefs.edit().putLong("backup_at", v).apply()
+
+    /** Seluruh aplikasi dikunci dengan kunci layar perangkat. */
+    var appLock: Boolean
+        get() = prefs.getBoolean("app_lock", false)
+        set(v) = prefs.edit().putBoolean("app_lock", v).apply()
+
+    /** Kertas awal untuk buku baru. */
+    var defaultPaper: PaperSpec
+        get() = prefs.getString("default_paper", null)?.let { s -> runCatching { PaperSpec.fromJson(JSONObject(s)) }.getOrNull() } ?: PaperSpec()
+        set(v) = prefs.edit().putString("default_paper", v.toJson().toString()).apply()
 
     // ---------------------------------------------------------------- brush kustom (BR-06) dan palet (CL-04)
 
@@ -302,31 +511,14 @@ class AppSettings(context: Context) : com.drawpaint.app.data.cloud.TabPrefs {
         }.toString()).apply()
 
     companion object {
-        /** Id aksi toolbar; urutan = urutan tampil. */
-        val ALL_ACTIONS = listOf(
-            "gallery", "brush", "eraser", "smudge", "blur", "eyedropper", "color", "layers", "select", "transform",
-            "fill", "gradient", "shape", "liquify", "vector", "text", "guides", "adjust", "import", "export",
-            "reference", "undo", "redo", "settings",
-        )
-        val DEFAULT_TOOLBAR = listOf(
-            "gallery", "brush", "eraser", "smudge", "eyedropper", "color", "layers", "select", "transform",
-            "fill", "guides", "adjust", "import", "export", "undo", "redo", "settings",
-        )
-        val NOTE_ACTIONS = listOf(
-            "gallery", "pen", "pencil", "brushpen", "highlighter", "eraser", "select", "shape", "text", "image", "stickers", "paste", "tape", "cards",
-            "color", "zoombox", "split", "record", "focus", "pages", "layers", "transform", "eyedropper", "export", "reference",
-            "guides", "search", "totext", "share", "comments", "undo", "redo", "settings",
-        )
-        val DEFAULT_NOTE_TOOLBAR = listOf(
-            "gallery", "pen", "pencil", "brushpen", "highlighter", "eraser", "color", "select", "shape", "text", "image", "stickers",
-            "zoombox", "split", "tape", "cards", "record", "pages", "comments", "search", "totext", "export", "undo", "redo", "settings",
-        )
+        const val MAX_LAST_PAGES = 200
+
         val DEFAULT_WORKSPACES = listOf(
-            Workspace(tr("Sketsa"), listOf("gallery", "brush", "eraser", "eyedropper", "color", "layers", "transform", "reference", "undo", "redo", "settings"),
+            Workspace(tr("Sketsa"), listOf("brush", "eraser", "eyedropper", "color", "layers", "transform", "reference", "insert"),
                 "pencil", StabilizerMode.OFF, 0.3f, true),
-            Workspace("Lineart", listOf("gallery", "brush", "eraser", "color", "layers", "vector", "shape", "guides", "fill", "undo", "redo", "settings"),
+            Workspace(tr("Garis bersih"), listOf("brush", "eraser", "color", "layers", "vector", "shape", "guides", "fill"),
                 "ink", StabilizerMode.SMOOTH, 0.6f, true),
-            Workspace("Painting", listOf("gallery", "brush", "eraser", "smudge", "blur", "eyedropper", "color", "layers", "select", "gradient", "adjust", "undo", "redo", "settings"),
+            Workspace(tr("Melukis"), listOf("brush", "eraser", "smudge", "blur", "eyedropper", "color", "layers", "select", "gradient", "adjust"),
                 "oil", StabilizerMode.OFF, 0.3f, false),
         )
     }

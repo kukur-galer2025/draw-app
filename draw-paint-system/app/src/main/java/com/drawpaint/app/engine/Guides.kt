@@ -215,6 +215,18 @@ class PerspectiveGuide(
 enum class ShapeKind(val label: String) {
     LINE(tr("Garis lurus")), ARROW(tr("Panah")), RECT(tr("Persegi")), ELLIPSE(tr("Elips")), TRIANGLE(tr("Segitiga")),
     DIAMOND(tr("Belah ketupat")), HEXAGON(tr("Segi enam")), STAR(tr("Bintang")),
+    RIGHT_TRIANGLE(tr("Segitiga siku-siku")), PENTAGON(tr("Segi lima")), OCTAGON(tr("Segi delapan")), PARALLELOGRAM(tr("Jajaran genjang")),
+    TRAPEZOID(tr("Trapesium")), PILL(tr("Kapsul")), PLUS(tr("Tambah")), BLOCK_ARROW(tr("Panah tebal")), HEART(tr("Hati")),
+    SPEECH(tr("Balon kata")), CLOUD(tr("Awan")), DOCUMENT(tr("Dokumen")), CYLINDER(tr("Tabung")), CUBE(tr("Kubus")), TABLE(tr("Tabel")), AXES(tr("Sumbu grafik"));
+
+    /** Tepinya tertutup, jadi bisa diisi warna. */
+    val closed get() = this != LINE && this != ARROW && this != AXES
+    /** Cukup satu tarikan garis, jadi bisa digambar dengan kuas lukis. */
+    val single get() = this != CYLINDER && this != CUBE && this != TABLE && this != AXES
+    /** Bisa ditulisi di dalamnya. */
+    val roomy get() = closed && this != TABLE
+    /** Sudutnya bisa dibulatkan. */
+    val cornered get() = closed && this != ELLIPSE && this != PILL && this != HEART && this != CLOUD && this != DOCUMENT && this != CYLINDER && this != CUBE
 }
 
 object Shapes {
@@ -235,6 +247,10 @@ object Shapes {
             val head = (hypot(x1 - x0, y1 - y0) * 0.25f).coerceIn(8f, 160f)
             val a1 = ang + (PI * 0.82).toFloat(); val a2 = ang - (PI * 0.82).toFloat()
             floatArrayOf(x0, y0, x1, y1, x1 + cos(a1) * head, y1 + sin(a1) * head, x1, y1, x1 + cos(a2) * head, y1 + sin(a2) * head)
+        }
+        else -> {
+            val l = min(x0, x1); val t = min(y0, y1)
+            ShapeLines.of(ShapeSpec(kind, 0, 1f), max(1f, abs(x1 - x0)), max(1f, abs(y1 - y0)))[0].let { p -> FloatArray(p.size) { p[it] + if (it % 2 == 0) l else t } }
         }
     }
 

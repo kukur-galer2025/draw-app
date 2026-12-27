@@ -1,4 +1,4 @@
-// Penampil web Draw Paint: masuk, daftar buku, lihat halaman (gambar pratinjau dari aplikasi),
+// Penampil web Prima-Notes: masuk, daftar buku, lihat halaman (gambar pratinjau dari aplikasi),
 // daftar isi, rekaman dengan sorotan tulisan dan transkrip, komentar dengan @nama, notifikasi, serta akun.
 // Menulis di halaman tetap di aplikasi Android.
 // Semua teks dari server dipasang lewat textContent, tidak pernah lewat innerHTML.
@@ -9,6 +9,51 @@
   const TOKEN_KEY = 'drawpaint.token';
   const REPLAY_WINDOW_MS = 3000; // sama dengan Replay.WINDOW_MS di aplikasi
   const SEEK_LEAD_MS = 2000; // mulai 2 detik sebelum tulisan, sama dengan aplikasi
+
+  /** Gabungkan kotak goresan yang berdekatan di baris yang sama, supaya sorotannya per kata. Aturannya sama dengan Replay.words di aplikasi. */
+  function joinWords(boxes) {
+    const out = boxes.map((b) => [...b]);
+    const height = (b) => b[3] - b[1];
+    const gapX = (a, b) => Math.max(a[0], b[0]) - Math.min(a[2], b[2]);
+    const gapY = (a, b) => Math.max(a[1], b[1]) - Math.min(a[3], b[3]);
+    const distance = (a, b) => Math.hypot(Math.max(0, gapX(a, b)), Math.max(0, gapY(a, b)));
+    const beside = (a, b) => -gapY(a, b) >= Math.min(height(a), height(b)) * 0.5 && gapX(a, b) <= Math.max(height(a), height(b)) * 0.9;
+    const join = (i, j) => {
+      const [a, b] = [out[i], out[j]];
+      out[i] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+      out.splice(j, 1);
+    };
+    for (let i = 0; i < out.length;) {
+      const j = out.findIndex((b, k) => k > i && beside(out[i], b));
+      if (j < 0) i += 1; else { join(i, j); i = 0; }
+    }
+    // Titik, koma, dan tanda kecil lain ikut kata terdekatnya.
+    for (let i = 0; i < out.length;) {
+      const hosts = out.map((_, k) => k).filter((k) => k !== i && height(out[i]) < height(out[k]) * 0.45)
+        .sort((a, b) => distance(out[i], out[a]) - distance(out[i], out[b]));
+      if (!hosts.length || distance(out[i], out[hosts[0]]) > height(out[hosts[0]]) * 0.9) i += 1;
+      else { join(Math.min(i, hosts[0]), Math.max(i, hosts[0])); i = 0; }
+    }
+    return out;
+  }
+
+  /** Letak sorotan di atas halaman, sedikit lebih longgar daripada tulisannya. */
+  function softBox([l, t, r, b], { width, height }) {
+    const p = 5 + Math.min(b - t, 120) * 0.1;
+    return { left: `${((l - p) / width) * 100}%`, top: `${((t - p) / height) * 100}%`, width: `${((r - l + 2 * p) / width) * 100}%`, height: `${((b - t + 2 * p) / height) * 100}%` };
+  }
+
+  /** Halaman berkertas gelap perlu sorotan yang ditimpa, bukan dikalikan. */
+  function isDark(img) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 8;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, 8, 8);
+    const d = g.getImageData(0, 0, 8, 8).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    return sum / 64 < 102;
+  }
   const REFRESH_MS = 20000;
   const MAX_COMMENT = 2000; // sama dengan batas server
   const app = document.getElementById('app');
@@ -67,11 +112,11 @@
 
   /** Lingkaran inisial; warna hurufnya dipilih supaya terbaca di warna apa pun. */
   function avatar(user, small = false) {
-    const color = /^#[0-9a-f]{6}$/i.test(user?.color || '') ? user.color : '#56615a';
+    const color = /^#[0-9a-f]{6}$/i.test(user?.color || '') ? user.color : '#686d79';
     const [cr, cg, cb] = [1, 3, 5].map((i) => { const v = parseInt(color.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
     const light = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
     const initials = (user?.name || '?').trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] || '').join('').toUpperCase();
-    return el('span', { class: `avatar${small ? ' small' : ''}`, 'aria-hidden': 'true', style: { background: color, color: light > 0.18 ? '#141a17' : '#ffffff' }, text: initials });
+    return el('span', { class: `avatar${small ? ' small' : ''}`, 'aria-hidden': 'true', style: { background: color, color: light > 0.18 ? '#191a1e' : '#ffffff' }, text: initials });
   }
 
   const when = (iso) => {
@@ -84,9 +129,80 @@
     return new Date(iso).toLocaleDateString('id-ID', { dateStyle: 'medium' });
   };
 
-  // Warna sampul kulit; dipilih dari judul dengan rumus yang sama dengan aplikasi (ui/BookCover.kt).
-  const LEATHER = ['#1f4035', '#5a2328', '#22304a', '#6e4226', '#33393b'];
-  const leatherOf = (title) => LEATHER[[...title].reduce((sum, ch) => sum + ch.codePointAt(0), 0) % LEATHER.length];
+  // ------------------------------------------------------------------ sampul buku
+
+  // Sampul sama dengan aplikasi (data/Covers.kt dan ui/BookCover.kt): kode "warna:MOTIF" dari rak pengguna, atau
+  // dihitung dari judul bila belum pernah dipilih.
+  const LEATHER = ['#4f4e9e', '#2f5d86', '#2e6f6c', '#36583f', '#6f7042', '#a97a30', '#a9573f', '#ad5268', '#6a4160', '#3a3e47'];
+  const AUTO_PATTERNS = ['PLAIN', 'ARCS', 'BAND', 'LINES', 'BLOCK', 'DOTS'];
+
+  function coverOf(book) {
+    const [, rgb, pattern] = /^([0-9a-f]{6}):([A-Z]+)$/i.exec(book.shelf?.cover || '') || [];
+    if (rgb) return { color: `#${rgb}`, pattern };
+    const sum = [...book.title].reduce((n, ch) => n + ch.codePointAt(0), 0);
+    return {
+      color: LEATHER[sum % LEATHER.length],
+      pattern: book.settings?.source === 'doc' ? 'PAGE' : AUTO_PATTERNS[Math.floor(sum / LEATHER.length) % AUTO_PATTERNS.length],
+    };
+  }
+
+  function rgbOf(hex) { return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); }
+
+  /** Terang relatif (WCAG), 0 = hitam dan 1 = putih. */
+  function luminance(hex) {
+    const [r, g, b] = rgbOf(hex).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  /** Gambar sampul dalam satuan 300 × 400: tepi kertas, warna, motif, dan lipatan punggung. */
+  function coverArt({ color, pattern }) {
+    const W = 294.6;
+    const H = 394.6; // sampul sedikit lebih kecil, sisanya tepi kertas
+    const bright = luminance(color) > 0.4;
+    const tint = bright ? '#000000' : '#ffffff';
+    const node = (tag, attrs) => {
+      const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      return n;
+    };
+    const shape = (dx, attrs) => node('path', { d: `M${6 + dx} ${dx}h${W - 24}a18 18 0 0 1 18 18v${H - 36}a18 18 0 0 1 -18 18h-${W - 24}a6 6 0 0 1 -6 -6v-${H - 12}a6 6 0 0 1 6 -6z`, ...attrs });
+    const rect = (x, y, width, height, fill, opacity) => node('rect', { x, y, width, height, fill, 'fill-opacity': opacity });
+    const parts = [];
+    if (pattern === 'PLAIN' || pattern === 'LABEL') {
+      parts.push(rect(W * 0.865, 0, W * 0.028, H, '#000000', 0.22), rect(W * 0.865, 0, W * 0.005, H, '#ffffff', 0.1));
+    } else if (pattern === 'BAND') {
+      parts.push(rect(0, H * 0.6, W, H * 0.15, tint, 0.13), rect(0, H * 0.6, W, W * 0.008, tint, 0.32), rect(0, H * 0.75, W, W * 0.008, tint, 0.32));
+    } else if (pattern === 'ARCS') {
+      for (let i = 1; i <= 6; i++) parts.push(node('circle', { cx: W, cy: H, r: W * 0.15 * i, fill: 'none', stroke: tint, 'stroke-opacity': 0.3 - i * 0.03, 'stroke-width': W * 0.008 }));
+    } else if (pattern === 'LINES') {
+      for (let i = 0; i <= 8; i++) parts.push(rect(W * 0.16, H * (0.93 - i * 0.055), W * (0.74 - i * 0.045), W * 0.008, tint, 0.3 * (1 - i / 10)));
+    } else if (pattern === 'DOTS') {
+      const gap = W * 0.105;
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0, x = W - gap * 0.8; x > W * 0.14; col++, x -= gap) {
+          const fade = 1 - (row + col) / 11;
+          if (fade > 0.05) parts.push(node('circle', { cx: x, cy: H - gap * (0.8 + row), r: W * 0.016, fill: tint, 'fill-opacity': 0.36 * fade }));
+        }
+      }
+    } else if (pattern === 'BLOCK') {
+      parts.push(rect(0, H * 0.64, W, H * 0.36, '#000000', 0.17), rect(0, H * 0.64, W, W * 0.008, tint, 0.3));
+    }
+    const spine = W * 0.075;
+    parts.push(rect(0, 0, spine, H, '#000000', bright ? 0.07 : 0.16), rect(spine, 0, W * 0.006, H, '#000000', bright ? 0.14 : 0.24),
+      rect(spine + W * 0.006, 0, W * 0.006, H, '#ffffff', bright ? 0.5 : 0.14));
+
+    const id = `cover-${(coverArt.count = (coverArt.count || 0) + 1)}`; // id potongan harus unik di satu halaman
+    const svg = node('svg', { viewBox: '0 0 300 400', 'aria-hidden': 'true' });
+    const clip = node('clipPath', { id });
+    clip.append(shape(0, {}));
+    const face = node('g', { 'clip-path': `url(#${id})` });
+    face.append(rect(0, 0, W, H, color, 1), ...parts);
+    svg.append(clip, shape(5.4, { fill: '#d9dae0' }), shape(2.7, { fill: '#fafafb' }), face);
+    return svg;
+  }
+
+  /** Warna judul di label sampul: warna sampul yang digelapkan 35 %. */
+  const plateInk = (hex) => `rgb(${rgbOf(hex).map((v) => Math.round(v * 0.65)).join(' ')})`;
 
   class ApiError extends Error {
     constructor(status, body) {
@@ -120,6 +236,21 @@
     return json;
   }
 
+  /** Gambar mini selebar `width` piksel. Dikecilkan setengah demi setengah; kalau sekali jadi, garis tipisnya bergerigi atau hilang. */
+  async function shrunk(url, width) {
+    let from = new Image();
+    from.src = url;
+    await from.decode();
+    let [w, h] = [from.naturalWidth, from.naturalHeight];
+    while (w / 2 >= width) {
+      [w, h] = [Math.ceil(w / 2), Math.ceil(h / 2)];
+      const to = el('canvas', { width: w, height: h });
+      to.getContext('2d').drawImage(from, 0, 0, w, h);
+      from = to;
+    }
+    return from;
+  }
+
   /** Unduh aset dengan token (img/audio tidak bisa mengirim header Authorization sendiri). */
   const blobCache = new Map();
   async function assetUrl(notebookId, assetId) {
@@ -137,7 +268,7 @@
   }
 
   async function audioUrl(notebookId, rec) {
-    const ids = rec.segments && rec.segments.length ? rec.segments : (rec.asset_id ? [rec.asset_id] : []);
+    const ids = rec.asset_id ? [rec.asset_id] : (rec.segments || []);
     if (!ids.length) return null;
     if (ids.length === 1) return assetUrl(notebookId, ids[0]);
     // Rekaman langsung: potongan AAC (ADTS) bisa disambung begitu saja.
@@ -163,7 +294,7 @@
     return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
   }
 
-  const wordmark = () => el('a', { class: 'wordmark', href: '#/', 'aria-label': 'Draw Paint, rak buku' }, el('img', { src: '/icon.svg', alt: '', width: 30, height: 30 }), el('span', { text: 'Draw Paint' }));
+  const wordmark = () => el('a', { class: 'wordmark', href: '#/', 'aria-label': 'Prima-Notes, rak buku' }, el('img', { src: '/icon.svg?v=2', alt: '', width: 32, height: 32 }), el('span', { text: 'Prima-Notes' }));
 
   /** Bar atas: di rak dan akun menampilkan merek, di buku menampilkan tombol kembali dan judul. */
   function header(title, { back = true, actions = [] } = {}) {
@@ -177,7 +308,7 @@
 
   // ------------------------------------------------------------------ notifikasi komentar
 
-  const alertText = { mention: 'menyebut Anda', reply: 'membalas', comment: 'berkomentar' };
+  const alertText = { mention: 'menyebutmu', reply: 'membalas', comment: 'berkomentar' };
 
   function bell() {
     const badge = el('span', { class: 'badge' });
@@ -203,7 +334,7 @@
         }, avatar(a.user, true), el('span', {},
           el('span', {}, el('b', { text: a.user?.name || 'Anggota' }), ` ${alertText[a.kind] || 'berkomentar'} di `, el('b', { text: a.notebook.title })),
           el('span', { class: 'quote', text: a.body }), el('small', { text: when(a.created_at) }))))
-          : [el('p', { class: 'empty', text: 'Belum ada notifikasi. Komentar, balasan, dan @nama Anda akan muncul di sini.' })]));
+          : [el('p', { class: 'empty', text: 'Belum ada notifikasi. Komentar, balasan, dan sebutan @namamu akan muncul di sini.' })]));
     };
     wrap.close = () => toggle(false);
     wrap.render();
@@ -215,7 +346,7 @@
   function setAlerts(next) {
     alerts = next;
     document.querySelectorAll('.bell').forEach((b) => b.render());
-    document.title = `${alerts.unread ? `(${alerts.unread}) ` : ''}Draw Paint`;
+    document.title = `${alerts.unread ? `(${alerts.unread}) ` : ''}Prima-Notes`;
   }
 
   async function loadAlerts() {
@@ -242,7 +373,7 @@
   }
 
   function errorView(message) {
-    show(header('Draw Paint'), el('div', { class: 'center' },
+    show(header('Prima-Notes'), el('div', { class: 'center' },
       el('div', {}, el('h1', { text: 'Buku tidak bisa dibuka' }), el('p', { class: 'err', text: message }),
         el('a', { href: '#/', class: 'btn' }, 'Kembali ke rak buku'))));
   }
@@ -400,7 +531,7 @@
       password.autocomplete = m === 'login' ? 'current-password' : 'new-password';
       submit.textContent = m === 'login' ? 'Masuk' : 'Buat akun';
       const h = app.querySelector('.gate h1');
-      if (h) h.textContent = m === 'login' ? 'Masuk ke catatan Anda' : 'Buat akun baru';
+      if (h) h.textContent = m === 'login' ? 'Masuk ke catatanmu' : 'Buat akun baru';
       msg.textContent = '';
     }
     tabLogin.addEventListener('click', () => setMode('login'));
@@ -431,8 +562,8 @@
     setMode('login');
 
     show(el('div', { class: 'gate' }, el('div', { class: 'form' },
-      el('a', { class: 'wordmark', href: '/' }, el('img', { src: '/icon.svg', alt: '', width: 30, height: 30 }), 'Draw Paint'),
-      el('h1', { text: 'Masuk ke catatan Anda' }),
+      el('a', { class: 'wordmark', href: '/' }, el('img', { src: '/icon.svg?v=2', alt: '', width: 32, height: 32 }), 'Prima-Notes'),
+      el('h1', { text: 'Masuk ke catatanmu' }),
       el('p', { class: 'muted', text: note || 'Pakai akun yang sama dengan aplikasi di HP atau tablet.' }),
       form)));
   }
@@ -486,10 +617,12 @@
     cleanup.push(() => covers.disconnect());
 
     const card = (b) => {
-      const leaf = el('span', { class: 'leaf' });
-      if (b.cover?.asset_id) { leaf.dataset.nb = b.id; leaf.dataset.asset = b.cover.asset_id; covers.observe(leaf); }
+      const cover = coverOf(b);
+      const leaf = cover.pattern === 'PAGE' ? el('span', { class: 'leaf' }) : null;
+      if (leaf && b.cover?.asset_id) { leaf.dataset.nb = b.id; leaf.dataset.asset = b.cover.asset_id; covers.observe(leaf); }
+      const plate = cover.pattern === 'LABEL' ? el('span', { class: 'plate' }, el('b', { text: b.title, style: { color: plateInk(cover.color) } })) : null;
       return el('a', { class: 'book', href: `#/nb/${b.id}` },
-        el('span', { class: 'cover leather', 'aria-hidden': 'true', ref: (n) => n.style.setProperty('--leather', leatherOf(b.title)) }, el('b', { text: b.title }), leaf),
+        el('span', { class: 'cover', 'aria-hidden': 'true' }, coverArt(cover), leaf, plate),
         el('span', { class: 'meta' }, el('strong', { text: b.title }),
           [b.pages_count != null ? `${b.pages_count} halaman` : null, when(b.updated_at)].filter(Boolean).join(' · '),
           roles[b.role] ? el('span', { class: 'from', text: `${b.owner?.name ? `Dari ${b.owner.name}, ` : ''}${roles[b.role].toLowerCase()}` }) : null));
@@ -580,13 +713,14 @@
       ]);
     } catch (err) {
       if (err.status === 401) { loginView(`#/nb/${id}`); return; }
-      errorView(err.status === 403 || err.status === 404 ? 'Buku ini tidak ada atau Anda bukan anggotanya.' : err.message);
+      errorView(err.status === 403 || err.status === 404 ? 'Buku ini tidak ada atau kamu bukan anggotanya.' : err.message);
       return;
     }
 
     let zoom = 1;
     const liveBadge = el('span', { class: 'live', role: 'status' });
     let marks = [];
+    let wordsShown = '';
     let activeRec = null;
     let follow = true;
     let showMarks = false;
@@ -633,12 +767,13 @@
 
     function buildPage(p, index) {
       const box = el('section', { class: 'page', id: `page-${p.id}`, 'data-page': p.id, 'aria-label': `Halaman ${index + 1}` });
+      const wordLayer = el('div', { style: { position: 'absolute', inset: '0', pointerEvents: 'none' } });
       const markLayer = el('div', { style: { position: 'absolute', inset: '0', pointerEvents: 'none' } });
       const linkLayer = el('div', { style: { position: 'absolute', inset: '0', pointerEvents: 'none' } });
       const pinLayer = el('div', { style: { position: 'absolute', inset: '0', pointerEvents: 'none' } });
       box.append(el('div', { class: 'num', text: `Halaman ${index + 1}` }));
       box.addEventListener('click', (e) => placeComment(p.id, e));
-      const node = { box, img: null, markLayer, linkLayer, pinLayer, preview: p.preview, loaded: null };
+      const node = { box, img: null, wordLayer, markLayer, linkLayer, pinLayer, preview: p.preview, loaded: null };
       pageNodes.set(p.id, node);
       renderPlaceholder(node);
       return box;
@@ -666,7 +801,8 @@
         node.img = img;
         node.box.style.aspectRatio = '';
         node.box.prepend(img);
-        if (!node.markLayer.isConnected) node.box.append(node.markLayer, node.linkLayer, node.pinLayer);
+        if (!node.markLayer.isConnected) node.box.append(node.wordLayer, node.markLayer, node.linkLayer, node.pinLayer);
+        img.decode().then(() => node.box.classList.toggle('dark', isDark(img))).catch(() => {});
         drawMarks(pageId);
         drawLinks(pageId);
         drawPins(pageId);
@@ -852,17 +988,24 @@
       });
     }
 
+    /** Sorotan lembut per kata untuk tulisan yang sedang diputar. */
+    function drawWords(active) {
+      const key = active.map((m) => `${m.page_id}:${m.t}:${m.bounds[0]}`).join();
+      if (key === wordsShown) return;
+      wordsShown = key;
+      pageNodes.forEach((node, pid) => {
+        const boxes = node.preview ? joinWords(active.filter((m) => m.page_id === pid).map((m) => m.bounds)) : [];
+        node.wordLayer.replaceChildren(...boxes.map((b) => el('span', { class: 'word', style: softBox(b, node.preview) })));
+      });
+    }
+
     // Sorot tulisan yang sedang "diucapkan" dan ikuti halamannya.
     let lastFollowed = null;
     audio.addEventListener('timeupdate', () => {
       const pos = audio.currentTime * 1000;
-      document.querySelectorAll('.mark.active').forEach((m) => m.classList.remove('active'));
       let current = null;
       marks.forEach((m) => { if (m.t <= pos && (!current || m.t > current.t)) current = m; });
-      pageNodes.forEach((node) => node.markLayer.querySelectorAll('.mark').forEach((b) => {
-        const t = Number(b.dataset.t);
-        if (t <= pos && t > pos - REPLAY_WINDOW_MS) b.classList.add('active');
-      }));
+      drawWords(marks.filter((m) => m.t <= pos && m.t > pos - REPLAY_WINDOW_MS && Array.isArray(m.bounds) && m.bounds.length === 4));
       transcriptList.querySelectorAll('.seg').forEach((b) => {
         const on = Number(b.dataset.start) <= pos && pos < Number(b.dataset.end);
         b.classList.toggle('active', on);
@@ -1102,7 +1245,7 @@
       if (!node || !node.preview || !Array.isArray(h.bounds) || h.bounds.length !== 4) return;
       const [l, t, r, b] = h.bounds;
       const { width, height } = node.preview;
-      const box = el('div', { class: 'hit', style: { left: `${(l / width) * 100}%`, top: `${(t / height) * 100}%`, width: `${((r - l) / width) * 100}%`, height: `${((b - t) / height) * 100}%` } });
+      const box = el('div', { class: 'word hit', style: softBox([l, t, r, b], { width, height }) });
       node.box.append(box);
       setTimeout(() => box.remove(), 4000);
     }
@@ -1210,7 +1353,8 @@
       if (!preview || !seenThumbs.has(pid)) return;
       try {
         const url = await assetUrl(id, preview.asset_id);
-        pageButtons.get(pid).querySelector('.leaf').style.backgroundImage = `url("${url}")`;
+        const leaf = pageButtons.get(pid).querySelector('.leaf');
+        leaf.replaceChildren(await shrunk(url, leaf.clientWidth * devicePixelRatio));
       } catch { /* tetap tampil sebagai kertas kosong */ }
     }
     const thumbObserver = new IntersectionObserver((entries) => entries.forEach((e) => {
@@ -1351,7 +1495,7 @@
         case 'notebook.deleted':
           errorView('Buku ini dihapus pemiliknya.'); break;
         case 'member.removed':
-          if (me && d.user_id === me.id) errorView('Anda dikeluarkan dari buku ini.');
+          if (me && d.user_id === me.id) errorView('Kamu dikeluarkan dari buku ini.');
           break;
         default:
       }

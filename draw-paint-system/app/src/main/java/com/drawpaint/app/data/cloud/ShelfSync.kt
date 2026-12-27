@@ -6,8 +6,13 @@ import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.OutlineEntry
 import com.drawpaint.app.data.linkFromJson
 import com.drawpaint.app.data.linkJson
+import com.drawpaint.app.data.text
 import org.json.JSONArray
 import org.json.JSONObject
+import com.drawpaint.app.data.Covers
+import com.drawpaint.app.data.TapeState
+import com.drawpaint.app.data.Tapes
+import java.io.File
 
 /**
  * Sinkron rak buku dan daftar isi.
@@ -21,7 +26,7 @@ import org.json.JSONObject
 object ShelfSync {
 
     fun shelfJson(nb: Notebook): JSONObject = JSONObject()
-        .put("favorite", nb.favorite).put("folder", nb.folder).put("tags", JSONArray(nb.tags))
+        .put("favorite", nb.favorite).put("folder", nb.folder).put("tags", JSONArray(nb.tags)).put("cover", nb.cover)
         .put("updated_at", nb.shelfUpdatedAt)
 
     /** Rak dari server bila lebih baru dari milik [nb]; null bila tidak ada yang perlu diubah. */
@@ -29,8 +34,10 @@ object ShelfSync {
         val at = shelf?.optLong("updated_at") ?: return null
         if (at <= nb.shelfUpdatedAt) return null
         val tags = shelf.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
-        val folder = shelf.optString("folder").takeIf { it != "null" }.orEmpty()
-        return nb.copy(favorite = shelf.optBoolean("favorite"), folder = folder, tags = tags, shelfUpdatedAt = at)
+        val folder = shelf.text("folder")
+        // Server atau perangkat versi lama tidak mengenal sampul: yang di sini tetap dipakai.
+        val cover = shelf.text("cover").takeIf { Covers.parse(it) != null } ?: nb.cover
+        return nb.copy(favorite = shelf.optBoolean("favorite"), folder = folder, tags = tags, cover = cover, shelfUpdatedAt = at)
     }
 
     /** Tautan antarhalaman dengan id halaman server. Tautan yang halamannya belum terunggah dilewati. */
@@ -50,6 +57,9 @@ object ShelfSync {
         }
     }
 
+    /** Pita penanda dengan id halaman server. */
+    fun bookmarksJson(nb: Notebook, link: CloudLink): JSONArray = JSONArray(nb.bookmarks.mapNotNull { link.pages[it] })
+
     /** Daftar isi dari settings buku bila lebih baru dari milik [nb]; null bila tidak ada yang perlu diubah. */
     fun applyOutline(nb: Notebook, settings: JSONObject?, link: CloudLink): Notebook? {
         val at = settings?.optLong("outline_updated_at") ?: return null
@@ -57,14 +67,20 @@ object ShelfSync {
         val arr = settings.optJSONArray("outline") ?: return null
         val entries = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val local = link.localPage(o.optString("page")) ?: return@mapNotNull null
-            OutlineEntry(local, o.optString("title"), o.optInt("level").coerceIn(0, 1))
+            val local = link.localPage(o.text("page")) ?: return@mapNotNull null
+            OutlineEntry(local, o.text("title"), o.optInt("level").coerceIn(0, 1))
         }
         val links = settings.optJSONArray("links")?.let { a ->
             (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { o -> linkFromJson(o) { link.localPage(it) } } }
         } ?: nb.links
-        return nb.copy(outline = entries, links = links, outlineUpdatedAt = at)
+        // Aplikasi versi lama tidak mengenal penanda: kalau tidak dikirim, milik sendiri dipertahankan.
+        val bookmarks = settings.optJSONArray("bookmarks")?.let { a -> (0 until a.length()).mapNotNull { link.localPage(a.optString(it)) } } ?: nb.bookmarks
+        return nb.copy(outline = entries, links = links, bookmarks = bookmarks, outlineUpdatedAt = at)
     }
+
+    /** Asal buku yang dicatat pembuatnya (mis. hasil impor PDF), supaya di perangkat lain tetap masuk "Dokumen". Null bila tidak berubah. */
+    fun applySource(nb: Notebook, settings: JSONObject?): Notebook? =
+        settings?.text("source")?.takeIf { it.isNotEmpty() && nb.source.isEmpty() }?.let { nb.copy(source = it) }
 
     /**
      * Selotip pribadi (hanya antar perangkat pengguna yang sama). [remoteAt] = `tapes_updated_at` dari daftar buku.
@@ -75,22 +91,22 @@ object ShelfSync {
         syncTapes(api, link, notebooks.tapesFile(nbId), remoteAt)
     }
 
-    suspend fun syncTapes(api: CloudApi, link: CloudLink, file: java.io.File, remoteAt: Long) {
-        val local = com.drawpaint.app.data.Tapes.loadState(file)
+    suspend fun syncTapes(api: CloudApi, link: CloudLink, file: File, remoteAt: Long) {
+        val local = Tapes.loadState(file)
         val path = "/api/v1/notebooks/${link.remoteId}/tapes"
         fun adopt(res: JSONObject): Boolean {
             val at = res.optLong("updated_at")
             if (at <= local.updatedAt) return false
-            val list = com.drawpaint.app.data.Tapes.parse(res.optJSONArray("tapes") ?: JSONArray()) { link.localPage(it) }
-            com.drawpaint.app.data.Tapes.saveState(file, com.drawpaint.app.data.TapeState(list, at, at))
+            val list = Tapes.parse(res.optJSONArray("tapes") ?: JSONArray()) { link.localPage(it) }
+            Tapes.saveState(file, TapeState(list, at, at))
             return true
         }
         if (remoteAt > local.updatedAt && adopt(api.get(path))) return
         if (local.updatedAt <= local.sentAt) return
         val arr = JSONArray()
-        local.tapes.forEach { t -> link.pages[t.pageId]?.let { arr.put(com.drawpaint.app.data.Tapes.tapeJson(t, it)) } }
+        local.tapes.forEach { t -> link.pages[t.pageId]?.let { arr.put(Tapes.tapeJson(t, it)) } }
         val res = api.put(path, JSONObject().put("tapes", arr).put("updated_at", local.updatedAt))
-        if (!adopt(res)) com.drawpaint.app.data.Tapes.saveState(file, local.copy(sentAt = local.updatedAt))
+        if (!adopt(res)) Tapes.saveState(file, local.copy(sentAt = local.updatedAt))
     }
 
     /** Kirim rak buku [nbId] bila ada perubahan yang belum terkirim. */
@@ -100,10 +116,10 @@ object ShelfSync {
         if (nb.shelfUpdatedAt <= link.shelfSentAt) return
         val res = cloud.api.put("/api/v1/notebooks/${link.remoteId}/shelf", shelfJson(nb))
         // Server menyimpan yang lebih baru; kalau itu milik perangkat lain, pakai itu.
-        applyShelf(nb, res.optJSONObject("shelf"))?.let { notebooks.save(it, touch = false) }
+        applyShelf(nb, res.optJSONObject("shelf"))?.let { notebooks.commit(nb, it, touch = false) }
         val fresh = CloudLink.load(store, nbId) ?: link
         fresh.shelfSentAt = nb.shelfUpdatedAt
-        CloudLink.save(store, nbId, fresh)
+        CloudLink.update(store, nbId, fresh)
     }
 
     /**
@@ -115,7 +131,8 @@ object ShelfSync {
             val current = api.get("/api/v1/notebooks/${link.remoteId}").getJSONObject("data")
             val settings = current.optJSONObject("settings") ?: JSONObject()
             if (settings.optLong("outline_updated_at") > nb.outlineUpdatedAt) return false
-            settings.put("outline", outlineJson(nb, link)).put("links", linksJson(nb, link)).put("outline_updated_at", nb.outlineUpdatedAt)
+            settings.put("outline", outlineJson(nb, link)).put("links", linksJson(nb, link)).put("bookmarks", bookmarksJson(nb, link)).put("outline_updated_at", nb.outlineUpdatedAt)
+            if (nb.source.isNotEmpty()) settings.put("source", nb.source)
             try {
                 api.patch("/api/v1/notebooks/${link.remoteId}",
                     JSONObject().put("settings", settings).put("version", current.getInt("version")), socketId)

@@ -11,6 +11,26 @@ import kotlin.math.roundToInt
 
 data class SavedPalette(val id: String, val name: String, val colors: List<Int>)
 
+/** Palet siap pakai; tidak disimpan dan tidak bisa diubah, tapi isinya bisa disalin ke palet sendiri. */
+object BuiltInPalettes {
+    private fun p(id: String, name: String, vararg colors: Long) = SavedPalette("bawaan-$id", name, colors.map { (0xFF000000 or it).toInt() })
+
+    val all: List<SavedPalette> by lazy {
+        listOf(
+            p("klasik", tr("Tinta klasik"), 0x1B1B1F, 0x1F3A8A, 0x1E88E5, 0xB91C1C, 0x166534, 0x6B21A8, 0x78350F, 0x475569),
+            p("akademik", tr("Akademik"), 0x0F172A, 0x1D4ED8, 0x0F766E, 0xB45309, 0xBE123C, 0x4338CA, 0x15803D, 0x64748B),
+            p("stabilo", tr("Stabilo"), 0xFFF176, 0xE6EE9C, 0xB9F6CA, 0xB3E5FC, 0xD1C4E9, 0xF8BBD0, 0xFFCCBC, 0xFFCC80),
+            p("pastel", tr("Pastel"), 0xF9A8D4, 0xFDBA74, 0xFDE68A, 0xBBF7D0, 0xA5F3FC, 0xBFDBFE, 0xDDD6FE, 0xE7E5E4),
+            p("cerah", tr("Cerah"), 0xEF4444, 0xF97316, 0xFACC15, 0x22C55E, 0x06B6D4, 0x3B82F6, 0x8B5CF6, 0xEC4899),
+            p("tanah", tr("Warna tanah"), 0x3E2723, 0x6D4C41, 0x9C6B30, 0xBC8F5F, 0xD7B98E, 0x6B705C, 0x8A9A5B, 0xA44A3F),
+            p("kulit", tr("Warna kulit"), 0x3B2219, 0x5C3A2A, 0x8D5B3F, 0xB07A57, 0xCF9B73, 0xE3B893, 0xF1D0B2, 0xF9E4D2),
+            p("monokrom", tr("Monokrom"), 0x000000, 0x27272A, 0x52525B, 0x71717A, 0xA1A1AA, 0xD4D4D8, 0xF4F4F5, 0xFFFFFF),
+        )
+    }
+
+    fun byId(id: String?) = all.firstOrNull { it.id == id }
+}
+
 enum class Harmony(val label: String) {
     COMPLEMENT(tr("Komplementer")), ANALOGOUS(tr("Analog")), TRIADIC(tr("Triadik")), SPLIT(tr("Split komplementer")),
     TETRADIC(tr("Tetradik")), MONO(tr("Monokromatik")),

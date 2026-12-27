@@ -18,9 +18,8 @@ enum class BlendMode(val label: String, val psdKey: String) {
 }
 
 /** Jenis filter (v1: HSL, BC, blur; v2: levels, sharpen, noise, color balance, curves). */
-enum class FilterType(val label: String, val id: Int) {
-    HSL("Hue / saturasi", 0), BRIGHTNESS_CONTRAST("Kecerahan / kontras", 1), BLUR("Gaussian blur", 2),
-    LEVELS("Levels", 4), SHARPEN("Sharpen", 5), NOISE("Noise", 6), COLOR_BALANCE("Color balance", 7), CURVES("Curves", 8),
+enum class FilterType(val id: Int) {
+    HSL(0), BRIGHTNESS_CONTRAST(1), BLUR(2), LEVELS(4), SHARPEN(5), NOISE(6), COLOR_BALANCE(7), CURVES(8),
 }
 
 /**
@@ -349,11 +348,90 @@ class DabShader : QuadShader(HEADER + """
 /** Area di luar seleksi digelapkan supaya seleksi terlihat. */
 class SelectionOverlayShader : QuadShader(HEADER + """
     uniform sampler2D u_mask;
+    uniform vec4 u_tint;
     void main() {
         float m = texture2D(u_mask, docUv()).a;
-        float stripe = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 14.0));
-        float a = (0.30 + 0.12 * stripe) * (1.0 - m);
-        gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+        if (u_tint.a > 0.0) {
+            // Buku catatan: bagian dalamnya yang diwarnai tipis, kertasnya tetap terbaca.
+            gl_FragColor = vec4(u_tint.rgb, 1.0) * (u_tint.a * m);
+        } else {
+            float stripe = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 14.0));
+            gl_FragColor = vec4(0.0, 0.0, 0.0, (0.16 + 0.10 * stripe) * (1.0 - m));
+        }
+    }
+""")
+
+/**
+ * Garis dengan tepi halus. v_uv.x = jarak sepanjang garis (px layar), v_uv.y = -1..1 melintang.
+ * u_dash = panjang garis dan periodenya (px); periode 0 = garis utuh.
+ */
+class LineShader : QuadShader(HEADER + """
+    uniform vec4 u_color;
+    uniform float u_half;
+    uniform vec2 u_dash;
+    void main() {
+        float a = clamp((1.0 - abs(v_uv.y)) * u_half, 0.0, 1.0);
+        if (u_dash.y > 0.0) {
+            float t = mod(v_uv.x, u_dash.y);
+            a *= clamp(u_dash.x - t + 0.5, 0.0, 1.0);
+        }
+        gl_FragColor = vec4(u_color.rgb, 1.0) * (u_color.a * a);
+    }
+""")
+
+/** Pegangan bulat: cincin berwarna dengan isi putih, atau penuh bila u_ring = 0. v_uv = -1..1, u_r = jari-jari kotaknya (px). */
+class HandleShader : QuadShader(HEADER + """
+    uniform vec4 u_color;
+    uniform float u_r;
+    uniform float u_ring;
+    void main() {
+        float d = length(v_uv) * u_r;
+        float r = u_r - 3.0;
+        float body = clamp(r - d + 0.5, 0.0, 1.0);
+        float inner = u_ring > 0.0 ? clamp(r - u_ring - d + 0.5, 0.0, 1.0) : 0.0;
+        float shade = 0.22 * (1.0 - body) * clamp((u_r - d) / 3.0, 0.0, 1.0);
+        vec3 c = mix(u_color.rgb, vec3(1.0), inner);
+        gl_FragColor = vec4(c * body, body + shade);
+    }
+""")
+
+/** Sorotan lembut bersudut bulat. v_uv = jarak dari tengah kotak dalam piksel layar, u_half = setengah ukurannya. */
+class SoftBoxShader : QuadShader(HEADER + """
+    uniform vec4 u_color;
+    uniform vec2 u_half;
+    uniform float u_r;
+    void main() {
+        vec2 q = abs(v_uv) - u_half + u_r;
+        float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - u_r;
+        float a = u_color.a * clamp(0.5 - d, 0.0, 1.0);
+        gl_FragColor = vec4(u_color.rgb * a, a);
+    }
+""")
+
+/** Gelembung komentar: bulat dengan satu sudut lancip di kiri bawah, tepi putih, dan dua baris tulisan di dalamnya. */
+class PinShader : QuadShader(HEADER + """
+    uniform vec4 u_color;
+    uniform vec4 u_ink;
+    uniform float u_r;
+    uniform float u_half;
+    uniform float u_rim;
+    float box(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + r;
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    }
+    void main() {
+        vec2 p = v_uv * u_r;
+        float h = u_half;
+        float round = p.x < 0.0 && p.y > 0.0 ? h * 0.14 : h;
+        float d = box(p, vec2(h), round);
+        float body = clamp(0.5 - d, 0.0, 1.0);
+        float fill = clamp(0.5 - d - u_rim, 0.0, 1.0);
+        float shade = 0.26 * (1.0 - body) * clamp(1.0 - d / (u_r - h), 0.0, 1.0);
+        float t = h * 0.075;
+        float g = min(box(p - vec2(0.0, -h * 0.17), vec2(h * 0.42, t), t), box(p - vec2(-h * 0.10, h * 0.17), vec2(h * 0.32, t), t));
+        vec3 c = mix(u_color.rgb, u_ink.rgb, clamp(0.5 - g, 0.0, 1.0));
+        c = mix(vec3(1.0), c, fill);
+        gl_FragColor = vec4(c * body, body + shade);
     }
 """)
 
@@ -384,6 +462,23 @@ class ScreenShader : QuadShader(HEADER + """
 class SolidShader : QuadShader(HEADER + """
     uniform vec4 u_color;
     void main() { gl_FragColor = vec4(u_color.rgb * u_color.a, u_color.a); }
+""")
+
+/**
+ * Bayangan lembut di sekeliling kertas dalam satu gambar. v_uv = jarak dari tengah kertas dalam satuan lebar bayangan,
+ * u_half = setengah ukuran kertas dalam satuan yang sama. Tepinya memudar sampai habis, sudutnya membulat.
+ */
+class PaperShadowShader : QuadShader(HEADER + """
+    uniform vec2 u_half;
+    uniform float u_near;
+    uniform float u_alpha;
+    void main() {
+        float d = length(max(abs(v_uv) - u_half, 0.0));
+        float far = 1.0 - clamp(d, 0.0, 1.0);
+        // Garis tipis yang rapat dengan tepi kertas, lalu bayangan yang lebar dan tipis.
+        float near = 1.0 - clamp(d / u_near, 0.0, 1.0);
+        gl_FragColor = vec4(0.0, 0.0, 0.0, u_alpha * (0.55 * far * far * far + 0.45 * near));
+    }
 """)
 
 /** Tekstur apa adanya dikali alpha (untuk mesh transform). */

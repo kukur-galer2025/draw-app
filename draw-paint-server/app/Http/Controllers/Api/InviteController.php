@@ -24,7 +24,7 @@ class InviteController extends Controller
     {
         Gate::authorize('manage', $notebook);
 
-        return InviteResource::collection($notebook->invites()->latest()->get());
+        return InviteResource::collection($notebook->invites()->with('notebook')->latest()->get());
     }
 
     public function store(Request $request, Notebook $notebook): JsonResponse

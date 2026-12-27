@@ -12,7 +12,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
+import com.drawpaint.app.I18n
 
 /**
  * Pindai dokumen lewat pemindai Google Play services: kamera dengan deteksi tepi otomatis, pelurusan, dan pembersih
@@ -48,5 +48,5 @@ object DocScanner {
 
     /** Nama buku pindaian, misal "Pindaian 24 Des 08.15". */
     fun defaultName(now: LocalDateTime = LocalDateTime.now()): String =
-        tr("Pindaian ") + now.format(DateTimeFormatter.ofPattern("d MMM HH.mm", com.drawpaint.app.I18n.locale))
+        tr("Pindaian ") + now.format(DateTimeFormatter.ofPattern("d MMM ${I18n.clock}", I18n.locale))
 }

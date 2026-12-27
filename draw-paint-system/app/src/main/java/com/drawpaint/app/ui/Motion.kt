@@ -34,6 +34,7 @@ fun RevealScrim(key: Any?, durationMs: Int = SCREEN_FADE_MS) {
 
 /** Muncul dengan memudar dan sedikit membesar saat pertama tampil. */
 fun Modifier.enterFade(durationMs: Int = SCREEN_FADE_MS): Modifier = composed {
+    if (LocalCalm.current) return@composed this
     val p = remember { Animatable(0f) }
     LaunchedEffect(Unit) { p.animateTo(1f, tween(durationMs, easing = FastOutSlowInEasing)) }
     graphicsLayer {

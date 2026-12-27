@@ -1,0 +1,217 @@
+package com.drawpaint.app.data
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.drawpaint.app.engine.DocMeta
+import com.drawpaint.app.engine.LayerMeta
+import com.drawpaint.app.engine.LayerType
+import com.drawpaint.app.engine.PaintRenderer
+import com.drawpaint.app.engine.TILE
+import com.drawpaint.app.tr
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.Closeable
+import java.io.File
+import java.io.IOException
+import java.time.YearMonth
+import kotlin.math.abs
+import kotlin.math.min
+
+/**
+ * Kertas halaman yang bisa digambar ulang sebesar apa pun: halaman PDF aslinya, atau pola kertasnya. Tidak aman dipakai dari
+ * dua thread sekaligus.
+ */
+sealed interface PagePaper : Closeable {
+    /** Zoom (piksel layar per piksel halaman) mulai dari mana gambar ulangnya dipakai. */
+    val from: Float
+
+    /** Isi [out] dengan bagian halaman mulai dari ([l], [t]), [scale] piksel per piksel halaman. */
+    fun draw(out: Bitmap, l: Float, t: Float, scale: Float)
+
+    override fun close() = Unit
+
+    companion object {
+        /** Kertas halamannya, yang bisa berbeda dari kertas bukunya; ikut di salinan dan di kiriman halaman. */
+        const val FILE = "paper.json"
+        /** Kertas-kertas sebelumnya yang masih dicatat: penggantiannya bisa diurungkan. */
+        private const val KEPT = 6
+
+        /** Catat kertas halaman, baru dibuat atau baru diganti. */
+        fun note(dir: File, used: Used) {
+            val before = noted(dir).filter { it != used }.take(KEPT)
+            File(dir, FILE).writeText(used.toJson().apply { if (before.isNotEmpty()) put("before", JSONArray(before.map { it.toJson() })) }.toString())
+        }
+
+        /** Yang tercatat, terbaru dulu. */
+        internal fun noted(dir: File): List<Used> = runCatching {
+            val o = JSONObject(File(dir, FILE).readText())
+            (listOf(o) + o.optJSONArray("before").let { a -> List(a?.length() ?: 0) { a!!.getJSONObject(it) } }).map(Used::fromJson)
+        }.getOrDefault(emptyList())
+
+        private fun layer(meta: DocMeta) = meta.layers.firstOrNull { it.name == NotebookStore.PAPER_LAYER && it.type == LayerType.RASTER }
+
+        /**
+         * Kertas halaman [id], atau null kalau kertasnya tidak ada, sudah berubah, atau hanya ada sebagai gambar. [paper] =
+         * kertas bukunya, untuk halaman yang kertasnya belum tercatat. Membaca berkas: jangan dari thread utama.
+         */
+        fun of(store: ArtworkStore, id: String, paper: PaperSpec): PagePaper? {
+            val meta = store.meta(id)
+            val layer = layer(meta) ?: return null
+            PdfSource.of(store.dir(id))?.let { s ->
+                val file = PdfSource.file(store, s.key)?.takeIf { it.exists() } ?: return null
+                return if (s.width == meta.width && s.height == meta.height && PdfSource.print(store, id, layer.id) == s.paper) PdfPaper(file, s) else null
+            }
+            return made(store, id, meta, layer, paper)?.takeIf { it.used.template.isEmpty() && !it.used.paper.plain }?.let { DrawnPaper(it.used.paper, it.used.month, it.w, it.h) }
+        }
+
+        /** Kertas halaman [id] sekarang. [book] = kertas bukunya. Membaca berkas: jangan dari thread utama. */
+        fun sheet(store: ArtworkStore, id: String, book: PaperSpec): Sheet {
+            val meta = store.meta(id)
+            if (PdfSource.of(store.dir(id)) != null) return Sheet.Pdf
+            val color = PaperColor.custom(meta.background)
+            val layer = layer(meta) ?: return Sheet.Drawn(Used(book.copy(pattern = PaperPattern.BLANK, gap = 0f, texture = PaperTexture.SMOOTH, color = color)), true)
+            val made = made(store, id, meta, layer, book, templates = true) ?: return Sheet.Picture
+            return Sheet.Drawn(made.used.copy(paper = made.used.paper.copy(color = color)), made.w == meta.width && made.h == meta.height)
+        }
+
+        /**
+         * Kertas yang menghasilkan isi layer kertasnya; null = isinya gambar, atau sudah dilukisi. [templates] = periksa juga
+         * semua template buatan pengguna.
+         */
+        private fun made(store: ArtworkStore, id: String, meta: DocMeta, layer: LayerMeta, book: PaperSpec, templates: Boolean = false): Made? {
+            val dir = store.dir(id)
+            val noted = noted(dir)
+            // Halaman lama belum mencatat kertasnya: biasanya sama dengan bukunya, atau salah satu pola dasar.
+            val guesses = if (noted.isNotEmpty() && !templates) emptyList()
+                else (listOf(book) + PaperPattern.entries.filter { it.gapMm > 0f && it != book.pattern }.map { book.copy(pattern = it, gap = 0f) }).map { Used(it) }
+            val own = PageTemplates(store)
+            val kept = KeptPaper(store, id, meta, layer)
+            fun fit(u: Used): Made? {
+                if (u.template.isEmpty()) {
+                    if (kept.madeBy(DrawnPaper(u.paper, u.month, meta.width, meta.height))) return Made(u, meta.width, meta.height)
+                    // Sampai versi 0.10, papan yang diperluas tetap polos di bagian barunya.
+                    val w = u.paper.widthPx; val h = u.paper.heightPx
+                    return if (w <= meta.width && h <= meta.height && kept.madeBy(DrawnPaper(u.paper, u.month, w, h))) Made(u, w, h) else null
+                }
+                val image = own.render(u.template, u.paper, meta.width, meta.height) ?: return null
+                return try { if (kept.madeBy(PicturePaper(image))) Made(u, meta.width, meta.height) else null } finally { image.recycle() }
+            }
+            val made = (noted + guesses).distinct().firstNotNullOfOrNull(::fit)
+                ?: (if (templates) own.list() else emptyList()).map { Used(it.paper, template = it.id) }.firstNotNullOfOrNull(::fit) ?: return null
+            if (noted.firstOrNull() != made.used) runCatching { store.writing(id) { note(dir, made.used) } }
+            return made
+        }
+    }
+
+    /** Kertas yang dikenali, digambar seluas [w]×[h] piksel dari sudut kiri atas halamannya. */
+    private class Made(val used: Used, val w: Int, val h: Int)
+
+    /** Kertas sebuah halaman: polanya untuk [month] (kalender), atau [template] buatan pengguna. */
+    data class Used(val paper: PaperSpec, val month: YearMonth = YearMonth.now(), val template: String = "") {
+        fun toJson(): JSONObject = JSONObject().put("paper", paper.toJson()).put("month", month.toString()).apply { if (template.isNotEmpty()) put("template", template) }
+
+        /** Gambarnya seukuran [w]×[h] piksel. Null = polos. */
+        fun image(store: ArtworkStore, w: Int, h: Int): Bitmap? =
+            if (template.isEmpty()) paper.renderPattern(month, w, h) else PageTemplates(store).render(template, paper, w, h) ?: throw IOException(tr("Template ini sudah dihapus"))
+
+        companion object {
+            fun fromJson(o: JSONObject) = Used(PaperSpec.fromJson(o.getJSONObject("paper")), YearMonth.parse(o.getString("month")), o.optString("template"))
+        }
+    }
+
+    sealed interface Sheet {
+        /** [whole] = polanya memenuhi seluruh halaman. */
+        class Drawn(val used: Used, val whole: Boolean) : Sheet
+        /** Halaman aslinya dari PDF. */
+        data object Pdf : Sheet
+        /** Berupa gambar: hasil pindai, atau kertas yang sudah dilukisi. */
+        data object Picture : Sheet
+    }
+}
+
+/** Isi layer kertas yang tersimpan, dibandingkan sebaris tile demi sebaris dengan gambar ulangnya. */
+private class KeptPaper(private val store: ArtworkStore, private val id: String, private val meta: DocMeta, private val layer: LayerMeta) {
+    /** Dugaan yang salah hampir selalu ketahuan di baris pertama, jadi hanya itu yang disimpan untuk dugaan berikutnya. */
+    private val first by lazy { kept(0) }
+
+    fun madeBy(paper: PagePaper): Boolean = (0..(meta.height - 1) / TILE).all { row ->
+        alike(if (row == 0) first else kept(row), band(row) { paper.draw(it, 0f, (row * TILE).toFloat(), 1f) })
+    }
+
+    private fun kept(row: Int) = band(row) { store.paintLayer(Canvas(it).apply { translate(0f, -(row * TILE).toFloat()) }, id, meta, layer, Paint(), row..row) }
+
+    private fun band(row: Int, paint: (Bitmap) -> Unit): IntArray {
+        val b = Bitmap.createBitmap(meta.width, min(TILE, meta.height - row * TILE), Bitmap.Config.ARGB_8888)
+        try {
+            paint(b)
+            return IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        } finally {
+            b.recycle()
+        }
+    }
+}
+
+private class PdfPaper(file: File, private val source: PdfSource) : PagePaper {
+    private val pdf = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).let { fd -> try { PdfRenderer(fd) } catch (e: Throwable) { fd.close(); throw e } }
+
+    override val from = 1.02f
+
+    override fun draw(out: Bitmap, l: Float, t: Float, scale: Float) {
+        out.eraseColor(Color.WHITE)
+        pdf.openPage(source.index).use { p ->
+            val m = Matrix()
+            m.setScale(source.width * scale / p.width, source.height * scale / p.height)
+            m.postTranslate(-l * scale, -t * scale)
+            p.render(out, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        }
+    }
+
+    override fun close() = pdf.close()
+}
+
+/** Template buatan pengguna, hanya untuk dibandingkan dengan yang tersimpan. */
+private class PicturePaper(private val image: Bitmap) : PagePaper {
+    override val from = Float.MAX_VALUE
+
+    override fun draw(out: Bitmap, l: Float, t: Float, scale: Float) {
+        out.eraseColor(Color.TRANSPARENT)
+        Canvas(out).drawBitmap(image, -l, -t, null)
+    }
+}
+
+/** Pola kertas seluas [w]×[h] piksel halaman. */
+private class DrawnPaper(private val spec: PaperSpec, private val month: YearMonth, private val w: Int, private val h: Int) : PagePaper {
+    override val from = PaintRenderer.SHARP_MIN_SCALE
+
+    override fun draw(out: Bitmap, l: Float, t: Float, scale: Float) {
+        out.eraseColor(Color.TRANSPARENT)
+        val c = Canvas(out)
+        c.scale(scale, scale)
+        c.translate(-l, -t)
+        c.clipRect(0f, 0f, w.toFloat(), h.toFloat())
+        PaperTextures.draw(c, spec)
+        PaperTemplates.draw(c, spec, w.toFloat(), h.toFloat(), month)
+    }
+}
+
+/** Dua gambar yang praktis sama: tepi garis boleh sedikit berbeda, coretan sekecil apa pun tidak. */
+internal fun alike(a: IntArray, b: IntArray): Boolean {
+    if (a.size != b.size) return false
+    var off = 0
+    for (i in a.indices) if (a[i] != b[i] && apart(a[i], b[i]) && ++off > 24) return false
+    return true
+}
+
+private fun apart(a: Int, b: Int): Boolean {
+    val x = a ushr 24; val y = b ushr 24
+    if (abs(x - y) > TOLERANCE) return true
+    // Warna piksel yang nyaris bening tidak berarti apa-apa.
+    return min(x, y) > 64 && (0..16 step 8).any { abs((a shr it and 255) - (b shr it and 255)) > TOLERANCE }
+}
+
+private const val TOLERANCE = 48

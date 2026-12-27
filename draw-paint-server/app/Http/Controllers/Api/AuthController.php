@@ -23,6 +23,18 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    /** Validation messages people see as they are, in the app and on the web. */
+    private const MESSAGES = [
+        'name.required' => 'Nama belum diisi.',
+        'name.max' => 'Nama paling panjang 80 huruf.',
+        'email.required' => 'Email belum diisi.',
+        'email.email' => 'Alamat emailnya belum benar.',
+        'email.unique' => 'Email ini sudah punya akun. Masuk saja, atau pakai email lain.',
+        'password.required' => 'Kata sandi belum diisi.',
+        'password.min' => 'Kata sandi minimal 8 karakter.',
+        'password.current_password' => 'Kata sandinya belum cocok.',
+    ];
+
     public function register(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -30,7 +42,7 @@ class AuthController extends Controller
             'email' => ['required', 'string', 'email', 'max:190', 'unique:users,email'],
             'password' => ['required', 'string', PasswordRule::min(8)],
             'device_name' => ['required', 'string', 'max:100'],
-        ]);
+        ], self::MESSAGES);
 
         $user = User::create([
             'name' => $data['name'],
@@ -47,11 +59,11 @@ class AuthController extends Controller
             'email' => ['required', 'string', 'email'],
             'password' => ['required', 'string'],
             'device_name' => ['required', 'string', 'max:100'],
-        ]);
+        ], self::MESSAGES);
 
         $user = User::where('email', Str::lower($data['email']))->first();
         if (! $user || ! Hash::check($data['password'], $user->password)) {
-            throw ValidationException::withMessages(['email' => ['Email atau password salah.']]);
+            throw ValidationException::withMessages(['email' => ['Email atau kata sandinya salah.']]);
         }
 
         return $this->tokenResponse($user, $data['device_name']);
@@ -150,7 +162,7 @@ class AuthController extends Controller
             $user->tokens()->whereKeyNot($user->currentAccessToken()->getKey())->delete();
         }
 
-        return response()->json(['message' => 'Password diganti.']);
+        return response()->json(['message' => 'Kata sandi diganti.']);
     }
 
     public function logout(Request $request): JsonResponse
@@ -184,7 +196,7 @@ class AuthController extends Controller
     /** Deletes the account, every notebook it owns and its memberships. */
     public function destroy(Request $request): JsonResponse
     {
-        $request->validate(['password' => ['required', 'string', 'current_password:sanctum']]);
+        $request->validate(['password' => ['required', 'string', 'current_password:sanctum']], self::MESSAGES);
         $user = $request->user();
 
         foreach ($user->ownedNotebooks()->withTrashed()->get() as $notebook) {
@@ -201,7 +213,7 @@ class AuthController extends Controller
 
     public function forgotPassword(Request $request): JsonResponse
     {
-        $request->validate(['email' => ['required', 'email']]);
+        $request->validate(['email' => ['required', 'email']], self::MESSAGES);
         // Same answer, equally fast, whether or not the address exists: the mail goes out after the response.
         $email = Str::lower($request->string('email'));
         defer(fn () => Password::sendResetLink(['email' => $email]));
@@ -215,7 +227,7 @@ class AuthController extends Controller
             'token' => ['required', 'string'],
             'email' => ['required', 'email'],
             'password' => ['required', 'string', PasswordRule::min(8)],
-        ]);
+        ], self::MESSAGES);
 
         $status = Password::reset(
             ['email' => Str::lower($data['email']), 'token' => $data['token'], 'password' => $data['password']],
@@ -227,10 +239,10 @@ class AuthController extends Controller
         );
 
         if ($status !== Password::PASSWORD_RESET) {
-            throw ValidationException::withMessages(['email' => [__($status)]]);
+            throw ValidationException::withMessages(['email' => ['Link ini sudah tidak berlaku, atau emailnya keliru. Minta link baru, lalu coba lagi.']]);
         }
 
-        return response()->json(['message' => 'Password diganti. Silakan masuk lagi.']);
+        return response()->json(['message' => 'Kata sandi diganti. Silakan masuk lagi.']);
     }
 
     private function tokenResponse(User $user, string $device, int $status = 200): JsonResponse

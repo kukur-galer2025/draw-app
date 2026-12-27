@@ -9,6 +9,8 @@ mkdir -p bootstrap/cache storage/app/private storage/logs storage/framework/{cac
 
 if [ -f "$APP_DIR/.env" ]; then
   cp "$APP_DIR/.env" .env
+  # Nama pengirim email mengikuti nama aplikasi yang baru. APP_NAME sengaja tetap: ikut membentuk kunci cache dan antrean.
+  sed -i 's/^MAIL_FROM_NAME="Draw Paint"$/MAIL_FROM_NAME="Prima-Notes"/' .env
 else
   cp deploy/cloudpanel/env.example .env
   pass="$(cat "$DB_PASS_FILE")" awk '/^DB_PASSWORD=/{print "DB_PASSWORD=\047" ENVIRON["pass"] "\047"; next} {print}' .env > .env.tmp

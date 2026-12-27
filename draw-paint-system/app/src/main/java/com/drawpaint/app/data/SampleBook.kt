@@ -46,8 +46,12 @@ object SampleBook {
                     val c = Canvas(bmp)
                     c.drawColor(Color.WHITE)
                     c.scale(mm, mm)
-                    draw(c)
-                    PdfImport.pageFromBitmap(store, nb, bmp, i + 1)
+                    val sheet = Sheet(c)
+                    draw(sheet)
+                    PdfImport.pageFromBitmap(store, nb, bmp, i + 1).also { id ->
+                        // Teks tercetaknya bisa dicari seperti teks PDF.
+                        PdfText.save(store.dir(id), sheet.lines.map { l -> TextLine(l.candidates, px(l.bounds)) })
+                    }
                 } finally { bmp.recycle() }
             }
             nb = nb.copy(pages = pages)
@@ -69,10 +73,31 @@ object SampleBook {
 
     // ---------------------------------------------------------------- gambar halaman (kanvas berskala mm)
 
-    private const val INK = 0xFF101713.toInt()
-    private const val MUTED = 0xFF525E56.toInt()
-    private const val BRAND = 0xFF1F4D3C.toInt()
-    private const val SOFT = 0xFFE4E9E2.toInt()
+    private const val INK = 0xFF191A1E.toInt()
+    private const val MUTED = 0xFF5B606B.toInt()
+    private const val BRAND = 0xFF5856D6.toInt()
+    private const val SOFT = 0xFFECECFF.toInt()
+
+    /** Halaman yang sedang digambar beserta baris teksnya (mm). */
+    private class Sheet(val c: Canvas) {
+        val lines = ArrayList<TextLine>()
+
+        fun line(s: String, x: Float, y: Float, p: Paint) {
+            c.drawText(s, x, y, p)
+            lines.add(TextLine(listOf(s), floatArrayOf(x, y - p.textSize, x + p.measureText(s), y + p.textSize * 0.3f)))
+        }
+
+        /** Tulis [s] terbungkus selebar [w]; mengembalikan y baris berikutnya. */
+        fun para(s: String, x: Float, y: Float, w: Float, p: Paint): Float {
+            var line = ""; var at = y
+            for (word in s.split(' ')) {
+                val next = if (line.isEmpty()) word else "$line $word"
+                if (line.isNotEmpty() && p.measureText(next) > w) { line(line, x, at, p); at += p.textSize * 1.45f; line = word } else line = next
+            }
+            if (line.isNotEmpty()) { line(line, x, at, p); at += p.textSize * 1.45f }
+            return at
+        }
+    }
 
     private fun text(size: Float, color: Int = INK, bold: Boolean = false) = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         textSize = size; this.color = color; isLinearText = true
@@ -85,63 +110,53 @@ object SampleBook {
         c.drawRoundRect(r, 3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = stroke; style = Paint.Style.STROKE; strokeWidth = 0.4f })
     }
 
-    /** Tulis [s] terbungkus selebar [w]; mengembalikan y baris berikutnya. */
-    private fun para(c: Canvas, s: String, x: Float, y: Float, w: Float, p: Paint): Float {
-        var line = ""; var at = y
-        for (word in s.split(' ')) {
-            val next = if (line.isEmpty()) word else "$line $word"
-            if (line.isNotEmpty() && p.measureText(next) > w) { c.drawText(line, x, at, p); at += p.textSize * 1.45f; line = word } else line = next
-        }
-        if (line.isNotEmpty()) { c.drawText(line, x, at, p); at += p.textSize * 1.45f }
-        return at
+    private fun title(o: Sheet, s: String, sub: String) {
+        o.line(s, MARGIN, 34f, text(11f, BRAND, bold = true))
+        o.para(sub, MARGIN, 46f, 210f - 2 * MARGIN, text(5f, MUTED))
     }
 
-    private fun title(c: Canvas, s: String, sub: String) {
-        c.drawText(s, MARGIN, 34f, text(11f, BRAND, bold = true))
-        para(c, sub, MARGIN, 46f, 210f - 2 * MARGIN, text(5f, MUTED))
-    }
-
-    private fun welcome(c: Canvas) {
-        title(c, tr("Selamat datang!"), tr("Ini buku contoh. Coret sesukamu, lalu hapus kapan saja dari rak buku (tahan bukunya)."))
+    private fun welcome(o: Sheet) {
+        title(o, tr("Selamat datang!"), tr("Ini buku contoh. Coret sesukamu, lalu hapus kapan saja lewat menu bukunya di rak."))
         val items = listOf(
-            tr("Tulis dengan pen atau jari") to tr("Pakai dua jari untuk menggeser dan zoom."),
-            tr("Rekam kuliah") to tr("Tekan Rekam. Saat ada yang penting, tekan ★ supaya mudah dicari lagi."),
-            tr("Cari tulisanmu") to tr("Tulisan tangan dan teks PDF bisa dicari dari rak buku."),
-            tr("Belajar bareng") to tr("Bagikan buku lewat tautan; teman bisa menulis bersama atau membuka di browser."),
+            tr("Tulis dengan pena atau jari") to tr("Pakai dua jari untuk menggeser dan memperbesar halaman."),
+            tr("Rekam sambil menulis") to tr("Tekan ikon mikrofon. Saat ada yang penting, tekan bintang supaya mudah dicari lagi."),
+            tr("Cari tulisanmu") to tr("Tulisan tangan dan teks PDF bisa dicari dari Beranda."),
+            tr("Tulis bersama") to tr("Bagikan buku lewat link. Teman bisa ikut menulis atau melihatnya di browser."),
         )
         var y = 78f
         for ((head, body) in items) {
-            c.drawCircle(MARGIN + 2.5f, y - 2f, 2.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BRAND })
-            c.drawText(head, MARGIN + 10f, y, text(6.5f, bold = true))
-            para(c, body, MARGIN + 10f, y + 9f, 210f - 2 * MARGIN - 10f, text(5f, MUTED))
+            o.c.drawCircle(MARGIN + 2.5f, y - 2f, 2.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BRAND })
+            o.line(head, MARGIN + 10f, y, text(6.5f, bold = true))
+            o.para(body, MARGIN + 10f, y + 9f, 210f - 2 * MARGIN - 10f, text(5f, MUTED))
             y += 36f
         }
-        box(c, LINK_BOX, SOFT, BRAND)
-        c.drawText(tr("Ketuk di sini dengan jari untuk ke hal. 3 →"), LINK_BOX[0] + 6f, LINK_BOX[1] + 10f, text(5.6f, BRAND, bold = true))
+        box(o.c, LINK_BOX, SOFT, BRAND)
+        o.line(tr("Ketuk di sini dengan jari untuk ke hal. 3 →"), LINK_BOX[0] + 6f, LINK_BOX[1] + 10f, text(5.6f, BRAND, bold = true))
     }
 
-    private fun tools(c: Canvas) {
-        title(c, tr("Coba alatnya"), tr("Setiap kotak adalah latihan singkat."))
+    private fun tools(o: Sheet) {
+        title(o, tr("Coba alatnya"), tr("Setiap kotak adalah latihan singkat."))
         val tasks = listOf(
-            tr("1. Tulis namamu dengan Pulpen, lalu coba Pensil dan Brush pen."),
+            tr("1. Tulis namamu dengan Pena, lalu coba Pensil dan jenis pena lainnya."),
             tr("2. Beri Stabilo pada kalimat ini supaya menonjol."),
-            tr("3. Gambar lingkaran, tahan pen di akhir goresan: bentuknya dirapikan otomatis."),
-            tr("4. Pilih tulisanmu dengan Seleksi, lalu geser atau ubah ukurannya."),
+            tr("3. Gambar lingkaran, tahan pena di akhir goresan: bentuknya dirapikan otomatis."),
+            tr("4. Lingkari tulisanmu dengan alat Pilih, lalu geser atau ubah ukurannya."),
         )
         tasks.forEachIndexed { i, s ->
             val t = 62f + i * 55f
-            box(c, floatArrayOf(MARGIN, t, 210f - MARGIN, t + 50f), null, 0xFFB9B9C2.toInt())
-            para(c, s, MARGIN + 5f, t + 9f, 210f - 2 * MARGIN - 10f, text(5.2f))
+            box(o.c, floatArrayOf(MARGIN, t, 210f - MARGIN, t + 50f), null, 0xFFB9B9C2.toInt())
+            o.para(s, MARGIN + 5f, t + 9f, 210f - 2 * MARGIN - 10f, text(5.2f))
         }
     }
 
-    private fun memory(c: Canvas) {
-        title(c, tr("Latihan mengingat"), tr("Jawaban ditutup selotip: ketuk dengan jari untuk membukanya. Pertanyaan yang sama juga sudah jadi kartu hafalan: tekan Kartu → Latihan."))
+    private fun memory(o: Sheet) {
+        title(o, tr("Latihan mengingat"), tr("Jawaban ditutup selotip: ketuk dengan jari untuk membukanya. Pertanyaan yang sama sudah jadi kartu hafalan: buka Lainnya, lalu Kartu hafalan."))
         QUESTIONS.forEachIndexed { i, q ->
             val a = askBox(i); val b = answerBox(i)
-            c.drawText(q.ask, a[0] + 2f, a[1] + 11f, text(5.8f))
-            box(c, b, SOFT, 0xFFC7CBF5.toInt())
-            c.drawText(q.answer, b[0] + 5f, b[1] + 11.5f, text(6.5f, bold = true))
+            o.line(q.ask, a[0] + 2f, a[1] + 11f, text(5.8f))
+            box(o.c, b, SOFT, 0xFFC7CBF5.toInt())
+            // Jawabannya sengaja tidak ikut dicari: tempatnya tertutup selotip.
+            o.c.drawText(q.answer, b[0] + 5f, b[1] + 11.5f, text(6.5f, bold = true))
         }
     }
 }

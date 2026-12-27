@@ -2,7 +2,7 @@
 @section('title', 'Atur ulang kata sandi')
 @section('content')
   <h1>Atur ulang kata sandi</h1>
-  <p>Masukkan kata sandi baru untuk akun Draw Paint Anda.</p>
+  <p>Masukkan kata sandi baru untuk akun Prima-Notes-mu.</p>
   <form id="f">
     <label class="field">Email <input type="email" name="email" value="{{ $email }}" required autocomplete="email"></label>
     <label class="field">Kata sandi baru, minimal 8 karakter <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>

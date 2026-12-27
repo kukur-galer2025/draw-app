@@ -21,14 +21,19 @@ data class StudyData(
     fun sameAs(o: StudyData) = cards.associateBy { it.id } == o.cards.associateBy { it.id } &&
         exams.toSet() == o.exams.toSet() && moments.filterValues { it.isNotEmpty() } == o.moments.filterValues { it.isNotEmpty() }
 
+    /** Kartu bertulisan dikirim terpisah: aplikasi 0.10 ke bawah tidak mengenalnya dan akan menghapusnya dari "cards". */
     fun toJson(): JSONObject = JSONObject()
-        .put("cards", JSONArray(Flashcards.toJson(cards)))
+        .put("cards", JSONArray(Flashcards.toJson(cards.filterNot { it.written })))
+        .put(WRITTEN, JSONArray(Flashcards.toJson(cards.filter { it.written })))
         .put("exams", Exams.toJson(exams))
         .put("moments", JSONObject().apply { moments.forEach { (k, v) -> if (v.isNotEmpty()) put(k, JSONArray(v)) } })
 
     companion object {
+        /** Server sebelum 0.11 tidak mengirim ini dan tidak menyimpannya. */
+        const val WRITTEN = "typed"
+
         fun fromJson(o: JSONObject): StudyData = StudyData(
-            Flashcards.fromJson(o.optJSONArray("cards")?.toString()),
+            Flashcards.fromJson(o.optJSONArray("cards")?.toString()) + Flashcards.fromJson(o.optJSONArray(WRITTEN)?.toString()),
             Exams.fromJson(o.optJSONArray("exams")),
             o.optJSONObject("moments")?.let { m -> m.keys().asSequence().associateWith { Moments.parse(m.optJSONArray(it)?.toString()) } }.orEmpty()
                 .filterValues { it.isNotEmpty() },
@@ -47,7 +52,7 @@ interface StudyFiles {
 }
 
 class NotebookStudyFiles(private val notebooks: NotebookStore, private val nbId: String) : StudyFiles {
-    override val baseFile get() = File(notebooks.cardsFile(nbId).parentFile, "study_sync.json")
+    override val baseFile get() = File(notebooks.cardsFile(nbId).parentFile, StudySync.BASE)
 
     override fun read(recordings: Collection<String>) = StudyData(
         synchronized(Flashcards) { Flashcards.load(notebooks.cardsFile(nbId)) },
@@ -74,6 +79,8 @@ class NotebookStudyFiles(private val notebooks: NotebookStore, private val nbId:
  * Server menolak (409) kalau perangkat lain menyimpan lebih dulu; hasilnya digabung ulang.
  */
 object StudySync {
+    internal const val BASE = "study_sync.json"
+
     /** Hasil sinkron terakhir (id server). [waiting] = kartu/rekaman yang belum bisa dipasang karena halaman/rekamannya belum ada di sini. */
     private data class Base(val version: Long, val data: StudyData, val waiting: Set<String>)
 
@@ -90,15 +97,17 @@ object StudySync {
 
         var version = base.version
         var remote = base.data
+        var written = true
         if (remoteVersion != base.version) {
             val res = api.get(path)
-            version = res.optLong("version"); remote = StudyData.fromJson(res)
+            version = res.optLong("version"); remote = StudyData.fromJson(res); written = res.has(StudyData.WRITTEN)
         }
         var merged = merge(base.data, localView, remote)
         var tries = 0
         while (!merged.sameAs(remote)) {
             try {
-                version = api.put(path, merged.toJson().put("base_version", version)).optLong("version")
+                val res = api.put(path, merged.toJson().put("base_version", version))
+                version = res.optLong("version"); written = res.has(StudyData.WRITTEN)
                 break
             } catch (e: ApiException) {
                 val body = e.body
@@ -113,7 +122,9 @@ object StudySync {
         // Yang berubah di perangkat selama menunggu server ikut dipertahankan.
         files.update(link.recordings.keys) { now -> merge(start, now, result).also { examsChanged = it.exams != now.exams } }
         val waiting = merged.cards.filter { cardToLocal(it, link) == null }.map { it.id } + merged.moments.keys.filter { link.localRecording(it) == null }
-        saveBase(files.baseFile, Base(version, merged, waiting.toSet()))
+        // Server lama membuang kartu bertulisan: jangan dianggap sudah terkirim, supaya nanti tidak terbaca sebagai dihapus di sana.
+        val saved = if (written) merged else merged.copy(cards = merged.cards.filterNot { it.written })
+        saveBase(files.baseFile, Base(version, saved, waiting.toSet()))
         return Result(examsChanged)
     }
 
@@ -137,7 +148,11 @@ object StudySync {
                 rc == bc -> lc
                 // Dihapus di satu sisi: tetap terhapus walau sempat dilatih di sisi lain.
                 lc == null || rc == null -> if (bc == null) lc ?: rc else null
-                else -> if (Flashcards.lastReview(lc) >= Flashcards.lastReview(rc)) lc else rc
+                else -> {
+                    val (last, other) = if (Flashcards.lastReview(lc) >= Flashcards.lastReview(rc)) lc to rc else rc to lc
+                    // Diperbaiki di satu perangkat dan dilatih di perangkat lain: dua-duanya dipakai.
+                    if (bc != null && last.front == bc.front && last.back == bc.back) last.copy(front = other.front, back = other.back) else last
+                }
             }
         }.sortedBy { it.created }.take(Flashcards.MAX_PER_NOTEBOOK)
     }

@@ -1,5 +1,6 @@
 package com.drawpaint.app.data.cloud
 
+import com.drawpaint.app.data.text
 import org.json.JSONObject
 
 /**
@@ -20,7 +21,7 @@ object Viewing {
     fun apply(current: Map<Long, String>, data: JSONObject?, me: Long, localPage: (String) -> String?): Map<Long, String> {
         val user = data?.optLong("user_id", -1L) ?: return current
         if (user < 0 || user == me) return current
-        val remote = if (data.isNull("page_id")) null else data.optString("page_id")
+        val remote = if (data.isNull("page_id")) null else data.text("page_id")
         val local = remote?.let(localPage)
         return if (local == null) current - user else current + (user to local)
     }

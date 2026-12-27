@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Sama dengan token di ui/Tokens.kt (tema terang; yang gelap di values-night), supaya tidak ada kilatan saat aplikasi dibuka. -->
-    <color name="app_background">#FFEDF0EB</color>
-    <color name="widget_background">#F0FFFFFF</color>
-    <color name="widget_row">#FFE4E9E2</color>
-    <color name="widget_text">#FF101713</color>
-    <color name="widget_text_secondary">#FF525E56</color>
+    <color name="app_background">#FFF6F7F9</color>
+    <color name="widget_background">#FFFFFFFF</color>
+    <color name="widget_row">#FFEFF1F5</color>
+    <color name="widget_accent">#FF5856D6</color>
+    <color name="widget_text">#FF191A1E</color>
+    <color name="widget_text_secondary">#FF686D79</color>
 </resources>

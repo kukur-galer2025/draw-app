@@ -1,45 +1,52 @@
 package com.drawpaint.app.ui
 
-import com.drawpaint.app.tr
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.drawpaint.app.data.Element
+import com.drawpaint.app.data.Elements
 import com.drawpaint.app.data.Sticker
 import com.drawpaint.app.data.StickerLine
 import com.drawpaint.app.data.StickerText
 import com.drawpaint.app.data.Stickers
+import com.drawpaint.app.tr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /**
@@ -93,45 +100,74 @@ fun renderSticker(sticker: Sticker, pxPerMm: Float, ink: Int): Bitmap {
     return bmp
 }
 
-/** Pilih stiker. Pratinjau memakai warna pena aktif di atas kertas putih. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Terang gelapnya warna, 0..255. */
+private fun light(c: Int) = 0.299 * ((c shr 16) and 0xFF) + 0.587 * ((c shr 8) and 0xFF) + 0.114 * (c and 0xFF)
+
+/**
+ * Stiker bawaan dan simpanan pengguna. Pratinjaunya memakai warna pena di atas warna kertas halaman ini, jadi hasilnya
+ * sudah terlihat sebelum dipasang.
+ */
 @Composable
-fun StickerDialog(ink: Int, onDismiss: () -> Unit, onPick: (Sticker) -> Unit) {
-    // Warna sangat terang tidak terlihat di pratinjau putih: pratinjau memakai hitam untuk warna seperti itu.
-    val previewInk = remember(ink) {
-        val r = (ink shr 16) and 0xFF; val g = (ink shr 8) and 0xFF; val b = ink and 0xFF
-        if (0.299 * r + 0.587 * g + 0.114 * b > 200) 0xFF1B1B1F.toInt() else ink or 0xFF000000.toInt()
-    }
-    val previews = remember(previewInk) { Stickers.ALL.associate { it.id to renderSticker(it, 3f, previewInk).asImageBitmap() } }
-    AlertDialog(
-        scrollable = false,
-        onDismissRequest = onDismiss,
-        title = { Text(tr("Stiker & elemen")) },
-        text = {
-            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("Ketuk untuk menempatkan, lalu geser atau ubah ukurannya. Garis memakai warna pena aktif."), color = TextSecondary, fontSize = 12.sp)
-                Stickers.CATEGORIES.forEach { cat ->
-                    val items = Stickers.ALL.filter { it.category == cat }
-                    if (items.isEmpty()) return@forEach
-                    Text(cat, color = TextPrimary, fontSize = 13.sp)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items.forEach { s ->
-                            Column(
-                                Modifier.size(width = 88.dp, height = 84.dp).clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White).clickable { onPick(s) }.padding(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
-                                    previews[s.id]?.let { Image(it, s.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                                }
-                                Text(s.name, color = Color(0xFF1B1B1F), fontSize = 10.sp, maxLines = 1, textAlign = TextAlign.Center)
-                            }
-                        }
-                    }
+internal fun StickerPanel(ink: Int, paper: Int, mine: List<Element>, elements: Elements, onPick: (Sticker) -> Unit, onUse: (Element) -> Unit, onRename: (Element, String) -> Unit, onDelete: (Element) -> Unit) {
+    // Warna yang hampir sama dengan kertasnya tidak akan terlihat di pratinjau.
+    val shown = if (abs(light(ink) - light(paper)) < 60) (if (light(paper) > 128) 0xFF1B1B1F.toInt() else 0xFFF5F5F7.toInt()) else ink or 0xFF000000.toInt()
+    var renaming by remember { mutableStateOf<Element?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PartTitle(tr("Punyamu"))
+            if (mine.isEmpty()) PanelNote(tr("Pilih tulisan atau gambar di halaman dengan alat Pilih, lalu Lainnya dan Simpan jadi stiker. Setelah itu bisa ditempel di halaman mana pun."))
+            else Grid(mine) { e, m ->
+                var menu by remember { mutableStateOf(false) }
+                Box(m) {
+                    val picture by produceState<Bitmap?>(null, e.id) { value = withContext(Dispatchers.IO) { runCatching { elements.preview(e.id) }.getOrNull() } }
+                    Tile(e.name, picture, paper, { onUse(e) }, { menu = true })
+                    IconMenu(menu, listOf(
+                        ShelfOption("rename", tr("Ganti nama")) { renaming = e },
+                        ShelfOption("delete", tr("Hapus"), danger = true) { onDelete(e) },
+                    )) { menu = false }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Tutup")) } },
-    )
+            if (mine.isNotEmpty()) PanelNote(tr("Tekan lama untuk mengganti nama atau menghapus."))
+        }
+        Stickers.CATEGORIES.forEach { cat ->
+            val items = Stickers.ALL.filter { it.category == cat }
+            if (items.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PartTitle(cat)
+                Grid(items) { s, m ->
+                    val picture by produceState<Bitmap?>(null, s.id, shown) { value = withContext(Dispatchers.Default) { renderSticker(s, 3f, shown) } }
+                    Tile(s.name, picture, paper, { onPick(s) }, null, m)
+                }
+            }
+        }
+    }
+    renaming?.let { e -> NameSheet(tr("Ganti nama stiker"), e.name, tr("Simpan"), { renaming = null }, max = Elements.MAX_NAME) { renaming = null; onRename(e, it) } }
+}
+
+private const val COLUMNS = 3
+
+@Composable
+private fun <T> Grid(items: List<T>, item: @Composable (T, Modifier) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.chunked(COLUMNS).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { item(it, Modifier.weight(1f)) }
+                repeat(COLUMNS - row.size) { Box(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Tile(name: String, picture: Bitmap?, paper: Int, onClick: () -> Unit, onLong: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
+    Column(
+        modifier.fillMaxWidth().pressScale(source).clip(Radii.button).combinedClickable(source, LocalIndication.current, role = Role.Button, onLongClick = onLong, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().height(64.dp).clip(Radii.button).background(Color(paper or 0xFF000000.toInt())).border(1.dp, ChromeBorder, Radii.button).padding(8.dp), contentAlignment = Alignment.Center) {
+            picture?.let { FinePicture(remember(it) { it.asImageBitmap() }, null, Modifier.fillMaxSize()) }
+        }
+        Text(name, color = TextPrimary, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 4.dp))
+    }
 }

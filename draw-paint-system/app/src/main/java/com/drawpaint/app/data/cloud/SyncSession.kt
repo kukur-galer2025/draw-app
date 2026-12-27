@@ -1,5 +1,9 @@
 package com.drawpaint.app.data.cloud
 
+import android.util.Log
+import com.drawpaint.app.data.reasonOf
+import com.drawpaint.app.data.storageFull
+import com.drawpaint.app.data.text
 import com.drawpaint.app.tr
 import android.content.Context
 import android.os.SystemClock
@@ -8,11 +12,17 @@ import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.AudioImport
 import com.drawpaint.app.data.AudioMark
 import com.drawpaint.app.data.Notebook
+import com.drawpaint.app.data.Flatten
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.Recording
 import com.drawpaint.app.data.Transcript
+import com.drawpaint.app.engine.InkChange
+import com.drawpaint.app.engine.PagePatch
 import com.drawpaint.app.engine.PaintEngine
+import com.drawpaint.app.engine.Pictures
 import com.drawpaint.app.engine.Stroke
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +36,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -35,8 +47,12 @@ import java.io.IOException
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
 import kotlin.math.min
+import com.drawpaint.app.CommentAlerts
+import com.drawpaint.app.data.Trash
 
 data class OnlineMember(val id: Long, val name: String, val color: String, val role: String)
 
@@ -47,7 +63,8 @@ data class SyncStatus(val state: SyncState, val message: String? = null, val pen
 /**
  * Sinkron realtime satu buku catatan yang sedang dibuka.
  *
- * - Goresan pen/stabilo/penghapus dikirim sebagai op "stroke.add" dan diputar ulang di perangkat lain.
+ * - Goresan pen dan stabilo dikirim sebagai op "stroke.add" dan diputar ulang di perangkat lain; goresan yang terhapus
+ *   sebagai "stroke.remove".
  * - Perubahan lain (teks, gambar, isi warna, undo, hapus layer...) dikirim sebagai snapshot halaman.
  * - Semua perubahan status berjalan di satu thread [worker] agar urutannya terjaga.
  */
@@ -58,17 +75,22 @@ class SyncSession(
     private val notebooks: NotebookStore,
     private val cloud: Cloud,
     initial: Notebook,
-    private val link: CloudLink,
+    private var link: CloudLink,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val worker = Dispatchers.IO.limitedParallelism(1)
+    private val book = initial.id
     private var notebook = initial
+    /** Selesai begitu buku ini mendapat gilirannya ([SyncTurn]); perubahan dari editor menunggu berurutan. */
+    private val ready = CompletableDeferred<Unit>()
     private var realtime: RealtimeClient? = null
     private val me get() = cloud.account.user.value?.id ?: -1L
     private val channel get() = "presence-notebook.${link.remoteId}"
     val remoteId get() = link.remoteId
     /** Ada anggota lain di buku ini. */
     val shared get() = link.shared
+    /** Judul buku untuk semua anggota. */
+    suspend fun rename(title: String) = cloud.renameRemote(link.remoteId, title)
 
     private val _status = MutableStateFlow(SyncStatus(SyncState.CONNECTING, pending = link.outbox.size))
     val status: StateFlow<SyncStatus> = _status
@@ -85,22 +107,61 @@ class SyncSession(
     /** Halaman yang sedang terbuka diganti snapshot dari kolaborator: editor perlu memuat ulang. */
     private val _reload = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val reload: SharedFlow<String> = _reload
+    private val _restored = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** Isi halaman yang tidak sedang terbuka diganti kiriman kolaborator. */
+    val restored: SharedFlow<String> = _restored
 
     // ---- dipasang oleh editor (dipanggil di main thread)
     @Volatile var engine: PaintEngine? = null
-    /** Simpan halaman yang terbuka ke disk, lalu panggil callback. */
-    var saver: ((() -> Unit) -> Unit)? = null
+    /** Simpan halaman ini ke disk, lalu panggil callback: false = tidak tersimpan, atau bukan halaman yang sedang terbuka. */
+    var saver: ((String, (Boolean) -> Unit) -> Unit)? = null
 
+    /** Halaman yang terbuka di editor; null selama dimuat dan sesudah ditutup. */
     @Volatile private var openPage: String? = null
-    /** Halaman yang isinya baru diganti snapshot: editor tidak boleh menyimpan isi lama di atasnya. */
+    /** Halaman yang sedang dibaca editor dari penyimpanan: isinya tidak boleh diganti di belakangnya. */
+    @Volatile private var opening: String? = null
+    /** Halaman terbuka yang semua goresan kolaboratornya sudah digambar, jadi yang baru datang langsung digambar juga. */
+    private var caughtUp: String? = null
+    /** Halaman yang isinya baru diganti di penyimpanan: editor tidak boleh menyimpan isi lama di atasnya. */
     @Volatile private var saveBlocked: String? = null
+    /** Halaman di kanvas dan op kolaborator terakhir yang sudah digambar di sana; hanya di main thread. */
+    private var drawnPage: String? = null
+    private var drawnSeq = -1L
+    /** Semua yang menunggu di [PendingOps] saat halaman ini dibuka sudah digambar; juga hanya di main thread. */
+    private var drawnAll = false
+    /** Urutan goresan kita sendiri, naik terus. Yang sampai [openedAt] dibuat sebelum halamannya dibuka. */
+    private val order = AtomicLong(System.currentTimeMillis() * 1000)
+    @Volatile private var openedAt = 0L
+    /** Goresan kita sampai urutan ini sudah tersimpan di halamannya. */
+    private val savedOwn = HashMap<String, Long>()
 
     fun canSave(localPage: String) = saveBlocked != localPage
-    private val credits = AtomicInteger(0)
-    private var lastRevision = -1
+    /** Yang sudah ada di kanvas [localPage]. Main thread, tepat sebelum halamannya disimpan. */
+    fun drawnUpTo(localPage: String) =
+        if (drawnPage != localPage) PendingOps.Drawn(-1, -1) else PendingOps.Drawn(drawnSeq, if (drawnAll) order.get() else -1)
+    /** [localPage] sudah tersimpan bersama semua yang ada di [drawn]. */
+    fun onPageSaved(localPage: String, drawn: PendingOps.Drawn) = synchronized(savedOwn) {
+        savedOwn[localPage] = max(savedOwn[localPage] ?: -1L, drawn.own)
+        PendingOps.dropUpTo(store, localPage, drawn)
+    }
+
+    private val ledger = ChangeLedger()
+    /** Op diterima dan digambar berurutan, dari mana pun datangnya. Urutan kunci: [snapLock], [opsLock], [pagesLock]. */
+    private val opsLock = Mutex()
+    /** Isi halaman dikirim atau diambil satu per satu. */
+    private val snapLock = Mutex()
+    /** Halaman yang isinya di server lebih baru daripada di sini -> seq isi itu. */
+    private val behind: MutableMap<String, Long> = ConcurrentHashMap()
+    /** Op terakhir tiap halaman, punya siapa pun. */
+    private val lastOp = HashMap<String, Long>()
+    /** Berapa kali halaman ditandai perlu dikirim: yang berubah lagi selama dikirim tetap tercatat belum terkirim. */
+    private val changes = HashMap<String, Int>()
+    /** Layer tiap halaman yang sudah dikenal server. */
+    private val known = HashMap<String, Set<String>>()
+    /** Halaman lain yang baru menerima goresan kolaborator, dimasukkan ke isinya setelah jeda. */
+    private var settleJob: Job? = null
     private var snapshotJob: Job? = null
     private val pushSignal = Channel<Unit>(Channel.CONFLATED)
-    private val dirtySnapshots = LinkedHashSet<String>()
     /** Halaman yang pratinjau web-nya perlu dikirim ulang (diakses di [worker]). */
     private val dirtyPreviews = LinkedHashSet<String>()
     @Volatile private var lastLocalEdit = 0L
@@ -112,21 +173,59 @@ class SyncSession(
     fun start() {
         if (started) return
         started = true
-        scope.launch(worker) { connect() }
-        scope.launch { for (s in pushSignal) { delay(120); withContext(worker) { pushNow() } } }
-        scope.launch { while (true) { delay(LIVE_INTERVAL_MS); withContext(worker) { pushLive() } } }
-        scope.launch { while (true) { delay(PREVIEW_INTERVAL_MS); withContext(worker) { pushPreviews() } } }
+        SyncTurn.want(book)
+        scope.launch(worker) {
+            SyncTurn.take(book)
+            // Pengiriman di latar baru saja selesai: yang tersimpan bisa lebih baru daripada saat bukunya dibuka.
+            CloudLink.load(store, book)?.let { link = it }
+            notebooks.latest(book)?.let { if (it != notebook) { notebook = it; _updates.tryEmit(it) } }
+            ready.complete(Unit)
+            connect()
+        }
+        scope.launch { ready.await(); for (s in pushSignal) { delay(120); withContext(worker) { pushNow() } } }
+        scope.launch { ready.await(); while (true) { delay(LIVE_INTERVAL_MS); withContext(worker) { soundLock.withLock { pushLive() } } } }
+        scope.launch { ready.await(); while (true) { delay(PREVIEW_INTERVAL_MS); withContext(worker) { pushPreviews() } } }
     }
 
+    private fun onWorker(block: suspend () -> Unit) = scope.launch(worker) { ready.await(); block() }
+
     fun stop() {
-        val rt = realtime
-        scope.launch(worker) {
-            withTimeoutOrNull(3000) { pushNow() }
-            save()
-            rt?.disconnect()
-            if (link.outbox.isNotEmpty()) SyncWorker.enqueue(context)
-            scope.cancel()
+        onWorker {
+            openPage = null; caughtUp = null
+            try {
+                // Didaftarkan dulu: aplikasinya bisa langsung ditutup juga.
+                if (hasRest()) SyncWorker.enqueue(context)
+                if (CloudSync.soundWaiting(store, notebooks, notebook)) SyncWorker.enqueueSound(context)
+                withTimeoutOrNull(LAST_STROKES_MS) { pushOps() }
+                realtime?.disconnect()
+                // Foto, teks, dan kertas baru dikirim sebagai isi halaman, yang lebih lama daripada goresan.
+                SyncTurn.yielding(book, LAST_PAGES_MS) { pushNow() }
+                save()
+                if (hasRest()) SyncWorker.enqueue(context)
+            } catch (e: IOException) {
+                Log.w("SyncSession", "Buku tidak tersimpan saat ditutup", e)
+            } finally {
+                SyncTurn.leave(book)
+                scope.cancel()
+            }
         }
+    }
+
+    private fun hasRest() = CloudSync.hasRest(link)
+
+    /**
+     * Kirim goresan dan isi halaman yang tertinggal di buku yang tidak sedang dibuka; gilirannya dipegang pemanggil.
+     * True = koneksinya putus, coba lagi nanti.
+     */
+    suspend fun sendRest(): Boolean = once { pushNow() }
+
+    /** Seperti [sendRest], untuk rekaman suara yang belum lengkap di server. */
+    suspend fun sendSound(): Boolean = once { syncRecordings() }
+
+    private suspend fun once(work: suspend () -> Unit): Boolean {
+        ready.complete(Unit)
+        try { withContext(worker) { work() } } finally { save(); scope.cancel() }
+        return _status.value.state == SyncState.OFFLINE
     }
 
     private suspend fun connect() {
@@ -135,8 +234,8 @@ class SyncSession(
             val cfg = cloud.realtime()
             val rt = RealtimeClient(cloud.api, cfg, scope)
             realtime = rt
-            rt.subscribe(channel) { event, data -> scope.launch(worker) { onChannelEvent(event, data) } }
-            rt.subscribe("private-App.Models.User.$me") { event, data -> scope.launch(worker) { onUserEvent(event, data) } }
+            rt.subscribe(channel) { event, data -> onWorker { onChannelEvent(event, data) } }
+            rt.subscribe("private-App.Models.User.$me") { event, data -> onWorker { onUserEvent(event, data) } }
             rt.connect()
             // Setiap kali tersambung (lagi), kejar event yang terlewat.
             scope.launch { rt.connected.collect { if (it) withContext(worker) { catchUp() } } }
@@ -152,11 +251,13 @@ class SyncSession(
             _status.value = SyncStatus(SyncState.SYNCING, pending = link.outbox.size)
             refreshMeta()
             // Halaman yang ditambahkan saat buku tidak dibuka (disalin dari buku lain, dipulihkan dari Sampah).
-            if (_role.value.canEdit) notebook.pages.filter { it !in link.pages }.forEach { if (ensureRemotePage(it) != null) dirtySnapshots.add(it) }
+            if (_role.value.canEdit) notebook.pages.filter { it !in link.pages }.forEach { if (ensureRemotePage(it) != null) needsSend(it) }
             refreshPages()
             pull()
             pushNow()
-            dirtySnapshots.toList().forEach { uploadSnapshot(it) }
+            adoptBehind()
+            settleWaiting()
+            link.unsent.toList().forEach { uploadSnapshot(it) }
             // Halaman yang berubah saat offline atau sebelum ada penampil web: pratinjaunya dikirim bertahap.
             if (_role.value.canEdit) notebook.pages.filter { previewStale(it) }.forEach { dirtyPreviews.add(it) }
             syncRecordings()
@@ -167,113 +268,189 @@ class SyncSession(
         }
     }
 
-    private fun failed(e: Exception) {
+    /** Satu permintaan gagal. */
+    private suspend fun failed(e: Exception) {
+        if (e is CancellationException) return
+        if (e is ApiException && e.noAccess) {
+            // Bisa jadi hanya satu halaman atau berkas yang sudah tidak ada, atau peran kita berubah: tanyakan bukunya dulu.
+            val lost = runCatching { refreshMeta(); refreshPages() }.exceptionOrNull()
+            if (lost == null) {
+                _status.value = SyncStatus(SyncState.SYNCED, pending = link.outbox.size)
+                return
+            }
+            if (lost is Exception && !(lost is ApiException && lost.noAccess)) return failed(lost)
+        }
         _status.value = when {
-            e is ApiException && (e.status == 403 || e.status == 404) -> SyncStatus(SyncState.ERROR, tr("Akses ke buku ini sudah tidak ada"), link.outbox.size)
+            e is ApiException && e.noAccess -> SyncStatus(SyncState.ERROR, tr("Akses ke buku ini sudah tidak ada"), link.outbox.size)
             e is ApiException && e.status == 401 -> SyncStatus(SyncState.ERROR, tr("Sesi login berakhir. Masuk lagi."), link.outbox.size)
-            e is IOException -> SyncStatus(SyncState.OFFLINE, tr("Offline: perubahan disimpan dan dikirim nanti"), link.outbox.size)
-            else -> SyncStatus(SyncState.ERROR, e.message, link.outbox.size)
+            e is IOException && !storageFull(e) -> SyncStatus(SyncState.OFFLINE, tr("Offline: perubahan disimpan dan dikirim nanti"), link.outbox.size)
+            else -> SyncStatus(SyncState.ERROR, reasonOf(e), link.outbox.size)
         }
     }
 
-    private fun save() = CloudLink.save(store, notebook.id, link)
+    private fun save() = CloudLink.update(store, notebook.id, link)
 
     // ================================================================== dari editor
 
-    /** Halaman [localPage] sudah dimuat dan siap: putar goresan kolaborator yang tertunda. */
+    /** Editor mulai membaca [localPage] dari penyimpanan. Dipanggil di main thread. */
+    fun onPageOpening(localPage: String) { opening = localPage }
+
+    /** Halaman [localPage] sudah dimuat dan siap: gambar goresan kolaborator yang tertunda. */
     fun onPageOpened(localPage: String) {
         if (saveBlocked == localPage) saveBlocked = null
-        lastRevision = -1
-        credits.set(0)
-        scope.launch(worker) {
-            openPage = localPage
+        drawnPage = localPage; drawnSeq = -1L; drawnAll = false
+        openedAt = order.get()
+        ledger.opened(localPage)
+        onWorker {
+            openPage = localPage; caughtUp = null
+            if (opening == localPage) opening = null
             announceViewing()
             if (_role.value.canEdit && previewStale(localPage)) dirtyPreviews.add(localPage)
-            val pending = PendingOps.take(store, localPage)
-            if (pending.isNotEmpty()) withContext(Dispatchers.Main) { pending.forEach { drawRemote(it) } }
+            if (!awaitShown(localPage)) return@onWorker
+            opsLock.withLock { drawWaiting(localPage) }
+            // Isinya tadi menunggu tulisan-tulisan ini; lihat [upload].
+            if (caughtUp == localPage && localPage in link.unsent) markSnapshot(localPage)
+            if (localPage in behind) attempt { adoptBehind() }
         }
     }
 
+    /** Mesin gambar menyusul beberapa saat sesudah editornya; sebelum itu goresannya tidak punya tempat. False = halamannya sudah ditutup. */
+    private suspend fun awaitShown(localPage: String): Boolean {
+        withTimeoutOrNull(OPEN_WAIT_MS) { while (openPage == localPage && engine?.shows(localPage) != true) delay(OPEN_POLL_MS) }
+        return openPage == localPage && engine?.shows(localPage) == true
+    }
+
+    /** Gambar semua goresan kolaborator yang tercatat untuk halaman yang terbuka ([opsLock] dipegang pemanggil). */
+    private suspend fun drawWaiting(localPage: String) {
+        if (openPage != localPage || caughtUp == localPage) return
+        // Yang kita tulis sesudah halamannya dibuka sudah ada di kanvas.
+        val ops = PendingOps.read(store, localPage).filter { op -> PendingOps.ownOrder(op).let { it == null || it <= openedAt } }
+        val drawn = withContext(Dispatchers.Main) {
+            ops.all { drawRemote(localPage, it) }.also { if (it && drawnPage == localPage) drawnAll = true }
+        }
+        if (drawn && openPage == localPage) caughtUp = localPage
+    }
+
     fun onPageClosed(localPage: String) {
-        scope.launch(worker) {
-            if (openPage == localPage) openPage = null
-            // Halaman ditutup = sudah tersimpan: pratinjau bisa langsung dikirim.
+        snapshotJob?.cancel()
+        onWorker {
+            if (openPage == localPage) { openPage = null; caughtUp = null }
+            // Halaman ditutup = sudah tersimpan: isinya yang belum terkirim dan pratinjaunya tidak perlu menunggu jeda lagi.
+            if (localPage in link.unsent) pushSignal.trySend(Unit)
+            if (localPage in behind) attempt { adoptBehind() }
+            settleLater()
             if (localPage in dirtyPreviews) { delay(PREVIEW_CLOSE_DELAY_MS); pushPreviews() }
         }
-        snapshotJob?.cancel()
     }
+
+    private fun settleLater() {
+        settleJob?.cancel()
+        settleJob = scope.launch { delay(SETTLE_MS); onWorker { attempt { settleWaiting() } } }
+    }
+
+    /** Masukkan goresan yang menunggu ke halaman-halaman yang tidak sedang terbuka, supaya terlihat tanpa membukanya. */
+    private suspend fun settleWaiting() {
+        for (page in notebook.pages) if (page != openPage && page != opening && PendingOps.has(store, page)) settle(page)
+    }
+
+    /** False = masih ada yang menunggu di [localPage]. */
+    private suspend fun settle(localPage: String): Boolean {
+        if (!PendingOps.has(store, localPage)) return true
+        // Layer tujuannya bisa jadi baru datang bersama isi halaman yang lebih baru.
+        if (localPage in behind) return false
+        val done = withContext(Dispatchers.Default) {
+            store.writing(localPage) { localPage != openPage && localPage != opening && !SyncTurn.wanted(book) && WaitingInk.settle(store, localPage) }
+        }
+        if (done) _restored.tryEmit(localPage)
+        return done
+    }
+
+    private suspend fun attempt(block: suspend () -> Unit) { try { block() } catch (e: Exception) { failed(e) } }
 
     /** Goresan baru dari pengguna di halaman [localPage]. Dipanggil di main thread. */
     fun onLocalStroke(localPage: String, stroke: Stroke, layerName: String?, replayable: Boolean = true) {
         if (!_role.value.canEdit) return
         lastLocalEdit = SystemClock.uptimeMillis()
-        scope.launch(worker) { dirtyPreviews.add(localPage) }
+        onWorker { dirtyPreviews.add(localPage) }
         // Tidak bisa diputar ulang persis di perangkat lain: kirim isi halaman saja.
-        if (!replayable) { scope.launch(worker) { markSnapshot(localPage) }; return }
-        credits.incrementAndGet()
+        if (!replayable) { onWorker { markSnapshot(localPage) }; return }
+        ledger.told(localPage)
         val payload = StrokeCodec.encode(stroke, layerName)
-        scope.launch(worker) {
-            if (payload.toString().length > MAX_PAYLOAD) { markSnapshot(localPage); return@launch }
-            val id = UUID.randomUUID().toString()
-            link.mine.add(id)
-            link.outbox.add(JSONObject().put("client_op_id", id).put("type", "stroke.add").put("local_page", localPage).put("payload", payload))
-            save()
-            _status.value = _status.value.copy(pending = link.outbox.size)
-            pushSignal.trySend(Unit)
+        val at = order.incrementAndGet()
+        onWorker {
+            if (payload.toString().length > MAX_PAYLOAD || !serverKnows(localPage, stroke.layerId, layerName)) markSnapshot(localPage)
+            else enqueue(localPage, listOf(InkOps.ADD to payload), at)
         }
     }
 
+    /** Goresan di layer yang belum pernah dikirim tidak punya tempat di perangkat lain; layernya harus sampai dulu bersama isi halamannya. */
+    private fun serverKnows(localPage: String, layerId: String, name: String?): Boolean =
+        name == NotebookStore.INK_LAYER || name == NotebookStore.HIGHLIGHT_LAYER || layerId in known.getOrPut(localPage) { PageBase.layerIds(store, localPage) }
+
     /**
-     * Revisi dokumen berubah. Kalau naiknya lebih banyak dari jumlah goresan (lokal + kolaborator),
-     * berarti ada perubahan lain: kirim snapshot halaman setelah jeda singkat.
+     * Penerima perubahan tinta di halaman [localPage] (penghapus, coret untuk menghapus, rapikan), dipanggil di thread GL
+     * sebelum perubahannya dilaporkan ke [onPageChanged].
      */
-    fun onRevision(localPage: String, revision: Int) {
-        if (localPage != openPage) return
-        if (lastRevision < 0 || revision < lastRevision) { lastRevision = revision; return }
-        val delta = revision - lastRevision
-        lastRevision = revision
-        if (delta == 0) return
-        val c = credits.get()
-        val used = min(c, delta)
-        credits.addAndGet(-used)
+    fun inkSink(localPage: String): (InkChange) -> Unit = sink@{ change ->
+        if (!_role.value.canEdit) return@sink
+        lastLocalEdit = SystemClock.uptimeMillis()
+        // Terlalu besar untuk op: tidak dicatat, jadi [onPageChanged] mengirim isi halamannya.
+        val fits = InkOps.fits(change)
+        if (fits) ledger.told(localPage)
+        val at = order.incrementAndGet()
+        onWorker {
+            dirtyPreviews.add(localPage)
+            if (!fits) return@onWorker
+            if (serverKnows(localPage, change.layerId, change.layerName)) enqueue(localPage, InkOps.encode(change), at) else markSnapshot(localPage)
+        }
+    }
+
+    /** [at] = urutannya, lihat [order]. */
+    private fun enqueue(localPage: String, ops: List<Pair<String, JSONObject>>, at: Long) {
+        for ((type, payload) in ops) {
+            val id = UUID.randomUUID().toString()
+            link.mine.add(id)
+            link.outbox.add(JSONObject().put("client_op_id", id).put("type", type).put("local_page", localPage).put("payload", payload))
+        }
+        // Begitu terkirim, anggota lain melihatnya; di sini pun harus tetap ada walau aplikasinya mati sebelum halamannya disimpan.
+        synchronized(savedOwn) {
+            if (at > (savedOwn[localPage] ?: -1L)) PendingOps.append(store, localPage, ops.map { (type, payload) -> again(type, payload, at) })
+        }
+        save()
+        _status.value = _status.value.copy(pending = link.outbox.size)
+        pushSignal.trySend(Unit)
+    }
+
+    /**
+     * Isi halaman berubah [count] kali. Kalau lebih banyak dari goresan yang dikirim satu per satu (punya kita dan
+     * kolaborator), ada perubahan lain: kirim isi halamannya setelah jeda singkat.
+     */
+    fun onPageChanged(localPage: String, count: Int) {
         // Ditandai belum terkirim: kalau kolaborator mengirim snapshot lebih dulu, isinya digabung, bukan ditimpa.
-        if (delta > used && _role.value.canEdit) scope.launch(worker) { markSnapshot(localPage) }
+        if (ledger.changed(localPage, count) && _role.value.canEdit) onWorker { markSnapshot(localPage) }
     }
 
-    /** Ukuran halaman berubah (papan tulis diperluas): kirim snapshot segera supaya anggota lain ikut melebar. */
-    fun onPageResized(localPage: String) {
-        if (_role.value.canEdit) scope.launch(worker) { markSnapshot(localPage) }
+    /** Halaman [ids] diubah langsung di penyimpanan, bukan lewat kanvas (kertasnya diganti, versi lamanya dipulihkan). */
+    fun onPagesChanged(ids: List<String>) {
+        if (!_role.value.canEdit || ids.isEmpty()) return
+        onWorker {
+            ids.forEach { needsSend(it); dirtyPreviews.add(it) }
+            ids.forEach { uploadSnapshot(it) }
+        }
     }
 
-    /** Daftar halaman diubah di editor (tambah, hapus, duplikat, pindah, ganti nama). */
-    fun onLocalNotebookChanged(updated: Notebook) {
-        scope.launch(worker) {
+    /** Buku diubah di editor (halaman ditambah, dihapus, disalin, dipindah; ganti nama; rekaman) dan sudah disimpan. */
+    fun onLocalNotebookChanged(changed: Notebook) {
+        onWorker {
             val before = notebook
+            // Selama menunggu giliran, buku bisa berubah lagi. Yang dikirim selalu keadaan terakhir.
+            val updated = notebooks.latest(changed.id) ?: changed
             notebook = updated
             if (updated.recordings != before.recordings) scheduleRecordings(RECORDING_SETTLE_MS)
-            if (!_role.value.canEdit) return@launch
+            if (!_role.value.canEdit) return@onWorker
             try {
                 if (updated.name != before.name) renameRemote(updated.name)
-                // Halaman baru (termasuk duplikat).
-                updated.pages.filter { it !in link.pages }.forEach { local ->
-                    val remote = ensureRemotePage(local)
-                    if (remote != null) uploadSnapshot(local)
-                }
-                // Halaman dihapus.
-                link.pages.keys.filter { it !in updated.pages }.toList().forEach { local ->
-                    val remote = link.pages.remove(local) ?: return@forEach
-                    runCatching { cloud.api.delete("/api/v1/notebooks/${link.remoteId}/pages/$remote", socketId = socketId()) }.onFailure { /* halaman sudah tidak ada */ }
-                }
-                // Urutan.
-                val order = updated.pages.mapNotNull { link.pages[it] }
-                if (order != lastRemoteOrder && order.isNotEmpty()) {
-                    try {
-                        cloud.api.put("/api/v1/notebooks/${link.remoteId}/pages/order", JSONObject().put("order", JSONArray(order)), socketId())
-                        lastRemoteOrder = order
-                    } catch (e: ApiException) {
-                        if (e.status == 422) refreshPages() else throw e
-                    }
-                }
+                pushPages().forEach { uploadSnapshot(it) }
                 // Daftar isi sesudah halaman baru punya id server.
                 if (updated.outlineUpdatedAt > link.outlineSentAt) {
                     if (ShelfSync.pushOutline(cloud.api, link, updated, socketId())) save() else refreshMeta()
@@ -285,6 +462,30 @@ class SyncSession(
         }
     }
 
+    /** Daftar halaman dikirim atau diambil bergiliran: halaman yang baru separuh diunduh jangan dikira sudah dihapus di sini. */
+    private val pagesLock = Mutex()
+
+    /** Samakan daftar halaman di server dengan buku ini; hasilnya halaman baru yang isinya belum dikirim. */
+    private suspend fun pushPages(): List<String> = pagesLock.withLock {
+        val fresh = notebook.pages.filter { it !in link.pages && ensureRemotePage(it) != null }
+        // Dibaca lagi: selama menunggu server, daftarnya bisa berubah.
+        val pages = notebook.pages
+        link.pages.keys.filter { it !in pages }.forEach { local ->
+            val remote = link.pages.remove(local) ?: return@forEach
+            runCatching { cloud.api.delete("/api/v1/notebooks/${link.remoteId}/pages/$remote", socketId = socketId()) }.onFailure { /* halaman sudah tidak ada */ }
+        }
+        val order = pages.mapNotNull { link.pages[it] }
+        if (order != lastRemoteOrder && order.isNotEmpty()) {
+            try {
+                cloud.api.put("/api/v1/notebooks/${link.remoteId}/pages/order", JSONObject().put("order", JSONArray(order)), socketId())
+                lastRemoteOrder = order
+            } catch (e: ApiException) {
+                if (e.status == 422) pullPages() else throw e
+            }
+        }
+        fresh
+    }
+
     // ================================================================== kirim
 
     private fun socketId() = realtime?.socketId?.value
@@ -292,7 +493,7 @@ class SyncSession(
     private suspend fun pushNow() {
         if (!_role.value.canEdit) return
         pushOps()
-        if (link.outbox.isEmpty()) dirtySnapshots.toList().forEach { uploadSnapshot(it) }
+        if (link.outbox.isEmpty()) link.unsent.toList().forEach { uploadSnapshot(it) }
     }
 
     /** Kirim antrean goresan saja. [uploadSnapshot] memakai ini, bukan [pushNow], supaya keduanya tidak saling memanggil. */
@@ -303,7 +504,7 @@ class SyncSession(
             val ops = JSONArray()
             val sent = ArrayList<JSONObject>()
             for (op in batch) {
-                val local = op.optString("local_page")
+                val local = op.text("local_page")
                 val remote = link.pages[local] ?: ensureRemotePage(local)
                 if (remote == null) { link.outbox.remove(op); continue }
                 ops.put(JSONObject().put("client_op_id", op.getString("client_op_id")).put("type", op.getString("type"))
@@ -315,8 +516,10 @@ class SyncSession(
                 val res = cloud.api.post("/api/v1/notebooks/${link.remoteId}/ops", JSONObject().put("ops", ops), socketId())
                 link.outbox.removeAll(sent.toSet())
                 // Kalau op kita langsung menyambung seq terakhir, majukan seq tanpa menarik ulang.
-                val seqs = res.getJSONArray("results").objects().filter { !it.isNull("seq") && !it.optBoolean("duplicate") }
-                    .map { it.getLong("seq") }.sorted()
+                val results = res.getJSONArray("results").objects().filter { !it.isNull("seq") }
+                val pageOf = sent.associate { it.getString("client_op_id") to it.text("local_page") }
+                for (r in results) pageOf[r.text("client_op_id")]?.let { noteOp(it, r.getLong("seq")) }
+                val seqs = results.filter { !it.optBoolean("duplicate") }.map { it.getLong("seq") }.sorted()
                 if (seqs.isNotEmpty() && seqs.first() == link.appliedSeq + 1 && seqs.last() - seqs.first() == (seqs.size - 1).toLong()) {
                     link.appliedSeq = seqs.last()
                 }
@@ -325,7 +528,7 @@ class SyncSession(
                 _status.value = SyncStatus(SyncState.SYNCED, pending = link.outbox.size)
             } catch (e: ApiException) {
                 when (e.status) {
-                    403, 404 -> { failed(e); refreshMeta(); return }
+                    403, 404 -> { failed(e); return }
                     422 -> { link.outbox.removeAll(sent.toSet()); save() } // data ditolak: buang agar antrean tidak macet
                     429 -> delay(5000)
                     else -> { failed(e); return }
@@ -350,84 +553,259 @@ class SyncSession(
         return id
     }
 
-    private fun markSnapshot(localPage: String) {
-        dirtySnapshots.add(localPage)
-        dirtyPreviews.add(localPage)
-        snapshotJob?.cancel()
-        snapshotJob = scope.launch { delay(SNAPSHOT_DELAY_MS); withContext(worker) { uploadSnapshot(localPage) } }
+    private fun needsSend(localPage: String, yes: Boolean = true) {
+        if (if (yes) link.unsent.add(localPage) else link.unsent.remove(localPage)) save()
     }
 
+    /** Goresan kita sendiri untuk [PendingOps]. */
+    private fun again(type: String, payload: JSONObject, at: Long) = PendingOps.own(JSONObject().put("seq", 0).put("type", type).put("payload", payload), at)
+
+    private fun noteOp(localPage: String, seq: Long) { lastOp[localPage] = max(lastOp[localPage] ?: 0L, seq) }
+
+    /** Isi [localPage] berubah dan perlu dikirim; ditunda sebentar supaya perubahan yang beruntun dikirim sekaligus. */
+    private fun markSnapshot(localPage: String) {
+        needsSend(localPage)
+        changes[localPage] = (changes[localPage] ?: 0) + 1
+        dirtyPreviews.add(localPage)
+        snapshotJob?.cancel()
+        // Yang dibatalkan hanya jedanya, bukan pengiriman yang sudah berjalan.
+        snapshotJob = scope.launch { delay(SNAPSHOT_DELAY_MS); onWorker { uploadSnapshot(localPage) } }
+    }
+
+    private suspend fun uploadSnapshot(localPage: String) = attempt { snapLock.withLock { upload(localPage) } }
+
     /**
-     * Kirim isi halaman. Hanya setelah semua goresan kita terkirim, supaya tidak tergambar dua kali.
-     * Kalau kolaborator sudah menyimpan snapshot lain sejak asal bersama kita, snapshot itu
-     * digabung dengan isi kita dulu ([mergeSnapshot]), lalu hasilnya dikirim.
+     * Kirim isi halaman, setelah semua goresan kita terkirim. Isi itu dinyatakan memuat semua op sampai seq tertentu; op
+     * sesudahnya diputar ulang di atasnya oleh yang menerimanya. Karena itu halaman yang masih menunggu tulisan ([PendingOps])
+     * belum dikirim: tulisan itu akan terhapus di sana. Isi dari kolaborator yang lebih baru digabung dulu.
      */
-    private suspend fun uploadSnapshot(localPage: String) {
-        if (!_role.value.canEdit || localPage !in notebook.pages) { dirtySnapshots.remove(localPage); return }
-        dirtySnapshots.add(localPage)
-        try {
+    private suspend fun upload(localPage: String) {
+        if (!_role.value.canEdit || localPage !in notebook.pages) { needsSend(localPage, false); return }
+        needsSend(localPage)
+        var rounds = 0
+        while (rounds++ < MAX_ROUNDS) {
             pushOps()
             if (link.outbox.isNotEmpty()) return
             pull()
             val remote = ensureRemotePage(localPage) ?: return
-            repeat(MAX_MERGE_ATTEMPTS) {
-                if (localPage == openPage) saveOpenPage()
+            if (localPage in behind && !adopt(localPage, newest()[remote])) return
+            val upTo = link.appliedSeq
+            val mark = changes[localPage]
+            if (localPage == openPage) {
+                if (!saveOpenPage(localPage)) return
+                if (PendingOps.read(store, localPage).any { PendingOps.ownOrder(it) == null && it.optLong("seq") <= upTo }) return
+            } else if (!settle(localPage)) return
+            val zip = tempZip("mine")
+            try {
+                PageArchive.zip(store, localPage, zip)
+                // Selagi disimpan, ada goresan baru: isinya sudah memuat lebih dari [upTo], jadi goresan itu bisa tergambar dua kali di sana.
+                val newer = link.outbox.any { it.text("local_page") == localPage } || (lastOp[localPage] ?: 0L) > upTo
+                if (newer && rounds < MAX_ROUNDS) continue
                 val base = link.bases[localPage]?.takeIf { PageBase.exists(store, localPage) }
-                when (val r = CloudSync.uploadSnapshot(cloud, store, link.remoteId, localPage, remote, link.appliedSeq, socketId(), base)) {
-                    is CloudSync.SnapshotResult.Saved -> {
-                        link.bases[localPage] = r.assetId
-                        save()
-                        dirtySnapshots.remove(localPage)
-                        return
-                    }
-                    is CloudSync.SnapshotResult.Conflict -> {
-                        if (!mergeSnapshot(localPage, r.assetId, r.seq)) { dirtySnapshots.remove(localPage); return }
-                        pull()
-                    }
-                    CloudSync.SnapshotResult.Rejected -> { dirtySnapshots.remove(localPage); return }
+                when (val r = CloudSync.uploadSnapshot(cloud, store, link.remoteId, localPage, remote, upTo, socketId(), base, zip,
+                    onSending = { link.sending(localPage, it); save() },
+                    onSaved = { link.based(localPage, it, upTo); known.remove(localPage); save() },
+                )) {
+                    is CloudSync.SnapshotResult.Conflict -> if (!adopt(localPage, Newest(r.assetId, r.seq))) return
+                    is CloudSync.SnapshotResult.Saved -> { if (changes[localPage] == mark) needsSend(localPage, false); return }
+                    CloudSync.SnapshotResult.Rejected -> { needsSend(localPage, false); return }
                 }
+            } finally {
+                zip.delete()
             }
-        } catch (e: Exception) {
-            failed(e)
         }
     }
 
-    /**
-     * Gabung snapshot kolaborator ([assetId], sampai op [seq]) dengan isi halaman di perangkat ini.
-     * False bila tidak bisa (belum ada asal bersama): pemanggil memakai snapshot mereka apa adanya.
-     */
-    private suspend fun mergeSnapshot(localPage: String, assetId: String, seq: Long): Boolean {
-        if (!PageBase.exists(store, localPage)) return false
-        val tag = UUID.randomUUID().toString()
-        val theirs = File(context.cacheDir, "theirs_$tag.zip")
-        val mine = File(context.cacheDir, "mine_$tag.zip")
-        val merged = File(context.cacheDir, "merged_$tag.zip")
-        try {
-            cloud.api.download("/api/v1/notebooks/${link.remoteId}/assets/$assetId/download", theirs)
-            val open = localPage == openPage
-            if (open) saveOpenPage()
-            PageArchive.zip(store, localPage, mine)
-            val result = withContext(Dispatchers.Default) {
-                PageMerge.merge(PageMerge.readZip(PageBase.file(store, localPage)), PageMerge.readZip(mine), PageMerge.readZip(theirs))
-            }
-            PageMerge.writeZip(result, merged)
-            // Goresan kolaborator yang belum digambar di halaman ini dan belum ada di snapshot mereka.
-            val pending = PendingOps.take(store, localPage).filter { it.optLong("seq") > seq }
-            if (open) {
-                openPage = null
-                saveBlocked = localPage
-            }
-            PageArchive.restore(store, localPage, merged)
-            PendingOps.replace(store, localPage, pending)
-            PageBase.set(store, localPage, theirs)
-            link.bases[localPage] = assetId
-            save()
-            if (open) _reload.tryEmit(localPage)
-            return true
-        } finally {
-            theirs.delete(); mine.delete(); merged.delete()
+    // ================================================================== isi halaman dari kolaborator
+
+    /** Isi halaman di server: aset snapshot dan op terakhir yang sudah termasuk di dalamnya. */
+    private class Newest(val asset: String, val seq: Long)
+
+    private fun snapshotOf(rp: JSONObject): Newest? =
+        rp.optJSONObject("snapshot")?.let { s -> s.text("asset_id").ifEmpty { null }?.let { Newest(it, s.optLong("seq")) } }
+
+    /** Isi terbaru tiap halaman (id server). Selalu ditanyakan lagi: yang tercatat di [behind] bisa sudah kita ganti sendiri. */
+    private suspend fun newest(): Map<String, Newest> =
+        cloud.api.get("/api/v1/notebooks/${link.remoteId}/pages").getJSONArray("data").objects()
+            .mapNotNull { rp -> snapshotOf(rp)?.let { rp.getString("id") to it } }.toMap()
+
+    /** Ambil isi halaman yang lebih baru di server, yang sedang terbuka lebih dulu. */
+    private suspend fun adoptBehind() {
+        if (behind.isEmpty()) return
+        snapLock.withLock {
+            val now = newest()
+            for (page in behind.keys.sortedByDescending { it == openPage }) adopt(page, link.pages[page]?.let(now::get))
         }
     }
+
+    private enum class Adopted { DONE, /** Halamannya baru dibuka atau ditutup: ulangi dengan cara yang sesuai. */ MOVED, LATER }
+
+    /**
+     * Masukkan isi [new] dari server ke halaman di sini tanpa membuang yang kita ubah sendiri ([snapLock] dipegang pemanggil).
+     * False = belum bisa sekarang; halamannya tetap tercatat di [behind].
+     */
+    private suspend fun adopt(localPage: String, new: Newest?): Boolean {
+        if (new == null || link.bases[localPage] == new.asset || localPage !in notebook.pages) { behind.remove(localPage); return true }
+        behind[localPage] = new.seq
+        val zip = tempZip("theirs")
+        try {
+            cloud.api.download("/api/v1/notebooks/${link.remoteId}/assets/${new.asset}/download", zip)
+            // Kiriman kita sendiri yang jawabannya tidak sempat tercatat: isi di sini adalah lanjutannya, tidak ada yang digabung.
+            if (link.isOurs(localPage, new.asset)) { settled(localPage, new, zip); return true }
+            if (link.appliedSeq < new.seq) pull()
+            val theirs = PageMerge.readZip(zip)
+            val base = baseUpTo(localPage, new.seq)
+            repeat(MAX_ROUNDS) {
+                val r = when (localPage) {
+                    openPage -> adoptOpen(localPage, new, zip, theirs, base)
+                    opening -> { delay(PATCH_RETRY_MS); Adopted.MOVED }
+                    else -> adoptClosed(localPage, new, zip, theirs, base)
+                }
+                if (r == Adopted.LATER) { retryLater(); return false }
+                if (r == Adopted.DONE) {
+                    // Goresan di layer yang baru datang bersama isi tadi.
+                    if (localPage == openPage) opsLock.withLock { drawWaiting(localPage) }
+                    if (localPage in link.unsent) markSnapshot(localPage)
+                    return true
+                }
+            }
+            retryLater()
+            return false
+        } finally {
+            zip.delete()
+        }
+    }
+
+    private fun retryLater() { scope.launch { delay(ADOPT_RETRY_MS); onWorker { attempt { adoptBehind() } } } }
+
+    /** Isi halaman di sini sudah memuat [new] (berkas [zip]). */
+    private fun settled(localPage: String, new: Newest, zip: File) {
+        PageBase.set(store, localPage, zip)
+        link.based(localPage, new.asset, new.seq)
+        known.remove(localPage)
+        behind.remove(localPage)
+        save()
+    }
+
+    /**
+     * Asal bersama halaman ini, dimajukan dengan goresan sampai [seq]: yang berbeda darinya di isi mereka memang mereka ubah
+     * dengan cara lain. null = tidak ada asal bersama.
+     */
+    private suspend fun baseUpTo(localPage: String, seq: Long): InkFold.Folded? {
+        if (localPage !in link.bases || !PageBase.exists(store, localPage)) return null
+        val base = PageMerge.readZip(PageBase.file(store, localPage))
+        // Dari versi aplikasi yang belum mencatat seq-nya: goresan mana yang sudah termasuk tidak diketahui.
+        val from = link.baseSeqs[localPage] ?: return InkFold.Folded(base, painted = false)
+        return InkFold.fold(base, opsBetween(localPage, from, seq))
+    }
+
+    private suspend fun opsBetween(localPage: String, after: Long, upTo: Long): List<JSONObject> {
+        val remote = link.pages[localPage] ?: return emptyList()
+        val out = ArrayList<JSONObject>()
+        if (after < upTo) CloudSync.forEachOp(cloud, link.remoteId, after, upTo, remote) { if (it.text("type") in InkOps.TYPES) out.add(it) }
+        return out
+    }
+
+    /** Tidak ada perubahan kita yang belum terkirim, dan isi mereka tidak bisa dibandingkan dengan pasti: pakai isi mereka apa adanya. */
+    private fun takesTheirs(localPage: String, base: InkFold.Folded?) = localPage !in link.unsent && (base == null || base.painted)
+
+    /** Yang masih menunggu setelah isi halamannya diganti dengan isi server sampai [seq]; goresan kita tetap digambar lagi. */
+    private fun stillWaiting(localPage: String, seq: Long) = PendingOps.read(store, localPage).filter { PendingOps.ownOrder(it) != null || it.optLong("seq") > seq }
+
+    private fun merged(localPage: String, seq: Long, theirs: Map<String, ByteArray>, base: InkFold.Folded?): File {
+        val mine = InkFold.fold(PageArchive.entries(store, localPage), PendingOps.read(store, localPage).filter { PendingOps.ownOrder(it) == null && it.optLong("seq") <= seq })
+        return tempZip("merged").also { PageMerge.writeZip(PageMerge.merge(base?.page.orEmpty(), mine.page, theirs), it) }
+    }
+
+    private suspend fun adoptClosed(localPage: String, new: Newest, zip: File, theirs: Map<String, ByteArray>, base: InkFold.Folded?): Adopted {
+        val whole = takesTheirs(localPage, base)
+        val since = if (whole) opsBetween(localPage, new.seq, Long.MAX_VALUE) + unsentInk(localPage) else emptyList()
+        if (whole != takesTheirs(localPage, base)) return Adopted.MOVED
+        val done = store.writing(localPage) {
+            // Bukunya sedang dibuka lagi: urusannya diteruskan sesi yang baru.
+            if (SyncTurn.wanted(book)) throw CancellationException("Bukunya dibuka lagi")
+            if (localPage == opening || localPage == openPage) return@writing false
+            val content = if (whole) zip else merged(localPage, new.seq, theirs, base)
+            try { PageArchive.restore(store, localPage, content) } finally { if (content !== zip) content.delete() }
+            PendingOps.replace(store, localPage, if (whole) since else stillWaiting(localPage, new.seq))
+            settled(localPage, new, zip)
+            true
+        }
+        if (!done) return Adopted.MOVED
+        settle(localPage)
+        if (!whole) withContext(Dispatchers.Default) { store.writing(localPage) { if (localPage != opening && localPage != openPage) Flatten.thumb(store, localPage) } }
+        _restored.tryEmit(localPage)
+        return Adopted.DONE
+    }
+
+    private suspend fun adoptOpen(localPage: String, new: Newest, zip: File, theirs: Map<String, ByteArray>, base: InkFold.Folded?): Adopted {
+        if (!awaitShown(localPage)) return if (openPage == localPage) Adopted.LATER else Adopted.MOVED
+        opsLock.withLock { drawWaiting(localPage) }
+        val plan = (if (base == null || base.painted) null else withContext(Dispatchers.Default) { PagePlan.of(base.page, theirs) })
+            ?: return reload(localPage, new, zip, theirs, base)
+        if (plan.layers.isNotEmpty()) {
+            theirs.forEach { (name, bytes) -> if (name.startsWith("layers/") && name.endsWith(".${ArtworkStore.PICTURE}")) Pictures.add(bytes) }
+            if (!patch(localPage, plan)) return if (openPage == localPage) Adopted.LATER else Adopted.MOVED
+            // Baru dianggap termasuk setelah tersimpan; kalau tidak, isi yang lama nanti dikira perubahan kita.
+            if (!saveOpenPage(localPage)) return if (openPage == localPage) Adopted.LATER else Adopted.MOVED
+        }
+        settled(localPage, new, zip)
+        return Adopted.DONE
+    }
+
+    /** Terapkan [plan] ke kanvas; menunggu sampai yang sedang digeser, dihapus, atau dilukis pengguna selesai. */
+    private suspend fun patch(localPage: String, plan: PagePatch): Boolean {
+        repeat(PATCH_TRIES) {
+            if (openPage != localPage) return false
+            val ok = CompletableDeferred<Boolean>()
+            withContext(Dispatchers.Main) {
+                val e = engine?.takeIf { it.shows(localPage) }
+                if (e == null) ok.complete(false) else e.patch(localPage, plan) { if (it) ledger.told(localPage); ok.complete(it) }
+            }
+            if (withTimeoutOrNull(SAVE_WAIT_MS) { ok.await() } == true) return true
+            delay(PATCH_RETRY_MS)
+        }
+        return false
+    }
+
+    /**
+     * Ganti isi halaman yang terbuka di penyimpanan, lalu minta editor memuatnya ulang: kertas, ukuran, atau susunan layernya
+     * berubah. Goresan yang dibuat sesudah isinya disimpan masih tercatat di [PendingOps] dan digambar lagi sesudahnya.
+     */
+    private suspend fun reload(localPage: String, new: Newest, zip: File, theirs: Map<String, ByteArray>, base: InkFold.Folded?): Adopted {
+        for (round in 1..MAX_ROUNDS) {
+            val mark = changes[localPage]
+            if (!saveOpenPage(localPage)) return if (openPage == localPage) Adopted.LATER else Adopted.MOVED
+            val whole = takesTheirs(localPage, base)
+            val since = if (whole) opsBetween(localPage, new.seq, Long.MAX_VALUE) else emptyList()
+            val content = if (whole) zip else withContext(Dispatchers.Default) { merged(localPage, new.seq, theirs, base) }
+            try {
+                if (openPage != localPage) return Adopted.MOVED
+                // Sementara itu halamannya berubah lagi, atau goresan kita sampai ke server sesudah daftarnya diambil.
+                val moved = changes[localPage] != mark || whole && (lastOp[localPage] ?: 0L) > max(new.seq, since.maxOfOrNull { it.optLong("seq") } ?: 0L)
+                if (moved && round < MAX_ROUNDS) continue
+                // Dari sini tanpa jeda: autosave ditahan sampai halamannya dimuat ulang.
+                openPage = null; caughtUp = null
+                saveBlocked = localPage
+                store.writing(localPage) {
+                    PageArchive.restore(store, localPage, content)
+                    PendingOps.replace(store, localPage, if (whole) since + unsentInk(localPage) else stillWaiting(localPage, new.seq))
+                    settled(localPage, new, zip)
+                }
+            } finally {
+                if (content !== zip) content.delete()
+            }
+            _reload.tryEmit(localPage)
+            return Adopted.DONE
+        }
+        return Adopted.LATER
+    }
+
+    /** Goresan kita di [localPage] yang belum sampai ke server. */
+    private fun unsentInk(localPage: String) =
+        link.outbox.filter { it.text("local_page") == localPage }.map { again(it.getString("type"), it.getJSONObject("payload"), 0L) }
+
+    private fun tempZip(name: String) = File(context.cacheDir, "${name}_${UUID.randomUUID()}.zip")
 
     private fun previewStale(localPage: String): Boolean {
         val version = PagePreview.version(store, localPage) ?: return false
@@ -446,8 +824,7 @@ class SyncSession(
             if (local !in notebook.pages) { dirtyPreviews.remove(local); continue }
             val remote = link.remotePage(local) ?: continue
             if (local == openPage) {
-                if (SystemClock.uptimeMillis() - lastLocalEdit < PREVIEW_IDLE_MS) continue
-                saveOpenPage()
+                if (SystemClock.uptimeMillis() - lastLocalEdit < PREVIEW_IDLE_MS || !saveOpenPage(local)) continue
             }
             val updated = PagePreview.version(store, local)
             if (updated == null || link.previews[local] == updated) { dirtyPreviews.remove(local); continue }
@@ -467,11 +844,11 @@ class SyncSession(
         }
     }
 
-    private suspend fun saveOpenPage() {
-        val s = saver ?: return
-        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
-        withContext(Dispatchers.Main) { s { done.complete(Unit) } }
-        withTimeoutOrNull(15_000) { done.await() }
+    /** Simpan [localPage] yang sedang terbuka. False = gagal, atau halamannya sudah berganti. */
+    private suspend fun saveOpenPage(localPage: String): Boolean {
+        val done = CompletableDeferred<Boolean>()
+        withContext(Dispatchers.Main) { saver?.invoke(localPage) { done.complete(it) } ?: done.complete(false) }
+        return withTimeoutOrNull(SAVE_WAIT_MS) { done.await() } == true
     }
 
     private suspend fun renameRemote(name: String) {
@@ -485,36 +862,65 @@ class SyncSession(
 
     private suspend fun pull() {
         var guard = 0
+        var pruned = false
         while (guard++ < 1000) {
             val res = cloud.api.get("/api/v1/notebooks/${link.remoteId}/ops", mapOf("after" to link.appliedSeq, "limit" to 500))
             val ops = res.getJSONArray("ops").objects()
-            for (op in ops) {
-                handleRemoteOp(op)
-                link.appliedSeq = op.getLong("seq")
-            }
-            res.optJSONArray("snapshot_required")?.let { a -> for (i in 0 until a.length()) reloadPageFromServer(a.getString(i)) }
+            receive(ops)
+            // Sebagian op lama sudah dipangkas server; isinya ada di snapshot halamannya.
+            if ((res.optJSONArray("snapshot_required")?.length() ?: 0) > 0) pruned = true
             if (!res.optBoolean("has_more") || ops.isEmpty()) break
         }
-        save()
+        if (pruned) refreshPages()
     }
 
-    private suspend fun handleRemoteOp(op: JSONObject) {
-        if (op.optLong("user_id") == me && op.optString("client_op_id") in link.mine) return
-        if (op.optString("type") != "stroke.add") return
-        val remotePage = op.optString("page_id")
+    /** Op dari server, urut menurut seq; yang sudah pernah diterima dilewati. */
+    private suspend fun receive(ops: List<JSONObject>) = opsLock.withLock {
+        try {
+            for (op in ops) {
+                val seq = op.getLong("seq")
+                if (seq <= link.appliedSeq) continue
+                handleRemoteOp(op, seq)
+                link.appliedSeq = max(link.appliedSeq, seq)
+            }
+        } finally {
+            save()
+        }
+    }
+
+    private suspend fun handleRemoteOp(op: JSONObject, seq: Long) {
+        val mine = op.optLong("user_id") == me && op.text("client_op_id") in link.mine
+        val remotePage = op.text("page_id")
+        if (mine) { link.localPage(remotePage)?.let { noteOp(it, seq) }; return }
+        if (op.text("type") !in InkOps.TYPES) return
         val local = link.localPage(remotePage) ?: run { refreshPages(); link.localPage(remotePage) } ?: return
-        if (local == openPage) withContext(Dispatchers.Main) { drawRemote(op) }
-        else PendingOps.append(store, local, op)
+        noteOp(local, seq)
+        // Dicatat dulu, baru digambar; dihapus dari catatan setelah halamannya tersimpan.
+        PendingOps.append(store, local, listOf(op))
+        if (local == caughtUp && !withContext(Dispatchers.Main) { drawRemote(local, op) }) caughtUp = null
+        else if (local != openPage) settleLater()
     }
 
-    /** Main thread. */
-    private fun drawRemote(op: JSONObject) {
-        val e = engine ?: return
-        val d = StrokeCodec.decode(op.optJSONObject("payload") ?: return) ?: return
+    /** Main thread. False = halamannya tidak sedang ada di kanvas, atau layernya baru datang bersama isi halaman berikutnya. */
+    private fun drawRemote(localPage: String, op: JSONObject): Boolean {
+        val e = engine?.takeIf { it.shows(localPage) } ?: return false
+        val seq = op.optLong("seq")
+        val payload = op.optJSONObject("payload")
         val layers = e.state.value.layers
-        val layerId = layers.firstOrNull { it.id == d.layerId }?.id
-            ?: layers.firstOrNull { it.name == d.layerName }?.id ?: return
-        if (e.applyRemoteStroke(layerId, d.brush, d.points, d.erase, d.seed)) credits.incrementAndGet()
+        fun layer(id: String, name: String) = (layers.firstOrNull { it.id == id } ?: layers.firstOrNull { it.name == name })?.id
+        val removal = payload?.takeIf { op.text("type") == InkOps.REMOVE }?.let(StrokeCodec::decodeRemoval)
+        val stroke = payload?.takeIf { op.text("type") == InkOps.ADD }?.let(StrokeCodec::decode)
+        val on = if (removal != null) layer(removal.layerId, removal.layerName) else if (stroke != null) layer(stroke.layerId, stroke.layerName) else null
+        if (on != null) {
+            val drawn = if (removal != null) e.applyRemoteRemove(on, removal.keys)
+            else stroke!!.let { d -> e.applyRemoteStroke(on, d.brush, d.points, d.erase, d.seed, d.lean) }
+            if (drawn) ledger.told(localPage)
+        } else if (removal != null || stroke != null) {
+            // Layernya belum ada di sini. Isi halaman yang lebih baru sudah memuat goresan sampai seq-nya; sesudah itu menunggu layernya.
+            if (behind[localPage]?.let { seq > it } == true) return false
+        }
+        if (drawnPage == localPage) drawnSeq = max(drawnSeq, seq)
+        return true
     }
 
     private suspend fun onChannelEvent(event: String, data: JSONObject?) {
@@ -523,27 +929,28 @@ class SyncSession(
                 if (data == null) return
                 val from = data.optLong("from_seq"); val to = data.optLong("to_seq")
                 val ops = data.optJSONArray("ops")
-                if (data.optBoolean("inline") && ops != null && from == link.appliedSeq + 1) {
-                    ops.objects().forEach { handleRemoteOp(it) }
-                    link.appliedSeq = to
-                    save()
-                } else if (to > link.appliedSeq) {
-                    runCatching { pull() }.onFailure { if (it is Exception) failed(it) }
+                if (to > link.appliedSeq) attempt {
+                    if (data.optBoolean("inline") && ops != null && from <= link.appliedSeq + 1) receive(ops.objects()) else pull()
+                    adoptBehind()
                 }
             }
             "notebook.changed" -> {
-                val kind = data?.optString("kind") ?: return
+                val kind = data?.text("kind") ?: return
                 val d = data.optJSONObject("data") ?: JSONObject()
-                val by = data.optLong("user_id", -1)
                 runCatching {
                     when (kind) {
-                        "pages.changed" -> refreshPages()
-                        "snapshot.created" -> if (by != me) applySnapshot(d.getString("page_id"), d.getString("asset_id"), d.getLong("seq"))
+                        "pages.changed" -> { refreshPages(); adoptBehind() }
+                        // Juga dari perangkat kita yang lain; kiriman perangkat ini sendiri tidak dikembalikan ke sini.
+                        "snapshot.created" -> {
+                            val local = link.localPage(d.getString("page_id"))
+                            if (local == null) refreshPages()
+                            else if (link.bases[local] != d.getString("asset_id")) { behind[local] = d.getLong("seq"); adoptBehind() }
+                        }
                         "recording.changed", "recording.deleted" -> scheduleRecordings(0)
                         "comment.changed" -> loadComments()
                         "member.joined", "member.updated", "member.removed" -> {
                             if (kind == "member.removed" && d.optLong("user_id") == me) {
-                                _status.value = SyncStatus(SyncState.ERROR, tr("Anda dikeluarkan dari buku ini"))
+                                _status.value = SyncStatus(SyncState.ERROR, tr("Kamu dikeluarkan dari buku ini"))
                             } else refreshMeta()
                         }
                         "notebook.updated" -> refreshMeta()
@@ -562,7 +969,7 @@ class SyncSession(
                 announceViewing() // supaya yang baru bergabung langsung tahu kita di halaman mana
             }
             "pusher_internal:member_removed" -> {
-                val id = data?.optString("user_id")?.toLongOrNull() ?: return
+                val id = data?.text("user_id")?.toLongOrNull() ?: return
                 _members.value = _members.value.filter { it.id != id }
                 _viewing.value = _viewing.value - id
             }
@@ -577,9 +984,9 @@ class SyncSession(
     private suspend fun onUserEvent(event: String, data: JSONObject?) {
         if (event != "user.notified") return
         val d = data?.optJSONObject("data") ?: return
-        if (d.optString("notebook_id") != link.remoteId) return
-        when (data.optString("kind")) {
-            "notebook.removed" -> _status.value = SyncStatus(SyncState.ERROR, tr("Anda dikeluarkan dari buku ini"))
+        if (d.text("notebook_id") != link.remoteId) return
+        when (data.text("kind")) {
+            "notebook.removed" -> _status.value = SyncStatus(SyncState.ERROR, tr("Kamu dikeluarkan dari buku ini"))
             "notebook.deleted" -> _status.value = SyncStatus(SyncState.ERROR, tr("Buku ini dihapus pemiliknya"))
             else -> runCatching { refreshMeta() }.onFailure { if (it is Exception) failed(it) }
         }
@@ -593,43 +1000,46 @@ class SyncSession(
     }
 
     private fun memberFrom(o: JSONObject?): OnlineMember? = o?.let {
-        OnlineMember(it.optLong("id"), it.optString("name"), it.optString("color", "#3949AB"), it.optString("role"))
+        OnlineMember(it.optLong("id"), it.text("name"), it.text("color", "#3949AB"), it.text("role"))
     }
 
     private suspend fun refreshMeta() {
         val nb = cloud.api.get("/api/v1/notebooks/${link.remoteId}").getJSONObject("data")
-        val role = CloudRole.of(nb.optString("role"))
+        val role = CloudRole.of(nb.text("role"))
         if (role != link.role) { link.role = role; save() }
         _role.value = role
         link.shared = nb.optInt("members_count", 1) > 1 || role != CloudRole.OWNER
-        val title = nb.optString("title")
+        val title = nb.text("title")
         if (title.isNotEmpty() && title != notebook.name) {
-            notebook = notebooks.rename(notebook, title)
+            notebook = withContext(Dispatchers.IO) { notebooks.rename(notebook, title) }
             _updates.tryEmit(notebook)
         }
         // Rak milik pengguna ini (dari perangkatnya yang lain) dan daftar isi buku (dari anggota mana pun).
         var next = notebook
         ShelfSync.applyShelf(next, nb.optJSONObject("shelf"))?.let { next = it }
         ShelfSync.applyOutline(next, nb.optJSONObject("settings"), link)?.let { next = it; link.outlineSentAt = it.outlineUpdatedAt; save() }
+        ShelfSync.applySource(next, nb.optJSONObject("settings"))?.let { next = it }
         if (next != notebook) {
-            notebooks.save(next, touch = false)
-            notebook = next
-            _updates.tryEmit(next)
+            notebook = notebooks.commit(notebook, next, touch = false)
+            _updates.tryEmit(notebook)
         }
     }
 
     /** Samakan daftar halaman lokal dengan server. */
-    private suspend fun refreshPages() {
+    private suspend fun refreshPages() = pagesLock.withLock { pullPages() }
+
+    private suspend fun pullPages() {
         val remote = cloud.api.get("/api/v1/notebooks/${link.remoteId}/pages").getJSONArray("data").objects()
         val remoteIds = remote.map { it.getString("id") }
-        var nb = notebook
+        val before = notebook
+        var nb = before
         var changed = false
         // Halaman baru dari kolaborator.
         remote.forEachIndexed { i, rp ->
             val rid = rp.getString("id")
             if (link.localPage(rid) != null) return@forEachIndexed
             // Halaman kita sendiri yang dibuat dengan client_ref = id lokal.
-            val ref = rp.optString("client_ref")
+            val ref = rp.text("client_ref")
             if (ref.isNotEmpty() && ref in nb.pages) { link.pages[ref] = rid; return@forEachIndexed }
             val local = CloudSync.createLocalPage(cloud, store, notebooks, nb, link.remoteId, rp, i + 1)
             CloudSync.rememberBase(store, link, local, rp)
@@ -641,13 +1051,19 @@ class SyncSession(
             nb = nb.copy(pages = nb.pages + local)
             changed = true
         }
+        // Isi yang diganti anggota lain, atau perangkat kita yang lain, selama buku ini tidak dibuka.
+        for (rp in remote) {
+            val local = link.localPage(rp.getString("id")) ?: continue
+            val snap = snapshotOf(rp) ?: continue
+            if (link.bases[local] == snap.asset) link.baseSeqs[local] = snap.seq else behind[local] = snap.seq
+        }
         // Halaman yang dihapus kolaborator.
         val gone = link.pages.filterValues { it !in remoteIds }.keys.toList()
         if (gone.isNotEmpty() && nb.pages.size > gone.size) {
             gone.forEach { local ->
                 link.pages.remove(local)
                 // Ke Sampah: bisa dikembalikan kalau kolaborator keliru menghapusnya.
-                if (local != openPage) runCatching { com.drawpaint.app.data.Trash(store).putPage(nb, local) }
+                if (local != openPage) runCatching { Trash(store).putPage(nb, local) }
             }
             nb = nb.copy(pages = nb.pages.filter { it !in gone })
             changed = true
@@ -659,50 +1075,8 @@ class SyncSession(
         lastRemoteOrder = remoteIds
         save()
         if (changed) {
-            // Rak dan daftar isi hanya lokal: ambil versi terbaru di disk supaya tidak tertimpa salinan lama.
-            runCatching { notebooks.load(nb.id) }.getOrNull()?.let { disk ->
-                nb = nb.copy(folder = disk.folder, tags = disk.tags, favorite = disk.favorite, outline = disk.outline,
-                    shelfUpdatedAt = disk.shelfUpdatedAt, outlineUpdatedAt = disk.outlineUpdatedAt)
-            }
-            notebooks.save(nb)
-            notebook = nb
-            _updates.tryEmit(nb)
-        }
-    }
-
-    /**
-     * Kolaborator mengirim snapshot halaman. Kalau halaman ini punya perubahan kita yang belum terkirim,
-     * keduanya digabung lalu hasilnya dikirim. Kalau tidak, isi lokal diganti dan goresan sesudahnya diputar ulang.
-     */
-    private suspend fun applySnapshot(remotePage: String, assetId: String, seq: Long) {
-        val local = link.localPage(remotePage) ?: run { refreshPages(); return }
-        if (link.bases[local] == assetId) return
-        pushNow()
-        if (local in dirtySnapshots && _role.value.canEdit && mergeSnapshot(local, assetId, seq)) {
-            markSnapshot(local)
-            return
-        }
-        val zip = File(context.cacheDir, "snap_${UUID.randomUUID()}.zip")
-        try {
-            cloud.api.download("/api/v1/notebooks/${link.remoteId}/assets/$assetId/download", zip)
-            val after = ArrayList<JSONObject>()
-            CloudSync.forEachOp(cloud, link.remoteId, seq, link.appliedSeq, remotePage) { after.add(it) }
-            if (local == openPage) {
-                // Hentikan goresan masuk dan autosave sampai halaman dimuat ulang.
-                openPage = null
-                saveBlocked = local
-                PageArchive.restore(store, local, zip)
-                PendingOps.replace(store, local, after)
-                _reload.tryEmit(local)
-            } else {
-                PageArchive.restore(store, local, zip)
-                PendingOps.replace(store, local, after)
-            }
-            PageBase.set(store, local, zip)
-            link.bases[local] = assetId
-            save()
-        } finally {
-            zip.delete()
+            notebook = notebooks.commit(before, nb)
+            _updates.tryEmit(notebook)
         }
     }
 
@@ -713,9 +1087,6 @@ class SyncSession(
     val comments: StateFlow<List<NoteComment>> = _comments
     val myId get() = me
     private val commentsBase get() = "/api/v1/notebooks/${link.remoteId}/comments"
-
-    /** Muat ulang komentar dari server (diam-diam bila gagal; dicoba lagi saat tersambung lagi). */
-    fun refreshComments() { scope.launch(Dispatchers.IO) { runCatching { loadComments() } } }
 
     private suspend fun loadComments() {
         val data = cloud.api.get(commentsBase).getJSONArray("data").objects()
@@ -731,7 +1102,7 @@ class SyncSession(
     /** Pemberitahuan di utas ini sudah dibaca. */
     suspend fun markThreadRead(rootId: String) {
         runCatching { Alerts.readThread(cloud.api, rootId) }
-        com.drawpaint.app.CommentAlerts.dismiss(context, rootId)
+        CommentAlerts.dismiss(context, rootId)
     }
 
     /** Komentar baru di titik (x, y) halaman lokal [localPage]. Semua anggota, termasuk yang hanya melihat, boleh berkomentar. */
@@ -769,6 +1140,8 @@ class SyncSession(
     // ================================================================== rekaman suara
 
     private var recordingsJob: Job? = null
+    /** Rekaman dikerjakan satu per satu: dua yang bersamaan akan mengirim potongan yang sama dua kali. */
+    private val soundLock = Mutex()
 
     private fun scheduleRecordings(delayMs: Long) {
         recordingsJob?.cancel()
@@ -781,13 +1154,14 @@ class SyncSession(
      * Samakan rekaman buku ini dengan server: unggah rekaman kita yang sudah selesai (audio + tanda waktu
      * tiap tulisan), unduh rekaman kolaborator, dan teruskan penghapusan ke dua arah.
      */
-    private suspend fun syncRecordings() {
+    private suspend fun syncRecordings() = soundLock.withLock {
         pushLive()
         try {
             val base = "/api/v1/notebooks/${link.remoteId}/recordings"
             val remote = cloud.api.get(base).getJSONArray("data").objects()
             val remoteIds = remote.map { it.getString("id") }.toSet()
-            var nb = notebook
+            val before = notebook
+            var nb = before
             var changed = false
             val deletedHere = HashSet<String>()
 
@@ -821,6 +1195,7 @@ class SyncSession(
                     val audio = notebooks.audioFile(nb, rec.id)
                     if (!audio.exists() || audio.length() == 0L) continue
                     link.recordings[rec.id] = uploadRecording(base, nb, rec, audio, remote)
+                    link.titles[rec.id] = rec.label.take(Recording.MAX_LABEL)
                     save()
                 }
             }
@@ -832,11 +1207,12 @@ class SyncSession(
                 if (known != null) {
                     // Rekaman kolaborator yang masih berjalan: ambil potongan dan tanda waktu baru.
                     if (known in link.received) nb = receiveLive(base, nb, known, r)?.also { changed = true } ?: nb
+                    nb = syncTitle(base, nb, known, r)?.also { changed = true } ?: nb
                     continue
                 }
-                val ref = r.optString("client_ref")
+                val ref = r.text("client_ref")
                 if (ref.isNotEmpty() && nb.recordings.any { it.id == ref }) { link.recordings[ref] = rid; continue }
-                val asset = r.optString("asset_id").takeIf { it.isNotEmpty() && it != "null" }
+                val asset = r.text("asset_id").ifEmpty { null }
                 val segments = r.optJSONArray("segments")?.length() ?: 0
                 if (asset == null && segments == 0) continue
                 val localId = "cloud_$rid"
@@ -848,24 +1224,36 @@ class SyncSession(
                     appendSegments(nb, localId, r)
                 }
                 notebooks.writeMarks(nb.id, localId, remoteMarks(base, rid, localId))
-                val started = r.optString("started_at").let { s ->
+                val started = r.text("started_at").let { s ->
                     runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()
                 } ?: System.currentTimeMillis()
-                nb = nb.copy(recordings = nb.recordings + Recording(localId, r.optString("title", tr("Rekaman")), started, r.optLong("duration_ms")))
+                nb = nb.copy(recordings = nb.recordings + Recording(localId, r.text("title", tr("Rekaman")), started, r.optLong("duration_ms")))
                 link.recordings[localId] = rid
+                link.titles[localId] = r.text("title")
                 changed = true
             }
             save()
             syncTranscripts(base, nb, remote, deletedHere)
             if (changed) {
                 nb = nb.copy(recordings = nb.recordings.sortedBy { it.startedAt })
-                notebooks.save(nb)
-                notebook = nb
-                _updates.tryEmit(nb)
+                notebook = notebooks.commit(before, nb)
+                _updates.tryEmit(notebook)
             }
         } catch (e: Exception) {
             failed(e)
         }
+    }
+
+    /** Nama rekaman yang diganti di perangkat ini dikirim, yang diganti anggota lain diambil. Hasil null = tidak berubah di sini. */
+    private suspend fun syncTitle(base: String, nb: Notebook, local: String, r: JSONObject): Notebook? {
+        val rec = nb.recordings.firstOrNull { it.id == local } ?: return null
+        val (name, send) = Recording.mergeLabel(rec.label.take(Recording.MAX_LABEL), r.text("title"), link.titles[local])
+        if (send) {
+            if (!_role.value.canEdit) return null
+            cloud.api.patch("$base/${r.getString("id")}", JSONObject().put("title", name), socketId())
+        }
+        link.titles[local] = name
+        return if (name == rec.label.take(Recording.MAX_LABEL)) null else nb.copy(recordings = nb.recordings.map { if (it.id == local) it.copy(label = name) else it })
     }
 
     /** Dipanggil setelah transkrip dibuat di perangkat ini, supaya segera terkirim ke anggota lain. */
@@ -898,7 +1286,7 @@ class SyncSession(
     private suspend fun remoteMarks(base: String, rid: String, localId: String): List<AudioMark> =
         cloud.api.get("$base/$rid").getJSONObject("data").optJSONArray("marks")?.objects().orEmpty()
             .mapNotNull { m ->
-                val page = link.localPage(m.optString("page_id")) ?: return@mapNotNull null
+                val page = link.localPage(m.text("page_id")) ?: return@mapNotNull null
                 val b = m.optJSONArray("bounds")
                 AudioMark(localId, m.optLong("t"), page,
                     b?.optDouble(0)?.toFloat() ?: 0f, b?.optDouble(1)?.toFloat() ?: 0f,
@@ -928,7 +1316,13 @@ class SyncSession(
     /** Rekaman kolaborator yang dikirim per potongan: perbarui audio, tanda waktu, dan durasinya. */
     private suspend fun receiveLive(base: String, nb: Notebook, localId: String, r: JSONObject): Notebook? {
         val rec = nb.recordings.firstOrNull { it.id == localId } ?: return null
-        val gotAudio = appendSegments(nb, localId, r)
+        // File utuh dari server menggantikan potongannya.
+        val file = r.text("asset_id").ifEmpty { null }
+        val gotAudio = if (file == null) appendSegments(nb, localId, r) else {
+            cloud.api.download("/api/v1/notebooks/${link.remoteId}/assets/$file/download", notebooks.audioFile(nb, localId))
+            link.received.remove(localId)
+            true
+        }
         val localMarks = notebooks.marks(nb).count { it.recordingId == localId }
         if (r.optInt("marks_count") != localMarks) notebooks.writeMarks(nb.id, localId, remoteMarks(base, r.getString("id"), localId))
         val duration = r.optLong("duration_ms")
@@ -953,29 +1347,29 @@ class SyncSession(
                     val created = cloud.api.post(base, JSONObject().put("title", rec.label.take(120)).put("client_ref", rec.id)
                         .put("started_at", Instant.ofEpochMilli(rec.startedAt).toString()), socketId()).getJSONObject("data")
                     link.recordings[rec.id] = created.getString("id")
-                    state = JSONObject().put("offset", 0L).put("index", 0).put("marks", 0)
+                    link.titles[rec.id] = rec.label.take(Recording.MAX_LABEL)
+                    state = LiveAudio.begin()
                     link.live[rec.id] = state
                     save()
                 }
                 val rid = link.recordings[rec.id] ?: continue
                 val audio = notebooks.audioFile(notebook, rec.id)
                 val elapsed = if (running) RecordingService.active.value?.elapsedMs() ?: 0L else rec.durationMs
-                val offset = state.getLong("offset")
-                val end = if (running) LiveAudio.safeEnd(audio, offset) else audio.length()
-                if (end > offset) {
-                    val piece = File(context.cacheDir, "live_${UUID.randomUUID()}.aac")
-                    try {
-                        LiveAudio.copyRange(audio, offset, end, piece)
-                        val asset = cloud.api.uploadFile(link.remoteId, piece, "audio", "audio/aac", socketId())
-                        val index = state.getInt("index")
-                        cloud.api.post("$base/$rid/segments", JSONObject().put("asset_id", asset.getString("id"))
-                            .put("index", index).put("duration_ms", elapsed), socketId())
-                        state.put("offset", end).put("index", index + 1)
-                        save()
-                    } finally {
-                        piece.delete()
+                LiveAudio.send(state, audio, running, object : LiveAudio.Receiver {
+                    override suspend fun upload(from: Long, to: Long): String {
+                        val piece = File(context.cacheDir, "live_${UUID.randomUUID()}.aac")
+                        try {
+                            LiveAudio.copyRange(audio, from, to, piece)
+                            return cloud.api.uploadFile(link.remoteId, piece, "audio", "audio/aac", socketId()).getString("id")
+                        } finally {
+                            piece.delete()
+                        }
                     }
-                }
+                    override suspend fun append(asset: String, index: Int) {
+                        cloud.api.post("$base/$rid/segments", JSONObject().put("asset_id", asset).put("index", index).put("duration_ms", elapsed), socketId())
+                    }
+                    override fun save() = this@SyncSession.save()
+                })
                 val marks = notebooks.marks(notebook).filter { it.recordingId == rec.id }
                 val sent = state.getInt("marks")
                 if (marks.size > sent) {
@@ -987,7 +1381,9 @@ class SyncSession(
                     save()
                 }
                 if (!running && rec.durationMs > 0) {
-                    cloud.api.patch("$base/$rid", JSONObject().put("duration_ms", rec.durationMs), socketId())
+                    val end = JSONObject().put("duration_ms", rec.durationMs)
+                    if (LiveAudio.whole(state)) end.put("asset_id", cloud.api.uploadFile(link.remoteId, audio, "audio", "audio/aac", socketId()).getString("id"))
+                    cloud.api.patch("$base/$rid", end, socketId())
                     link.live.remove(rec.id)
                     save()
                 }
@@ -1003,7 +1399,7 @@ class SyncSession(
     /** Unggah satu rekaman; mengembalikan id rekaman di server. */
     private suspend fun uploadRecording(base: String, nb: Notebook, rec: Recording, audio: File, remote: List<JSONObject>): String {
         // Unggahan sebelumnya sudah sampai server tapi jawabannya hilang.
-        remote.firstOrNull { it.optString("client_ref") == rec.id && it.optLong("created_by") == me }?.let { return it.getString("id") }
+        remote.firstOrNull { it.text("client_ref") == rec.id && it.optLong("created_by") == me }?.let { return it.getString("id") }
         val asset = cloud.api.uploadFile(link.remoteId, audio, "audio", AudioImport.mime(audio), socketId())
         val marks = notebooks.marks(nb).filter { it.recordingId == rec.id }.mapNotNull { m -> link.pages[m.pageId]?.let { markJson(it, m) } }
         val created = cloud.api.post(base, JSONObject()
@@ -1018,18 +1414,22 @@ class SyncSession(
         return rid
     }
 
-    /** Op lama halaman ini sudah dipangkas server: muat snapshot terbaru. */
-    private suspend fun reloadPageFromServer(remotePage: String) {
-        val rp = cloud.api.get("/api/v1/notebooks/${link.remoteId}/pages").getJSONArray("data").objects()
-            .firstOrNull { it.getString("id") == remotePage } ?: return
-        val snap = rp.optJSONObject("snapshot") ?: return
-        applySnapshot(remotePage, snap.getString("asset_id"), snap.getLong("seq"))
-    }
-
     companion object {
         private const val MAX_PAYLOAD = 60_000
+        /** Waktu untuk mengirim yang tertinggal setelah bukunya ditutup; sisanya dikerjakan [SyncWorker]. */
+        private const val LAST_STROKES_MS = 3_000L
+        private const val LAST_PAGES_MS = 30_000L
         private const val SNAPSHOT_DELAY_MS = 2500L
-        private const val MAX_MERGE_ATTEMPTS = 3
+        /** Paling lama menunggu halaman tergambar di kanvas sebelum goresan kolaborator yang tertunda dibiarkan sampai dibuka lagi. */
+        private const val OPEN_WAIT_MS = 60_000L
+        private const val OPEN_POLL_MS = 50L
+        private const val SAVE_WAIT_MS = 15_000L
+        private const val MAX_ROUNDS = 4
+        /** Perubahan kolaborator menunggu pengguna selesai menggeser atau menghapus: 60 x 300 ms, lalu dicoba lagi nanti. */
+        private const val PATCH_TRIES = 60
+        private const val SETTLE_MS = 1500L
+        private const val PATCH_RETRY_MS = 300L
+        private const val ADOPT_RETRY_MS = 10_000L
         /** Jeda setelah rekaman berhenti, supaya file audio selesai ditulis sebelum diunggah. */
         private const val RECORDING_SETTLE_MS = 3000L
         private const val MARKS_PER_REQUEST = 5000

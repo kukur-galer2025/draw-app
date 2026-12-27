@@ -113,10 +113,10 @@ class Notebook extends Model
     }
 
     /**
-     * The member's own shelf (favorite, folder, tags). Uses the `my_shelf` column when the
+     * The member's own shelf (favorite, folder, tags, cover). Uses the `my_shelf` column when the
      * list query selected it, so listing notebooks costs no extra query per notebook.
      *
-     * @return array{favorite?: bool, folder?: string|null, tags?: list<string>, updated_at?: int}|null
+     * @return array{favorite?: bool, folder?: string|null, tags?: list<string>, cover?: string, updated_at?: int}|null
      */
     public function shelfOf(?User $user): ?array
     {

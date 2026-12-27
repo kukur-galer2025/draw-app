@@ -5,6 +5,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaPlayer
 import android.net.Uri
 import com.drawpaint.app.tr
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,13 @@ import java.nio.ByteOrder
 import java.util.UUID
 
 class AudioImportException(message: String) : IOException(message)
+
+/** Durasi file rekaman (ms); 0 kalau tidak bisa dibaca. Memblokir. */
+internal fun audioDurationMs(file: File): Long {
+    if (file.length() == 0L) return 0L
+    val mp = MediaPlayer()
+    return try { mp.setDataSource(file.path); mp.prepare(); mp.duration.toLong() } catch (_: Exception) { 0L } finally { mp.release() }
+}
 
 /** Header AAC ADTS, format rekaman aplikasi: file tetap bisa diputar dan ditranskrip seperti rekaman sendiri. */
 object Adts {
@@ -58,7 +66,7 @@ object Adts {
 }
 
 /**
- * Audio dari luar (rekaman HP lain, WhatsApp, MP3 dosen) menjadi rekaman buku catatan: MP3 apa adanya, sisanya AAC ADTS
+ * Audio dari luar (rekaman HP lain, WhatsApp, MP3) menjadi rekaman buku catatan: MP3 apa adanya, sisanya AAC ADTS
  * seperti rekaman sendiri, jadi pemutar, transkrip, sinkron, dan penampil web bekerja tanpa perbedaan.
  */
 object AudioImport {
@@ -101,7 +109,7 @@ object AudioImport {
     fun message(e: Throwable): String = when (e) {
         is AudioImportException -> e.message ?: tr("Gagal mengimpor audio")
         is CancellationException -> tr("Impor dibatalkan")
-        else -> tr("Gagal mengimpor audio: %1\$s", e.message)
+        else -> tr("Gagal mengimpor audio: %1\$s", reasonOf(e))
     }
 
     /** MP3 yang berdiri sendiri, bukan jalur MP3 di dalam MP4 atau AAC yang awalnya mirip. */

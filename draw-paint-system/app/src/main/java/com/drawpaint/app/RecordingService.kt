@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.media.MediaRecorder
 import android.os.IBinder
 import android.os.SystemClock
+import com.drawpaint.app.data.cloud.CloudSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -21,16 +22,26 @@ import com.drawpaint.app.data.quietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.os.Build
 
 /**
- * NT-09: rekam suara (misalnya dosen) sambil mencatat. Berjalan sebagai foreground service supaya
+ * NT-09: rekam suara sambil mencatat. Berjalan sebagai foreground service supaya
  * rekaman tetap jalan saat layar terkunci. Format AAC ADTS dipakai karena file tetap bisa diputar
  * walau aplikasi tertutup mendadak di tengah rekaman.
  */
 class RecordingService : Service() {
 
-    data class Active(val notebookId: String, val recordingId: String, val file: String, val startedElapsed: Long, val startedAt: Long) {
-        fun elapsedMs() = SystemClock.elapsedRealtime() - startedElapsed
+    /** Waktu jeda tidak dihitung, jadi [elapsedMs] selalu sama dengan panjang audionya. */
+    data class Active(
+        val notebookId: String, val recordingId: String, val file: String, val startedElapsed: Long, val startedAt: Long,
+        /** Jam saat dijeda; null = sedang merekam. */
+        val pausedAt: Long? = null,
+        val pausedMs: Long = 0,
+    ) {
+        val paused get() = pausedAt != null
+        fun elapsedMs(now: Long = SystemClock.elapsedRealtime()) = (pausedAt ?: now) - startedElapsed - pausedMs
+        fun pause(now: Long) = if (paused) this else copy(pausedAt = now)
+        fun resume(now: Long) = pausedAt?.let { copy(pausedAt = null, pausedMs = pausedMs + now - it) } ?: this
     }
 
     private var recorder: MediaRecorder? = null
@@ -46,18 +57,20 @@ class RecordingService : Service() {
             )
             ACTION_STOP -> stopRecording()
             ACTION_STAR -> star()
+            ACTION_PAUSE -> hold(true)
+            ACTION_RESUME -> hold(false)
         }
         return START_NOT_STICKY
     }
 
     private fun start(notebookId: String, recordingId: String, path: String) {
         if (recorder != null) return
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
+        if (Build.VERSION.SDK_INT >= 30) {
             startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
             startForeground(NOTIFICATION_ID, notification())
         }
-        val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
+        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
         val ok = runCatching {
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
@@ -67,6 +80,8 @@ class RecordingService : Service() {
             r.setAudioEncodingBitRate(96_000)
             File(path).parentFile?.mkdirs()
             r.setOutputFile(path)
+            // Penyimpanan penuh atau mikrofon diambil alih: yang sudah terekam tetap disimpan.
+            r.setOnErrorListener { _, _, _ -> _error.value = tr("Rekaman berhenti: mikrofon atau penyimpanan bermasalah"); stopRecording() }
             r.prepare()
             r.start()
         }.isSuccess
@@ -78,7 +93,20 @@ class RecordingService : Service() {
             return
         }
         recorder = r
+        stars = 0
         _active.value = Active(notebookId, recordingId, path, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+        refresh()
+    }
+
+    /** Jeda atau lanjutkan; audionya menyambung di file yang sama. */
+    private fun hold(pause: Boolean) {
+        val a = _active.value ?: run { stopSelf(); return }
+        val r = recorder ?: return
+        if (a.paused == pause) return
+        if (!runCatching { if (pause) r.pause() else r.resume() }.isSuccess) { _error.value = tr("Rekaman tidak bisa dijeda di perangkat ini"); return }
+        val now = SystemClock.elapsedRealtime()
+        _active.value = if (pause) a.pause(now) else a.resume(now)
+        refresh()
     }
 
     /** Tandai detik ini sebagai bagian penting (dari notifikasi, juga saat layar terkunci). */
@@ -87,15 +115,17 @@ class RecordingService : Service() {
         DrawPaintApp.ioScope.launch {
             val n = markImportant(applicationContext, a).size
             // Rekaman bisa saja berhenti saat tanda ditulis: jangan munculkan notifikasinya lagi.
-            withContext(Dispatchers.Main) {
-                if (_active.value?.recordingId == a.recordingId) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(n))
-            }
+            withContext(Dispatchers.Main) { if (_active.value?.recordingId == a.recordingId) { stars = n; refresh() } }
         }
     }
+
+    private var stars = 0
+    private fun refresh() = getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
 
     private fun stopRecording() {
         recorder?.let { r -> quietly { r.stop() }; r.release() }
         recorder = null
+        _active.value?.let { a -> DrawPaintApp.ioScope.launch { runCatching { CloudSync.recordingStopped(applicationContext, a.notebookId) } } }
         _active.value = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -108,23 +138,27 @@ class RecordingService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(important: Int = 0): Notification {
+    private fun notification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Rekaman catatan"), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 1, Intent(this, RecordingService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE)
-        val star = PendingIntent.getService(this, 2, Intent(this, RecordingService::class.java).setAction(ACTION_STAR),
-            PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(tr("Merekam suara"))
-            .setContentText(if (important > 0) tr("★ %1\$s bagian penting ditandai", important) else tr("Rekaman tersambung dengan tulisan di catatan"))
+        fun action(code: Int, label: String, id: String) = Notification.Action.Builder(null, label,
+            PendingIntent.getService(this, code, Intent(this, RecordingService::class.java).setAction(id), PendingIntent.FLAG_IMMUTABLE)).build()
+        val a = _active.value
+        val paused = a?.paused == true
+        val b = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (paused) tr("Rekaman dijeda") else tr("Merekam suara"))
+            .setContentText(if (stars > 0) tr("%1\$s bagian penting ditandai", stars) else tr("Rekaman tersambung dengan tulisan di catatan"))
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, tr("★ Penting"), star).build())
-            .addAction(Notification.Action.Builder(null, tr("Berhenti"), stop).build())
+            .setOnlyAlertOnce(true)
+        // Lama rekaman berjalan sendiri di notifikasi, dan berhenti saat dijeda.
+        if (a != null && !paused) b.setUsesChronometer(true).setWhen(System.currentTimeMillis() - a.elapsedMs()).setShowWhen(true) else b.setShowWhen(false)
+        return b.addAction(action(2, tr("Tandai penting"), ACTION_STAR))
+            .addAction(if (paused) action(4, tr("Lanjutkan"), ACTION_RESUME) else action(3, tr("Jeda"), ACTION_PAUSE))
+            .addAction(action(1, tr("Berhenti"), ACTION_STOP))
             .build()
     }
 
@@ -132,6 +166,8 @@ class RecordingService : Service() {
         private const val ACTION_START = "start"
         private const val ACTION_STOP = "stop"
         private const val ACTION_STAR = "star"
+        private const val ACTION_PAUSE = "pause"
+        private const val ACTION_RESUME = "resume"
         private const val EXTRA_NOTEBOOK = "nb"
         private const val EXTRA_RECORDING = "rec"
         private const val EXTRA_FILE = "file"
@@ -156,8 +192,9 @@ class RecordingService : Service() {
             return Moments.update(file) { Moments.add(it, at) }
         }
 
-        fun stop(context: Context) {
-            context.startService(Intent(context, RecordingService::class.java).setAction(ACTION_STOP))
-        }
+        fun pause(context: Context) = send(context, ACTION_PAUSE)
+        fun resume(context: Context) = send(context, ACTION_RESUME)
+        fun stop(context: Context) = send(context, ACTION_STOP)
+        private fun send(context: Context, action: String) { context.startService(Intent(context, RecordingService::class.java).setAction(action)) }
     }
 }

@@ -36,6 +36,20 @@ class NotebookTest extends TestCase
         $this->assertSame(1, Notebook::count());
     }
 
+    public function test_a_trashed_notebook_can_be_uploaded_again_as_a_new_one(): void
+    {
+        $user = $this->user();
+        $payload = ['title' => 'Offline', 'client_ref' => 'local-1'];
+        $old = $this->as($user)->postJson('/api/v1/notebooks', $payload)->assertCreated()->json('data.id');
+        $this->deleteJson("/api/v1/notebooks/{$old}")->assertOk();
+
+        $new = $this->postJson('/api/v1/notebooks', $payload)->assertCreated()->json('data.id');
+        $this->assertNotSame($old, $new);
+
+        $this->postJson("/api/v1/notebooks-trash/{$old}/restore")->assertOk();
+        $this->assertSame($new, $this->postJson('/api/v1/notebooks', $payload)->assertOk()->json('data.id'));
+    }
+
     public function test_list_shows_own_and_shared_with_role_and_scope_and_search(): void
     {
         $me = $this->user();
@@ -157,6 +171,20 @@ class NotebookTest extends TestCase
         $this->as($owner)->getJson("/api/v1/notebooks/{$nb->id}")->assertJsonPath('data.shelf', null);
         $this->putJson($url, ['favorite' => true, 'folder' => '', 'tags' => ['x'], 'updated_at' => 1])->assertOk();
         $this->as($viewer)->getJson('/api/v1/notebooks')->assertJsonPath('data.0.shelf.folder', 'Semester 3');
+    }
+
+    public function test_shelf_cover_is_kept_when_an_older_app_does_not_send_it(): void
+    {
+        $user = $this->user();
+        $url = "/api/v1/notebooks/{$this->notebookOf($user)->id}/shelf";
+        $shelf = ['favorite' => true, 'folder' => 'Kerja / Klien A', 'tags' => []];
+
+        $this->as($user)->putJson($url, [...$shelf, 'updated_at' => 1])->assertOk()->assertJsonPath('shelf.cover', '');
+        $this->putJson($url, [...$shelf, 'cover' => '2e6f6c:BAND', 'updated_at' => 2])
+            ->assertOk()->assertJsonPath('shelf.cover', '2e6f6c:BAND');
+        $this->putJson($url, [...$shelf, 'updated_at' => 3])
+            ->assertOk()->assertJsonPath('shelf.cover', '2e6f6c:BAND')->assertJsonPath('shelf.folder', 'Kerja / Klien A');
+        $this->putJson($url, [...$shelf, 'cover' => str_repeat('x', 41), 'updated_at' => 4])->assertUnprocessable();
     }
 
     public function test_trash_restore_and_permanent_delete(): void

@@ -35,6 +35,18 @@ class MemberInviteTest extends TestCase
         $this->assertSame(substr($token, 0, 4), $listed['token_hint']);
     }
 
+    public function test_owner_sees_every_link_with_its_status(): void
+    {
+        $owner = $this->user();
+        $nb = $this->notebookOf($owner);
+        $first = $this->as($owner)->invite($nb)->json('data.id');
+        $this->invite($nb, ['role' => 'viewer'])->assertCreated();
+        $this->deleteJson("/api/v1/notebooks/{$nb->id}/invites/{$first}")->assertOk();
+
+        $listed = $this->getJson("/api/v1/notebooks/{$nb->id}/invites")->assertOk()->assertJsonCount(2, 'data')->json('data');
+        $this->assertSame(['editor' => 'revoked', 'viewer' => 'active'], collect($listed)->pluck('status', 'role')->sortKeys()->all());
+    }
+
     public function test_only_owner_manages_invites_and_owner_role_cannot_be_invited(): void
     {
         $owner = $this->user();

@@ -11,7 +11,7 @@ import kotlin.math.min
 data class TranscriptSegment(val startMs: Long, val endMs: Long, val text: String)
 
 /**
- * Transkrip rekaman kuliah, dibuat di perangkat oleh pengenal suara Android.
+ * Transkrip rekaman, dibuat di perangkat oleh pengenal suara Android.
  * [doneMs] < durasi rekaman berarti belum selesai (bisa dilanjutkan).
  */
 data class Transcript(

@@ -1,28 +1,43 @@
 package com.drawpaint.app.data
 
 import com.drawpaint.app.tr
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import java.time.DayOfWeek
 import java.time.YearMonth
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import java.util.Locale
 
 /**
  * Template halaman (Cornell, planner, kalender, kertas grafik, paranada).
  * Semua ukuran dalam mm supaya sama di setiap dpi; garis minimal 1 px agar pratinjau kecil tetap terlihat.
  */
 object PaperTemplates {
+    /** Jarak garis pertama kertas bergaris dari tepi atas (mm). */
+    const val FIRST_LINE = 22f
     val MONTHS = listOf(tr("Januari"), tr("Februari"), tr("Maret"), "April", tr("Mei"), tr("Juni"), tr("Juli"), tr("Agustus"), "September", tr("Oktober"), "November", tr("Desember"))
     /** Senin dulu, sesuai kebiasaan kalender Indonesia. */
     val DAYS = listOf(tr("Senin"), tr("Selasa"), tr("Rabu"), tr("Kamis"), tr("Jumat"), tr("Sabtu"), tr("Minggu"))
 
+    /** Garis dan huruf untuk satu halaman. Kepekatan garis mengikuti [PaperSpec.lineStrength]. */
     class Pens(spec: PaperSpec, val mm: Float) {
-        private fun px(v: Float) = (v * mm).coerceAtLeast(1f)
-        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = spec.color.line; strokeWidth = px(0.25f); style = Paint.Style.STROKE }
-        val thin = Paint(line).apply { strokeWidth = px(0.15f) }
-        val bold = Paint(line).apply { strokeWidth = px(0.5f) }
+        /** Garis satu piksel di gambar mini mudah hilang di latar putih, jadi warnanya ditebalkan sedikit. */
+        private val tone = strength(spec.color.line, spec.color.ink, spec.lineStrength * (if (mm < SMALL) 1.35f else 1f))
+        val line = pen(0.25f)
+        val thin = pen(0.15f)
+        val bold = pen(0.5f)
+        /** Pratinjau kecil: garis yang seharusnya lebih tipis dari satu piksel dibuat lebih pucat, bukan menghitamkan halaman. */
+        private fun pen(width: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val px = width * mm
+            color = tone; style = Paint.Style.STROKE; strokeWidth = px.coerceAtLeast(1f)
+            if (mm < SMALL && px < 1f) alpha = (alpha * px.coerceAtLeast(0.5f)).toInt()
+        }
         val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (spec.color.line and 0x00FFFFFF) or 0x33000000 }
+        val fill = Paint(line).apply { style = Paint.Style.FILL }
         private val ink = (spec.color.ink and 0x00FFFFFF) or 0x8C000000.toInt()
         fun text(sizeMm: Float, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink; textSize = sizeMm * mm; textAlign = align
@@ -30,18 +45,55 @@ object PaperTemplates {
         }
     }
 
-    fun draw(c: Canvas, spec: PaperSpec, w: Float, h: Float, month: YearMonth) {
-        val mm = spec.pxPerMm
+    /** Warna garis [line] dengan kepekatan [s]: di bawah 1 makin tembus pandang, di atas 1 mendekati warna tinta. */
+    fun strength(line: Int, ink: Int, s: Float): Int {
+        if (s <= 1f) return (line and 0xFFFFFF) or ((255 * s.coerceAtLeast(0f)).toInt() shl 24)
+        val t = ((s - 1f) * 0.7f).coerceAtMost(1f)
+        fun mix(shift: Int) = ((line shr shift and 255) + ((ink shr shift and 255) - (line shr shift and 255)) * t).toInt() shl shift
+        return (0xFF shl 24) or mix(16) or mix(8) or mix(0)
+    }
+
+    /** Di bawah ini (piksel per mm) yang digambar adalah pratinjau, bukan halaman. */
+    private const val SMALL = 3f
+
+    fun draw(c: Canvas, spec: PaperSpec, w: Float, h: Float, month: YearMonth, mm: Float = spec.pxPerMm) {
         val p = Pens(spec, mm)
+        val gap = spec.gapMm * mm
         when (spec.pattern) {
+            PaperPattern.BLANK -> Unit
+            PaperPattern.LINED, PaperPattern.NARROW, PaperPattern.WIDE -> {
+                var y = FIRST_LINE * mm
+                while (y < h - 10f * mm) { c.drawLine(0f, y, w, y, p.line); y += gap }
+                if (spec.margin > 0f) c.drawLine(spec.margin * mm, 0f, spec.margin * mm, h, Paint(p.line).apply { color = strength(0xFFE89A9A.toInt(), 0xFFB03A3A.toInt(), spec.lineStrength) })
+            }
+            PaperPattern.DOT -> {
+                val r = (0.35f * mm).coerceAtLeast(0.7f)
+                var y = gap
+                while (y < h) { var x = gap; while (x < w) { c.drawCircle(x, y, r, p.fill); x += gap }; y += gap }
+            }
+            PaperPattern.GRID -> {
+                val pen = Paint(p.line).apply { strokeWidth = (0.18f * mm).coerceAtLeast(1f) }
+                var x = gap; while (x < w) { c.drawLine(x, 0f, x, h, pen); x += gap }
+                var y = gap; while (y < h) { c.drawLine(0f, y, w, y, pen); y += gap }
+            }
+            PaperPattern.ISOMETRIC -> isometric(c, p, w, h, gap)
             PaperPattern.CORNELL -> cornell(c, p, w, h, mm)
             PaperPattern.PLANNER_DAY -> plannerDay(c, p, w, h, mm, spec.landscape)
             PaperPattern.PLANNER_WEEK -> plannerWeek(c, p, w, h, mm, spec.landscape)
             PaperPattern.CALENDAR -> calendar(c, p, w, h, mm, month)
             PaperPattern.GRAPH -> graph(c, p, w, h, mm)
             PaperPattern.MUSIC -> music(c, p, w, h, mm)
-            else -> Unit
+            else -> SheetTemplates.draw(spec.pattern, Sheet(c, p, w, h, mm), month)
         }
+    }
+
+    /** Kisi segitiga sama sisi: garis tegak dan dua arah miring 30 derajat. */
+    private fun isometric(c: Canvas, p: Pens, w: Float, h: Float, gap: Float) {
+        val pen = Paint(p.line).apply { strokeWidth = (0.16f * p.mm).coerceAtLeast(1f) }
+        val dx = gap * 0.8660254f
+        var x = 0f; while (x < w) { c.drawLine(x, 0f, x, h, pen); x += dx }
+        val rise = w * 0.5773503f
+        var y = -rise; while (y < h + rise) { c.drawLine(0f, y, w, y + rise, pen); c.drawLine(0f, y + rise, w, y, pen); y += gap }
     }
 
     private fun ruled(c: Canvas, p: Pens, l: Float, t: Float, r: Float, b: Float, gap: Float) {
@@ -100,7 +152,7 @@ object PaperTemplates {
         for (i in 0 until hours) {
             val y = rowsTop + i * row
             c.drawLine(m, y, split - 5f * mm, y, if (i == 0) p.bold else p.line)
-            c.drawText(String.format(java.util.Locale.US, "%02d.00", 6 + i), m + 1f * mm, y + row * 0.62f, small)
+            c.drawText(String.format(Locale.US, "%02d.00", 6 + i), m + 1f * mm, y + row * 0.62f, small)
             c.drawLine(m + 14f * mm, y + row * 0.5f, split - 5f * mm, y + row * 0.5f, half)
         }
         c.drawLine(m, rowsTop + hours * row, split - 5f * mm, rowsTop + hours * row, p.line)
@@ -189,7 +241,7 @@ object PaperTemplates {
         val cols = ((w - 2 * m) / mm).toInt(); val rows = ((h - 2 * m) / mm).toInt()
         val right = m + cols * mm; val bottom = m + rows * mm
         // Pada dpi kecil (pratinjau) garis 1 mm dilewati agar tidak menutup kertas.
-        val showMinor = mm >= 3f
+        val showMinor = mm >= SMALL
         for (i in 0..cols) {
             val pen = when { i % 10 == 0 -> major; i % 5 == 0 -> mid; showMinor -> minor; else -> null } ?: continue
             c.drawLine(m + i * mm, m, m + i * mm, bottom, pen)
@@ -212,5 +264,16 @@ object PaperTemplates {
             c.drawLine(r, y, r, y + staff, p.line)
             y += staff + gap
         }
+    }
+}
+
+/** Kanvas pratinjau: garis tegak dan datar digeser ke tengah piksel supaya semuanya tampak sama tebal. */
+internal class SnapCanvas(b: Bitmap) : Canvas(b) {
+    private fun snap(v: Float, width: Float) = if (width.roundToInt() % 2 == 1) floor(v) + 0.5f else v.roundToInt().toFloat()
+
+    override fun drawLine(startX: Float, startY: Float, stopX: Float, stopY: Float, paint: Paint) = when {
+        startY == stopY -> snap(startY, paint.strokeWidth).let { super.drawLine(startX, it, stopX, it, paint) }
+        startX == stopX -> snap(startX, paint.strokeWidth).let { super.drawLine(it, startY, it, stopY, paint) }
+        else -> super.drawLine(startX, startY, stopX, stopY, paint)
     }
 }

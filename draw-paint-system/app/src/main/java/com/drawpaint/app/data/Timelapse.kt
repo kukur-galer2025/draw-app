@@ -9,27 +9,46 @@ import android.graphics.RectF
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.media.Image
 import android.media.MediaMuxer
+import com.drawpaint.app.tr
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class TimelapseRatio(val label: String, val w: Int, val h: Int) {
-    SQUARE("1:1", 1080, 1080), PORTRAIT("4:5", 1080, 1350), STORY("9:16", 1080, 1920), WIDE("16:9", 1920, 1080),
+    SQUARE("1:1", 1080, 1080), PORTRAIT("4:5", 1080, 1350), STORY("9:16", 1080, 1920), WIDE("16:9", 1920, 1080);
+
+    companion object {
+        /** Bentuk yang paling sedikit menyisakan tepi kosong untuk gambar [width] x [height]. */
+        fun closest(width: Int, height: Int): TimelapseRatio = entries.minBy { abs(ln(it.w.toFloat() / it.h) - ln(width.toFloat() / height)) }
+    }
 }
 
-/** UX-05: frame JPEG -> MP4 H.264 dengan durasi dan rasio pilihan. */
+/** UX-05: gambar proses -> MP4 H.264 dengan bentuk dan lama pilihan. */
 object TimelapseEncoder {
     private const val FPS = 30
-    private const val HOLD_SECONDS = 2
 
-    /**
-     * [seconds] = 0 berarti semua frame diputar 30 fps. [progress] 0..1 dipanggil dari thread pemanggil.
-     */
+    /** Gambar terakhir diam sebentar. */
+    private const val HOLD = 2 * FPS
+
+    /** Satu gambar tampil paling lama sekian frame video: rekaman pendek menjadi video pendek, bukan gambar diam. */
+    private const val LONGEST = 8
+
+    /** Banyak frame video sebelum gambar terakhir diam. [seconds] 0 = satu frame untuk tiap gambar. */
+    private fun moving(pictures: Int, seconds: Int) = if (seconds <= 0) pictures else min(seconds * FPS, pictures * LONGEST)
+
+    /** Lama videonya dalam detik. */
+    fun length(pictures: Int, seconds: Int): Int = ((moving(pictures, seconds) + HOLD) / FPS.toFloat()).roundToInt()
+
+    /** [progress] 0..1 dipanggil di thread pemanggil; melempar dari sana menghentikan pekerjaannya. */
     fun encode(frames: List<File>, out: File, ratio: TimelapseRatio, seconds: Int, progress: (Float) -> Unit) {
-        require(frames.isNotEmpty()) { "Belum ada frame timelapse" }
+        require(frames.isNotEmpty()) { tr("Belum ada yang terekam.") }
         val w = ratio.w; val h = ratio.h
-        val mainFrames = if (seconds <= 0) frames.size else seconds * FPS
-        val total = mainFrames + HOLD_SECONDS * FPS
+        val mainFrames = moving(frames.size, seconds)
+        val total = mainFrames + HOLD
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
@@ -47,6 +66,7 @@ object TimelapseEncoder {
         val canvas = Canvas(canvasBmp)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         val argb = IntArray(w * h)
+        val yuv = Yuv(w, h)
         var cachedIndex = -1
         var frameIndex = 0
         var inputDone = false
@@ -64,10 +84,10 @@ object TimelapseEncoder {
                             if (src != cachedIndex) {
                                 drawFrame(frames[src], canvas, paint, w, h)
                                 canvasBmp.getPixels(argb, 0, w, 0, 0, w, h)
+                                yuv.set(argb)
                                 cachedIndex = src
                             }
-                            val image = codec.getInputImage(inIdx)!!
-                            writeYuv(image, argb, w, h)
+                            yuv.writeTo(codec.getInputImage(inIdx)!!)
                             codec.queueInputBuffer(inIdx, 0, w * h * 3 / 2, pts(frameIndex), 0)
                             frameIndex++
                             progress(frameIndex.toFloat() / total)
@@ -111,22 +131,40 @@ object TimelapseEncoder {
         bmp.recycle()
     }
 
-    /** ARGB -> YUV420 (BT.601) ke Image encoder dengan stride apa pun. */
-    private fun writeYuv(image: android.media.Image, argb: IntArray, w: Int, h: Int) {
-        val planes = image.planes
-        val y = planes[0]; val u = planes[1]; val v = planes[2]
-        val yb = y.buffer; val ub = u.buffer; val vb = v.buffer
-        for (j in 0 until h) {
-            for (i in 0 until w) {
-                val c = argb[j * w + i]
-                val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
-                yb.put(j * y.rowStride + i * y.pixelStride, (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte())
-                if (j % 2 == 0 && i % 2 == 0) {
-                    val uu = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
-                    val vv = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
-                    ub.put((j / 2) * u.rowStride + (i / 2) * u.pixelStride, uu.toByte())
-                    vb.put((j / 2) * v.rowStride + (i / 2) * v.pixelStride, vv.toByte())
-                }
+    /** Satu gambar dalam YUV 4:2:0 (BT.601), dihitung sekali untuk semua frame video yang menampilkannya. Sisinya genap. */
+    internal class Yuv(private val w: Int, private val h: Int) {
+        val y = ByteArray(w * h)
+        val u = ByteArray(w / 2 * (h / 2))
+        val v = ByteArray(u.size)
+
+        fun set(argb: IntArray) {
+            for (i in y.indices) {
+                val c = argb[i]
+                y[i] = (((66 * (c shr 16 and 0xFF) + 129 * (c shr 8 and 0xFF) + 25 * (c and 0xFF) + 128) shr 8) + 16).toByte()
+            }
+            for (j in 0 until h / 2) for (i in 0 until w / 2) {
+                // Warna satu kotak 2 x 2 piksel dirata-rata, supaya garis tipis tidak kehilangan warnanya.
+                val at = j * 2 * w + i * 2
+                var r = 0; var g = 0; var b = 0
+                for (k in intArrayOf(at, at + 1, at + w, at + w + 1)) { val c = argb[k]; r += c shr 16 and 0xFF; g += c shr 8 and 0xFF; b += c and 0xFF }
+                u[j * (w / 2) + i] = (((-38 * r - 74 * g + 112 * b) / 4 + 128 shr 8) + 128).toByte()
+                v[j * (w / 2) + i] = (((112 * r - 94 * g - 18 * b) / 4 + 128 shr 8) + 128).toByte()
+            }
+        }
+
+        /** Salin ke [image] milik encoder, yang jarak baris dan pikselnya berbeda-beda tiap perangkat. */
+        fun writeTo(image: Image) {
+            plane(image.planes[0], y, w, h)
+            plane(image.planes[1], u, w / 2, h / 2)
+            plane(image.planes[2], v, w / 2, h / 2)
+        }
+
+        private fun plane(p: Image.Plane, from: ByteArray, w: Int, h: Int) {
+            val b = p.buffer
+            for (j in 0 until h) {
+                val row = j * p.rowStride
+                if (p.pixelStride == 1) { b.position(row); b.put(from, j * w, w) }
+                else for (i in 0 until w) b.put(row + i * p.pixelStride, from[j * w + i])
             }
         }
     }

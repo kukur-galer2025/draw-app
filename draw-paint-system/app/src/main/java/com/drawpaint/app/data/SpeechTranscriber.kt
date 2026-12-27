@@ -32,6 +32,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.min
 import kotlin.math.sqrt
+import android.os.Handler
 
 class TranscribeException(message: String) : IOException(message)
 
@@ -281,7 +282,7 @@ object SpeechTranscriber {
                         // Sesi berakhir saat audio habis, bukan pada jeda bicara pertama.
                         putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
                     })
-                    cont.invokeOnCancellation { if (finished.compareAndSet(false, true)) android.os.Handler(context.mainLooper).post { close() } }
+                    cont.invokeOnCancellation { if (finished.compareAndSet(false, true)) Handler(context.mainLooper).post { close() } }
                 }
             }
         } ?: throw TranscribeException(tr("Pengenal suara tidak merespons. Coba lagi; bagian yang sudah selesai tetap tersimpan."))

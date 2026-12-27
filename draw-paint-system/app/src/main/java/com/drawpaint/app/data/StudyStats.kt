@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
 import java.util.UUID
+import android.content.Context
 
 /** Kartu yang diulang pada satu hari, berapa yang masih diingat, dan menit fokus dari timer. */
 data class StudyDay(val reviewed: Int, val remembered: Int, val focus: Int = 0) {
@@ -92,7 +93,7 @@ class StudyStats(private val file: File) {
         const val MAX_DAYS = 400
         private const val MINUTES_PER_DAY = 1440
 
-        fun of(context: android.content.Context) = StudyStats(File(context.filesDir, "study_days.json"))
+        fun of(context: Context) = StudyStats(File(context.filesDir, "study_days.json"))
 
         private fun parseDays(o: JSONObject?): Map<String, StudyDay> {
             o ?: return emptyMap()

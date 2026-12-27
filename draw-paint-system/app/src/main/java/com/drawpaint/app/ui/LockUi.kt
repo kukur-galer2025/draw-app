@@ -1,23 +1,27 @@
 package com.drawpaint.app.ui
 
-import com.drawpaint.app.tr
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +29,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -34,11 +39,27 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.drawpaint.app.data.BookLock
 import com.drawpaint.app.data.Notebook
+import com.drawpaint.app.tr
 
-private tailrec fun Context.activity(): Activity? = when (this) {
+internal tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null
+}
+
+/** Penutup isi yang terkunci. Menahan semua sentuhan supaya yang di bawahnya tidak tercoret. */
+@Composable
+private fun LockCover(title: String, onUnlock: () -> Unit, leave: String? = null, onLeave: () -> Unit = {}) {
+    Column(
+        Modifier.fillMaxSize().background(AppBackground).pointerInput(Unit) { detectTapGestures { } }.padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(80.dp).background(AccentSelected, CircleShape), contentAlignment = Alignment.Center) { Icon(ToolIcons.of("lock"), null, Modifier.size(34.dp), tint = AccentStrong) }
+        Text(title, color = TextPrimary, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp).widthIn(max = 460.dp))
+        Text(tr("Buka dengan sidik jari, wajah, atau kunci layar perangkat."), color = TextSecondary, fontSize = 14.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+        AppButton(tr("Buka kunci"), onUnlock, Modifier.padding(top = 8.dp).widthIn(min = 220.dp), icon = "lock", height = 52.dp)
+        if (leave != null) AppButton(leave, onLeave, kind = ButtonKind.TEXT)
+    }
 }
 
 /**
@@ -53,9 +74,7 @@ fun LockGuard(nb: Notebook, onLeave: () -> Unit) {
     var hidden by remember { mutableStateOf(false) }
     val leave by rememberUpdatedState(onLeave)
 
-    fun unlock() {
-        BookLock.authenticate(context, tr("Buka \"%1\$s\"", nb.name)) { ok -> if (ok) hidden = false }
-    }
+    fun unlock() = BookLock.authenticate(context, tr("Buka \"%1\$s\"", nb.name)) { ok -> if (ok) hidden = false }
 
     DisposableEffect(Unit) {
         val window = context.activity()?.window
@@ -74,21 +93,56 @@ fun LockGuard(nb: Notebook, onLeave: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-
-    if (hidden) {
-        Column(
-            Modifier.fillMaxSize().background(ChromeColor)
-                // Tangkap semua sentuhan supaya kanvas di bawahnya tidak tercoret.
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .padding(32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            androidx.compose.material3.Icon(ToolIcons.of("lock"), null, Modifier.size(48.dp), tint = Accent)
-            Text(tr("\"%1\$s\" terkunci", nb.name), color = TextPrimary, fontSize = 24.sp, lineHeight = 30.sp, fontFamily = DisplayFont, textAlign = TextAlign.Center)
-            Text(tr("Buka dengan sidik jari, wajah, atau kunci layar perangkat."), color = TextSecondary, textAlign = TextAlign.Center)
-            Button(onClick = { unlock() }) { Text(tr("Buka kunci")) }
-            TextButton(onClick = { leave() }) { Text(tr("Kembali ke galeri")) }
-        }
-    }
+    if (hidden) LockCover(tr("\"%1\$s\" terkunci", nb.name), ::unlock, tr("Kembali ke rak")) { leave() }
 }
+
+/**
+ * Kunci untuk seluruh aplikasi: diminta saat aplikasi dibuka dan setelah ditinggalkan lebih dari [GRACE_MS] (memilih
+ * gambar atau berkas sebentar tidak meminta kunci lagi). Isinya juga tidak tampil di daftar aplikasi terbaru.
+ */
+@Composable
+internal fun AppLockGuard(setup: Setup) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val on = setup.appLock
+    var hidden by remember { mutableStateOf(on && BookLock.available(context)) }
+    val current by rememberUpdatedState(on)
+
+    fun unlock() { if (!BookLock.inProgress) BookLock.authenticate(context, tr("Buka Prima-Notes"), tr("Catatanmu dikunci dengan kunci layar perangkat.")) { ok -> if (ok) hidden = false } }
+
+    LaunchedEffect(Unit) { if (hidden) unlock() }
+    DisposableEffect(on) {
+        val activity = context.activity()
+        if (Build.VERSION.SDK_INT >= 33) activity?.setRecentsScreenshotEnabled(!on)
+        onDispose { }
+    }
+    DisposableEffect(lifecycle) {
+        var leftAt = 0L
+        val secure = { v: Boolean ->
+            // Android 12 ke bawah: isi disembunyikan dari daftar aplikasi terbaru selama aplikasi tidak di depan.
+            if (Build.VERSION.SDK_INT < 33) context.activity()?.window?.apply {
+                if (v) addFlags(WindowManager.LayoutParams.FLAG_SECURE) else clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (!current) return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> secure(true)
+                Lifecycle.Event.ON_RESUME -> secure(false)
+                Lifecycle.Event.ON_STOP -> if (!BookLock.inProgress) leftAt = SystemClock.elapsedRealtime()
+                Lifecycle.Event.ON_START -> {
+                    if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > GRACE_MS && BookLock.available(context)) hidden = true
+                    leftAt = 0
+                    if (hidden) unlock()
+                }
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    // Jendela sendiri: menutupi juga dialog yang tertinggal terbuka.
+    if (hidden) FullScreenDialog({}) { LockCover(tr("Prima-Notes terkunci"), ::unlock, tr("Keluar")) { context.activity()?.moveTaskToBack(true) } }
+}
+
+private const val GRACE_MS = 60_000L

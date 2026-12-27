@@ -1,0 +1,63 @@
+# Peta produk
+
+**Prima-Notes** adalah buku catatan digital untuk tablet dan HP Android: tulisan tangan, anotasi PDF, rekaman suara, dan melukis dalam satu tempat. Dipakai sendiri dan bersama teman, tanpa Play Store. Semuanya jalan tanpa akun dan tanpa internet; akun hanya untuk berbagi dan memakai beberapa perangkat.
+
+Arti status: **Verified** = dibuat, lolos tes, dan dicoba di emulator. **Implemented** = dibuat, tetapi ada bagian yang hanya bisa dipastikan di perangkat asli. **Pending** = belum dibuat. **Blocked** = menunggu sesuatu dari luar.
+
+## P0: fondasi
+
+| Bagian | Status | Catatan |
+|---|---|---|
+| Data versi lama tetap terbaca | Verified | |
+| Ketepatan dan kelengkapan goresan | Implemented | Dicoba dengan pena virtual 240 Hz, belum di POCO Pad |
+| Penolakan telapak | Implemented | Idem |
+| Jeda rendah | Implemented | Jeda sampai layar belum diukur |
+| Koordinat, zoom, putaran | Verified | |
+| Urungkan, simpan otomatis, pulih setelah tertutup paksa | Verified | |
+
+## P1: produk inti
+
+| Bagian | Status |
+|---|---|
+| Tampilan baru, tema terang dan gelap, tata letak HP dan tablet | Verified |
+| Rak, folder bertingkat, tag, favorit, sampah | Verified |
+| Buku baru, template kertas, ganti kertas | Verified |
+| Pena, stabilo, penghapus, bentuk, teks, gambar | Verified |
+| Impor dan anotasi PDF | Verified |
+| Ekspor PDF, Word, gambar, teks, Prima-Notes | Verified |
+
+## P2: fitur pembeda
+
+| Bagian | Status | Catatan |
+|---|---|---|
+| Bentuk pintar, laso, objek, garis perataan | Verified | |
+| Layer, grup, kuas sendiri, filter, PSD dan ORA | Verified | |
+| Papan tulis yang bisa dilebarkan | Verified | Berbatas, bukan kanvas tak terhingga |
+| Tab dan layar belah | Verified | |
+| Rekaman yang tersambung ke tulisan | Verified | |
+| Pengenal tulisan tangan | Implemented | Berjalan di emulator; ketepatan untuk tulisan asli belum dinilai |
+| Transkrip | Implemented | Butuh pengenal suara Google di perangkat |
+| Kartu hafalan, timer, jadwal, selotip | Verified | |
+| Riwayat versi per halaman | Verified | |
+
+## P3: lanjutan
+
+| Bagian | Status | Catatan |
+|---|---|---|
+| Sinkron dan kolaborasi langsung | Verified | Diuji satu emulator dan klien uji, belum dua perangkat asli |
+| Penampil web | Verified | Membaca dan berkomentar |
+| Bantuan AI (ringkasan, kartu otomatis) | Verified | Gemini, dengan Groq dan OpenRouter sebagai cadangan. Dicoba dengan kunci asli dan catatan contoh |
+| Menulis dari browser | Pending | |
+| Ekspor SVG dan ekspor sebagian halaman | Pending | |
+| Kartu hafalan yang diketik | Verified | |
+| Memutar satu halaman | Pending | |
+
+Sengaja tidak dibuat: format `.goodnotes` (tertutup), ekspor Anki, langganan, dan notifikasi lewat Firebase.
+
+## Aturan fitur AI
+
+1. Aplikasi hanya memanggil server sendiri. Kunci API tersimpan di `.env` server, tidak pernah di APK.
+2. Panggilannya `POST /api/v1/ai/summary` dan `/ai/cards`. Rinciannya di README server.
+3. Pengiriman pertama selalu meminta persetujuan, menyebutkan apa yang dikirim dan ke mana. Persetujuan berlaku per akun dan diminta lagi kalau daftar layanannya berubah.
+4. Tombolnya tidak ditampilkan selama server belum mengaktifkannya di `/config`.
+5. Urutannya Gemini, Groq, lalu OpenRouter. Yang kuotanya habis, sibuk, atau kuncinya ditolak dilewati otomatis, dan aplikasi menyebutkan siapa yang menjawab.

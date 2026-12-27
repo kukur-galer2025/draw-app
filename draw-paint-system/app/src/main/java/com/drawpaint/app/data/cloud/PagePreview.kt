@@ -6,14 +6,14 @@ import com.drawpaint.app.data.Flatten
 import com.drawpaint.app.data.HandwritingIndex
 import com.drawpaint.app.data.PageText
 import com.drawpaint.app.data.PdfText
+import com.drawpaint.app.data.TypedText
 import com.drawpaint.app.data.TextLine
+import com.drawpaint.app.engine.shrunkTo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * Gambar halaman untuk penampil web (draw.amania.id/app): seluruh layer digabung, diperkecil, lalu dikirim
@@ -38,7 +38,7 @@ object PagePreview {
         return max(updated, recognised)
     }
 
-    /** Baris teks halaman untuk pencarian di web: teks asli PDF lalu tulisan tangan yang sudah dikenali. */
+    /** Baris teks halaman untuk pencarian di web: teks ketikan dan teks asli PDF, lalu tulisan tangan yang sudah dikenali. */
     fun textLines(pdf: List<TextLine>, handwriting: List<TextLine>): JSONArray = JSONArray().apply {
         (pdf + handwriting).asSequence().filter { it.text.isNotBlank() }.take(MAX_TEXT_LINES).forEach { line ->
             val b = line.bounds
@@ -49,12 +49,7 @@ object PagePreview {
 
     fun render(store: ArtworkStore, pageId: String, out: File) {
         val full = Flatten.page(store, pageId)
-        val s = min(1f, MAX_SIDE.toFloat() / max(full.width, full.height))
-        val img = if (s < 1f) {
-            Bitmap.createScaledBitmap(full, max(1, (full.width * s).roundToInt()), max(1, (full.height * s).roundToInt()), true)
-        } else {
-            full
-        }
+        val img = full.shrunkTo(MAX_SIDE)
         try {
             out.outputStream().use { img.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
         } finally {
@@ -72,7 +67,7 @@ object PagePreview {
             val asset = cloud.api.uploadFile(remoteNb, file, "thumbnail", "image/jpeg")
             cloud.api.put("/api/v1/notebooks/$remoteNb/pages/$remotePage/preview", JSONObject()
                 .put("asset_id", asset.getString("id")).put("width", meta.width).put("height", meta.height).put("updated_at", updatedAt)
-                .put("text", textLines(PdfText.load(store.dir(localPage)), HandwritingIndex.fresh(store, localPage)?.lines.orEmpty())))
+                .put("text", textLines(TypedText.of(store, localPage) + PdfText.load(store.dir(localPage)), HandwritingIndex.fresh(store, localPage)?.lines.orEmpty())))
         } finally {
             file.delete()
         }

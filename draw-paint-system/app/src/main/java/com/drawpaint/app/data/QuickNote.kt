@@ -19,8 +19,8 @@ object QuickNote {
         }
         val last = book.pages.lastOrNull()
         if (last != null && store.isBlank(last) && !PendingOps.has(store, last)) return book to book.pages.lastIndex
-        val next = notebooks.addPage(book, book.pages.lastIndex)
-        return next to next.pages.lastIndex
+        val (next, page) = notebooks.insertPage(book, book.pages.lastIndex)
+        return next to next.pages.indexOf(page)
     }
 
     /**

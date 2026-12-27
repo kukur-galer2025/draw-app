@@ -24,19 +24,19 @@ class AppUpdate(private val context: Context) {
         by == "com.android.vending"
     }.getOrDefault(false)
 
-    /** Versi baru yang belum ditutup pengguna; null = tidak ada. */
-    suspend fun check(api: CloudApi, now: Long = System.currentTimeMillis()): AppRelease? {
+    /** Versi baru yang belum ditutup pengguna; null = tidak ada. [force] = diminta pengguna: selalu bertanya ke server dan tidak menyembunyikan apa pun. */
+    suspend fun check(api: CloudApi, now: Long = System.currentTimeMillis(), force: Boolean = false): AppRelease? {
         if (fromPlayStore()) return null
         val last = prefs.getLong("checked", 0L)
-        if (!due(last, now)) return cached(api.base)
+        if (!force && !due(last, now)) return cached(api.base)
         val app = api.get("/api/v1/config").optJSONObject("app")
         prefs.edit().putLong("checked", now).putString("app", app?.toString()).apply()
-        return cached(api.base)
+        return cached(api.base, all = force)
     }
 
-    private fun cached(server: String): AppRelease? {
+    private fun cached(server: String, all: Boolean = false): AppRelease? {
         val o = prefs.getString("app", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
-        return parse(o, server)?.takeIf { it.code > installed && it.code > prefs.getLong("dismissed", 0L) }
+        return parse(o, server)?.takeIf { it.code > installed && (all || it.code > prefs.getLong("dismissed", 0L)) }
     }
 
     /** Jangan tawarkan versi ini lagi (versi berikutnya tetap ditawarkan). */

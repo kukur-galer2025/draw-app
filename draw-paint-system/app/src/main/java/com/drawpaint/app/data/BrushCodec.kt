@@ -15,11 +15,17 @@ object BrushCodec {
         put("scatter", b.scatter.toDouble()); put("wet", b.wet.toDouble()); put("dual", b.dual.toDouble())
         put("dualScale", b.dualScale.toDouble()); put("grainPressure", b.grainPressure.toDouble())
         put("tipId", b.tipId ?: ""); put("custom", b.custom)
+        // Hanya ditulis bila dipakai: setiap goresan membawa brush-nya.
+        if (b.curve) put("curve", true)
+        if (b.minOpacity != 0.1f) put("minOpacity", b.minOpacity.toDouble())
+        if (b.opacity != 1f) put("opacity", b.opacity.toDouble())
+        if (b.tilt != 0f) put("tilt", b.tilt.toDouble())
+        if (b.fine) put("fine", true)
     }
 
     fun fromJson(o: JSONObject): BrushSettings = BrushSettings(
         id = o.getString("id"),
-        name = o.optString("name", "Brush"),
+        name = o.text("name", "Brush"),
         size = f(o, "size", 10f),
         color = o.optInt("color", 0xFF1B1B1F.toInt()),
         flow = f(o, "flow", 1f),
@@ -40,8 +46,14 @@ object BrushCodec {
         dual = f(o, "dual", 0f),
         dualScale = f(o, "dualScale", 1f),
         grainPressure = f(o, "grainPressure", 0f),
-        tipId = o.optString("tipId").ifEmpty { null },
+        // "null": goresan yang diterima versi lama lewat server.
+        tipId = o.text("tipId").ifEmpty { null }?.takeIf { it != "null" },
         custom = o.optBoolean("custom", false),
+        curve = o.optBoolean("curve", false),
+        minOpacity = f(o, "minOpacity", 0.1f),
+        opacity = f(o, "opacity", 1f),
+        tilt = f(o, "tilt", 0f),
+        fine = o.optBoolean("fine", false),
     )
 
     private fun f(o: JSONObject, k: String, d: Float) = o.optDouble(k, d.toDouble()).toFloat()

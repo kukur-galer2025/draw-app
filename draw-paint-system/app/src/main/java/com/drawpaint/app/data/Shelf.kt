@@ -1,6 +1,13 @@
 package com.drawpaint.app.data
 
 import com.drawpaint.app.tr
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Satu entri daftar isi. [level] 0 = bab, 1 = subbab. */
 data class OutlineEntry(val pageId: String, val title: String, val level: Int = 0)
@@ -12,12 +19,12 @@ data class PageLink(val id: String, val pageId: String, val l: Float, val t: Flo
 }
 
 /** JSON tautan dengan id halaman [page] dan [target] (lokal atau server). */
-fun linkJson(l: PageLink, page: String, target: String): org.json.JSONObject = org.json.JSONObject()
+fun linkJson(l: PageLink, page: String, target: String): JSONObject = JSONObject()
     .put("id", l.id).put("page", page).put("target", target)
-    .put("b", org.json.JSONArray().put(l.l.toDouble()).put(l.t.toDouble()).put(l.r.toDouble()).put(l.b.toDouble()))
+    .put("b", JSONArray().put(l.l.toDouble()).put(l.t.toDouble()).put(l.r.toDouble()).put(l.b.toDouble()))
 
 /** Kebalikan [linkJson]; [mapPage] menerjemahkan id halaman (mis. server -> lokal), null = lewati. */
-fun linkFromJson(o: org.json.JSONObject, mapPage: (String) -> String? = { it }): PageLink? {
+fun linkFromJson(o: JSONObject, mapPage: (String) -> String? = { it }): PageLink? {
     val page = mapPage(o.optString("page")) ?: return null
     val target = mapPage(o.optString("target")) ?: return null
     val b = o.optJSONArray("b") ?: return null
@@ -43,7 +50,7 @@ object PageLinks {
         var (l, t, r, b) = listOf(bounds[0], bounds[1], bounds[2], bounds[3])
         if (r - l < MIN_SIDE) { val c = (l + r) / 2f; l = c - MIN_SIDE / 2f; r = c + MIN_SIDE / 2f }
         if (b - t < MIN_SIDE) { val c = (t + b) / 2f; t = c - MIN_SIDE / 2f; b = c + MIN_SIDE / 2f }
-        val link = PageLink("ln_" + java.util.UUID.randomUUID().toString().take(12), pageId, l, t, r, b, target)
+        val link = PageLink("ln_" + UUID.randomUUID().toString().take(12), pageId, l, t, r, b, target)
         return nb.copy(links = (nb.links + link).takeLast(MAX_PER_BOOK), outlineUpdatedAt = System.currentTimeMillis())
     }
 
@@ -72,16 +79,32 @@ object PageLinks {
     }
 }
 
-/** Filter rak buku catatan di galeri. */
+/** Saringan rak buku catatan. */
 sealed interface ShelfFilter {
     data object All : ShelfFilter
     data object Favorites : ShelfFilter
-    data object Unfiled : ShelfFilter
-    data class Folder(val name: String) : ShelfFilter
+    /** Buku tulis, tanpa dokumen impor. */
+    data object Books : ShelfFilter
+    /** PDF, PowerPoint, Word, dan hasil pindai. */
+    data object Documents : ShelfFilter
+    /** Buku langsung di dalam folder [path] ("" = di luar folder); saat mencari, isi subfoldernya ikut. */
+    data class Folder(val path: String) : ShelfFilter
     data class Tag(val name: String) : ShelfFilter
 }
 
-enum class ShelfSort(val label: String) { RECENT(tr("Terbaru")), NAME(tr("Nama A–Z")), CREATED(tr("Tanggal dibuat")) }
+enum class ShelfSort(val label: String) { RECENT(tr("Terakhir diubah")), NAME(tr("Nama A–Z")), CREATED(tr("Tanggal dibuat")) }
+
+/** Kelompok waktu di "Terbaru". */
+enum class RecentGroup(val label: String) {
+    TODAY(tr("Hari ini")), YESTERDAY(tr("Kemarin")), WEEK(tr("7 hari terakhir")), MONTH(tr("30 hari terakhir")), OLDER(tr("Lebih lama"));
+
+    companion object {
+        fun of(time: Long, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): RecentGroup {
+            val days = ChronoUnit.DAYS.between(Instant.ofEpochMilli(time).atZone(zone).toLocalDate(), today)
+            return when { days <= 0 -> TODAY; days == 1L -> YESTERDAY; days < 7 -> WEEK; days < 30 -> MONTH; else -> OLDER }
+        }
+    }
+}
 
 /** Logika rak murni (tanpa Android) supaya bisa diuji unit. */
 object Shelf {
@@ -97,46 +120,35 @@ object Shelf {
     fun normalizeTag(t: String) = t.trim().removePrefix("#").trim().lowercase()
         .replace(Regex("\\s+"), "-").replace(Regex("[^\\p{L}\\p{N}_-]"), "").take(30)
 
-    fun formatTags(tags: List<String>) = tags.joinToString(", ")
-
-    fun folders(books: List<Notebook>): List<Pair<String, Int>> = books.filter { it.folder.isNotBlank() }
-        .groupingBy { it.folder }.eachCount().toList().sortedBy { it.first.lowercase() }
-
     fun tags(books: List<Notebook>): List<Pair<String, Int>> = books.flatMap { it.tags }.groupingBy { it }.eachCount().toList()
         .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
 
-    fun matches(nb: Notebook, filter: ShelfFilter) = when (filter) {
+    /** [deep] = isi subfolder ikut (saat mencari). */
+    fun matches(nb: Notebook, filter: ShelfFilter, deep: Boolean = false) = when (filter) {
         ShelfFilter.All -> true
         ShelfFilter.Favorites -> nb.favorite
-        ShelfFilter.Unfiled -> nb.folder.isBlank()
-        is ShelfFilter.Folder -> nb.folder == filter.name
+        ShelfFilter.Books -> !nb.isDocument
+        ShelfFilter.Documents -> nb.isDocument
+        is ShelfFilter.Folder -> Folders.normalize(nb.folder).let { if (deep) Folders.isUnder(it, filter.path) else it == filter.path }
         is ShelfFilter.Tag -> filter.name in nb.tags
     }
 
-    /** Saring dan urutkan; favorit selalu di depan kecuali saat melihat folder/tag tertentu tidak relevan. */
-    fun apply(books: List<Notebook>, filter: ShelfFilter, sort: ShelfSort, query: String = ""): List<Notebook> {
+    fun <T> order(sort: ShelfSort, name: (T) -> String, updated: (T) -> Long, created: (T) -> Long): Comparator<T> = when (sort) {
+        ShelfSort.RECENT -> compareByDescending(updated)
+        ShelfSort.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER, name)
+        ShelfSort.CREATED -> compareByDescending(created)
+    }
+
+    /** Judul, tag, atau folder [nb] cocok dengan [query]. */
+    fun found(nb: Notebook, query: String): Boolean {
         val q = TextMatch.normalize(query)
-        val base = books.filter { matches(it, filter) }
-            .filter { q.isEmpty() || TextMatch.normalize(it.name).contains(q) || it.tags.any { t -> t.contains(q) } || TextMatch.normalize(it.folder).contains(q) }
-        val order = when (sort) {
-            ShelfSort.RECENT -> compareByDescending<Notebook> { it.updatedAt }
-            ShelfSort.NAME -> compareBy<Notebook, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
-            ShelfSort.CREATED -> compareByDescending { it.createdAt }
-        }
-        return base.sortedWith(compareByDescending<Notebook> { it.favorite }.then(order))
+        return q.isEmpty() || TextMatch.normalize(nb.name).contains(q) || nb.tags.any { it.contains(q) } || TextMatch.normalize(nb.folder).contains(q)
     }
 
-    /** Bar cari/urut/filter baru berguna kalau bukunya tidak lagi terlihat sekilas, atau sudah ditata. */
-    fun needsBar(books: List<Notebook>, filter: ShelfFilter, query: String): Boolean =
-        books.size > 4 || query.isNotEmpty() || filter != ShelfFilter.All ||
-            books.any { it.favorite || it.folder.isNotBlank() || it.tags.isNotEmpty() }
-
-    /** Filter tetap berlaku hanya kalau folder/tag-nya masih ada. */
-    fun validFilter(books: List<Notebook>, filter: ShelfFilter): ShelfFilter = when (filter) {
-        is ShelfFilter.Folder -> if (books.any { it.folder == filter.name }) filter else ShelfFilter.All
-        is ShelfFilter.Tag -> if (books.any { filter.name in it.tags }) filter else ShelfFilter.All
-        else -> filter
-    }
+    /** Saring dan urutkan; favorit selalu di depan. */
+    fun apply(books: List<Notebook>, filter: ShelfFilter, sort: ShelfSort, query: String = ""): List<Notebook> =
+        books.filter { matches(it, filter, deep = query.isNotBlank()) && found(it, query) }
+            .sortedWith(compareByDescending<Notebook> { it.favorite }.then(order(sort, Notebook::name, Notebook::updatedAt, Notebook::createdAt)))
 }
 
 /** Daftar isi buku catatan. */

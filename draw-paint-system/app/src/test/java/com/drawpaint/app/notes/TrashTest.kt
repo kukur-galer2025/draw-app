@@ -209,7 +209,7 @@ class TrashTest {
     @Test fun bookNeverLosesItsLastPage() {
         val nb = book("Satu", 2)
         assertEquals(nb, books.deletePages(nb, nb.pages))
-        assertEquals(1, books.deletePage(nb, 0).pages.size)
+        assertEquals(1, books.deletePages(nb, listOf(nb.pages[0])).pages.size)
         assertEquals(1, trash.list().size)
     }
 }

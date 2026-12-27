@@ -1,12 +1,12 @@
-# Draw Paint Collab Server
+# Prima-Notes: server kolaborasi
 
-Backend kolaborasi buku catatan untuk aplikasi Draw Paint (Android). Dibangun dengan Laravel 13, Sanctum (token login), dan Reverb (websocket realtime). Target produksi: **https://draw.amania.id** di VPS Hostinger KVM 2.
+Backend kolaborasi buku catatan untuk aplikasi Prima-Notes (Android). Dibangun dengan Laravel 13, Sanctum (token login), dan Reverb (websocket realtime). Target produksi: **https://draw.amania.id** di VPS Hostinger KVM 2.
 
 ## Isi
 
 | Fitur | Keterangan |
 |---|---|
-| Akun | Daftar, masuk, masuk dengan Google (ID token), keluar, lupa/ganti password, daftar perangkat yang login dan cabut sesi, hapus akun |
+| Akun | Daftar, masuk, masuk dengan Google (ID token), keluar, lupa/ganti kata sandi, daftar perangkat yang login dan cabut sesi, hapus akun |
 | Buku catatan | Buat (idempoten lewat `client_ref`), daftar milik sendiri + dibagikan (cari, filter, cursor pagination), ubah dengan `version` (anti-tabrakan), sampah + pulihkan, serah kepemilikan, keluar dari buku |
 | Anggota | Peran `owner` / `editor` / `viewer`, ubah peran, keluarkan anggota, batas anggota per buku |
 | Undangan | Link `https://draw.amania.id/i/{token}` dengan peran, masa berlaku, batas pemakaian, cabut. Hanya hash token yang disimpan. Halaman web membuka aplikasi lewat `drawpaint://invite/{token}` |
@@ -15,14 +15,15 @@ Backend kolaborasi buku catatan untuk aplikasi Draw Paint (Android). Dibangun de
 | Realtime | Presence channel per buku: goresan baru, perubahan halaman/anggota/file, siapa yang online, kursor live dan goresan setengah jadi (client event). Channel pribadi per user |
 | Snapshot | Gambar halaman sampai `seq` tertentu, jadi perangkat baru tidak perlu memutar ulang semua goresan. Juga jadi riwayat versi halaman |
 | File | Gambar, audio, snapshot, thumbnail, font. Disimpan sekali per isi (SHA-256). Tipe dicek dari isi file. Unduh dengan HTTP Range (audio bisa diputar dari tengah) |
-| Upload besar | Upload per potongan yang bisa dilanjutkan, untuk rekaman kuliah berjam-jam (maks 512 MB) |
+| Upload besar | Upload per potongan yang bisa dilanjutkan, untuk rekaman berjam-jam (maks 512 MB) |
 | Rekaman | Rekaman suara + tanda waktu tiap tulisan, ditambah bertahap saat merekam |
 | Penampil web | `https://draw.amania.id/app`: masuk/daftar, daftar buku, lihat halaman, daftar isi, tautan antarhalaman, putar rekaman dengan sorotan tulisan dan transkrip (editor bisa memperbaiki kalimatnya), serta komentar (tambah, balas, selesai). Ada pencarian (teks halaman + transkrip) dan daftar siapa sedang di halaman mana. Berlangganan `presence-notebook.{id}` lewat Reverb dengan token login yang sama, jadi perubahan muncul langsung; kalau websocket putus, kembali mengecek tiap 20 detik. Untuk anggota tanpa Android (iPhone, laptop); halamannya sendiri tidak bisa ditulisi dari browser. Halaman undangan punya tombol "Lihat di browser". Gambar halaman dikirim aplikasi sebagai pratinjau |
+| AI (opsional) | Ringkasan dan kartu hafalan dari halaman yang dikirim aplikasi, dibuat Google Gemini, dengan Groq dan OpenRouter sebagai cadangan otomatis kalau kuotanya habis atau sedang ramai. Halamannya hanya diteruskan, tidak disimpan dan tidak masuk log. Aktif kalau salah satu dari `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` terisi; kuncinya tidak pernah keluar dari server. Batas `AI_DAILY_PER_USER` (30) per orang per hari. `GEMINI_MODELS`, `GROQ_MODELS`, `OPENROUTER_MODELS` = urutan modelnya. Kuota gratis berlaku untuk seluruh server; Groq menerima paling banyak 3 halaman sekali kirim, jadi pilihan yang lebih banyak langsung ke OpenRouter. Isi halaman di versi gratis Google dan OpenRouter boleh dipakai untuk mengembangkan AI mereka |
 | Kebijakan privasi | `/privasi` (alias `/privacy`), wajib untuk Google Play. Bagian `#hapus-akun` menjelaskan cara menghapus akun. Kontak diambil dari `PRIVACY_CONTACT` di `.env` (kosong = disembunyikan). Semua halaman web punya tautan ke sini |
 | Notifikasi komentar | Sebutan `@nama`, balasan, dan komentar di buku sendiri dicatat per pengguna. Langsung muncul di penampil web; aplikasi mengambilnya berkala (tanpa Firebase) |
 | Halaman depan dan unduhan | `/` memperkenalkan aplikasi, `/unduh` menyajikan APK dari `storage/app/release` (`draw-paint.apk` + `release.json`). Rilis yang tidak lengkap tidak ditawarkan |
 | Aktivitas | Riwayat siapa mengubah apa |
-| Perawatan | `collab:compact` (pangkas goresan yang sudah tercakup snapshot), `collab:prune` (sampah lama, upload terbengkalai, undangan mati), terjadwal tiap malam |
+| Perawatan | `collab:compact` (pangkas goresan yang sudah tercakup snapshot), `collab:prune` (sampah lama, isi halaman lama, upload terbengkalai, undangan mati), terjadwal tiap malam. Dari isi halaman yang lama disimpan semua salinan 24 jam terakhir dan satu per hari selama `COLLAB_TRASH_DAYS` (30); isi yang sekarang tidak pernah dihapus |
 
 ## Menjalankan di PC (Laragon)
 
@@ -42,7 +43,7 @@ PHP 8.4 di Laragon tidak memuat OPcache sehingga setiap request ±400 ms. Untuk 
 ## Tes
 
 ```bash
-$PHP artisan test                    # 125 tes, SQLite di memori
+$PHP artisan test                    # SQLite di memori
 DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/phpunit   # sama, di MySQL
 ```
 
@@ -62,6 +63,7 @@ DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/
 | PUT | `/conversions/{id}/content?offset=N` | Isi file mentah berurutan, maks. 8 MB per potongan. Mengulang potongan aman; potongan terakhir memulai konversi |
 | GET/DELETE | `/conversions/{id}` | `status` (`uploading`, `queued`, `running`, `done`, `failed`), `ahead`, `error` / hapus dokumen dan hasilnya |
 | GET | `/conversions/{id}/pdf` | Hasilnya. Yang tidak dihapus aplikasi dibersihkan server |
+| POST | `/ai/summary`, `/ai/cards` | Multipart: `language` (`id`, `en`), `pages[i][image]` (JPEG/PNG/WebP, maks. 2 MB), `pages[i][text]`; maks. 10 halaman, 6 permintaan per menit. Jawaban `{overview, points[], by, left}` atau `{cards: [{page, front, back}], by, left}` (`page` dari 0, `by` = layanan yang menjawab). Gagal: `code` = `ai_off`, `ai_busy`, `ai_quota`, `ai_daily`, `ai_blocked`, `ai_incomplete` |
 | GET | `/alerts?after=&unread=` | 50 notifikasi komentar terbaru dan jumlah `unread` |
 | POST | `/alerts/read` | Tandai dibaca: `{ids:[...]}`, `{thread_id}`, atau `{all:true}` |
 | GET/DELETE | `/me/sessions[/{id}]` | Perangkat yang login |
@@ -92,7 +94,7 @@ DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/
 | PATCH, DELETE | `/notebooks/{id}/comments/{commentId}` | Ubah `body` (penulis saja) atau `resolved` (komentar utama; penulis atau editor). Hapus: penulis atau pemilik buku; balasan ikut terhapus. Setiap perubahan disiarkan sebagai `comment.changed` |
 | PUT | `/notebooks/{id}/shelf` | Rak pribadi pengguna untuk buku ini `{favorite,folder,tags,updated_at}` (ms). Perubahan yang lebih lama dari yang tersimpan diabaikan. Ikut muncul sebagai `shelf` di daftar dan detail buku, hanya untuk pengguna itu sendiri |
 | GET/PUT | `/notebooks/{id}/tapes` | Selotip pribadi `{tapes:[{id,page,l,t,r,b,color}], updated_at}` (maks 2000). Disimpan per anggota, yang terbaru menang. Daftar/detail buku hanya membawa `tapes_updated_at` |
-| GET/PUT | `/notebooks/{id}/study` | Data belajar pribadi `{cards,exams,moments,version}`: kartu hafalan, tanggal ujian, dan tanda ★ rekaman (`moments` = `{recordingId:[ms]}`). PUT mengirim `base_version` = versi yang dipakai saat menggabung; kalau perangkat lain sudah menyimpan lebih dulu, jawab 409 `study_conflict` berisi data terbaru untuk digabung ulang. Daftar/detail buku hanya membawa `study_version` |
+| GET/PUT | `/notebooks/{id}/study` | Data belajar pribadi `{cards,typed,exams,moments,version}`: kartu dari potongan halaman (`cards`), kartu bertulisan (`typed`, sisi = `{page,text}`; PUT tanpa `typed` membiarkannya, untuk aplikasi 0.10 ke bawah), tanggal ujian, dan tanda ★ rekaman (`moments` = `{recordingId:[ms]}`). PUT mengirim `base_version` = versi yang dipakai saat menggabung; kalau perangkat lain sudah menyimpan lebih dulu, jawab 409 `study_conflict` berisi data terbaru untuk digabung ulang. Daftar/detail buku hanya membawa `study_version` |
 | GET/POST, DELETE | `/templates`, `/templates/{id}`, GET `/templates/{id}/image` | Template kertas milik pengguna (maks. 100). Buat: multipart `id` (`tpl_…` dari perangkat), `name`, `paper` (JSON), `created_at`, `file` (gambar). Kirim ulang aman; id yang sudah dihapus dijawab 410. Daftar juga memuat `deleted` supaya perangkat lain ikut menghapus |
 | GET | `/notebooks/{id}/activity` | Riwayat aktivitas |
 
@@ -109,7 +111,7 @@ Websocket (protokol Pusher, jadi bisa memakai library Pusher untuk Android):
    - kalau `from_seq` = seq lokal + 1, terapkan `ops`;
    - kalau ada celah atau `inline=false`, ambil `GET /ops?after=<seq lokal>`.
 3. Menulis: simpan goresan ke antrean lokal dengan `client_op_id` (UUID), kirim per 100–250 ms dengan header `X-Socket-ID`. Kirim ulang aman. Hasil `rejected: page_deleted` dibuang dari antrean.
-4. Saat pen masih menempel, kirim `client-stroke` lewat websocket supaya teman melihat goresan sedang dibuat.
+4. Saat pena masih menempel, kirim `client-stroke` lewat websocket supaya teman melihat goresan sedang dibuat.
 5. Kalau `snapshot_required` berisi halaman, muat ulang snapshot halaman itu.
 6. Sesekali (misal tiap 500 goresan) unggah snapshot halaman. Server lalu memangkas goresan lama.
 
@@ -138,7 +140,11 @@ Untuk VPS yang juga dipakai situs lain. Skripnya tidak mengubah Nginx, firewall,
    ```bash
    bash /home/amania-draw/draw-app/draw-paint-server/deploy/cloudpanel/konversi-root.sh
    ```
-9. Isi `PRIVACY_CONTACT` di `.env`, lalu `php8.4 artisan config:cache`.
+9. Fitur AI (opsional), sebagai user situs. Buat kunci gratis di [Google AI Studio](https://aistudio.google.com/apikey), dan kalau mau cadangan juga di [Groq](https://console.groq.com/keys) dan [OpenRouter](https://openrouter.ai/settings/keys). Setiap kunci ditempel di terminal, dicoba, lalu disimpan di `.env`; Enter saja melewatinya. `--hapus` mematikannya lagi:
+   ```bash
+   bash ~/draw-app/draw-paint-server/deploy/cloudpanel/ai.sh
+   ```
+10. Isi `PRIVACY_CONTACT` di `.env`, lalu `php8.4 artisan config:cache`.
 
 Memperbarui: push ke GitHub, lalu jalankan `pasang.sh` lagi. Skrip yang sama mengambil APK dari branch `release` (kalau ada) untuk halaman `/unduh`. Kalau gagal di tengah jalan, versi lama dipasang kembali. Cadangan harian ada di `~/drawpaint-backups` (7 hari).
 

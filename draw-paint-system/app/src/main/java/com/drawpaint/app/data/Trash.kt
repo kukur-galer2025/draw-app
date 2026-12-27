@@ -52,6 +52,9 @@ class Trash(private val store: ArtworkStore) {
     fun list(): List<TrashItem> = root.listFiles().orEmpty().mapNotNull { read(it) }
         .filter { File(files(it), it.target).exists() }.sortedByDescending { it.deletedAt }
 
+    /** Folder karya dan halaman yang sedang ada di Sampah. */
+    fun folders(): List<File> = root.listFiles().orEmpty().flatMap { File(it, "files").listFiles().orEmpty().toList() }
+
     fun size(): Long = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     /** Gambar kecil; null untuk buku terkunci. */
@@ -146,13 +149,13 @@ class Trash(private val store: ArtworkStore) {
         val tapesFile = notebooks.tapesFile(nb.id); val cardsFile = notebooks.cardsFile(nb.id)
         val tapes = Tapes.load(tapesFile); val cards = Flashcards.load(cardsFile)
         fun touches(c: Flashcard) = c.front.pageId == old || c.back.pageId == old
-        fun area(s: CardSide) = listOf(s.l, s.t, s.r, s.b)
+        fun area(s: CardSide) = s.copy(pageId = "")
         fun same(a: Flashcard, b: Flashcard) = a.id == b.id || a.created == b.created && area(a.front) == area(b.front) && area(a.back) == area(b.back)
         val pages = nb.pages.toMutableList().apply { add(item.index.coerceIn(0, size), new) }
         var extras = PageExtras(
             tapes = (tapes.filter { it.pageId == old } + item.extras.tapes).distinctBy { it.id },
             cards = cards.filter(::touches) + item.extras.cards.filter { e -> cards.none { same(it, e) } },
-            outline = item.extras.outline, links = item.extras.links,
+            outline = item.extras.outline, links = item.extras.links, bookmarks = item.extras.bookmarks,
         )
         if (new != old) extras = extras.remapped(mapOf(old to new))
         val nextTapes = tapes.filter { it.pageId != old } + extras.tapes
@@ -162,10 +165,10 @@ class Trash(private val store: ArtworkStore) {
         if (new != old) notebooks.remapMarks(nb.id, old, new)
 
         val links = extras.links.filter { it.pageId in pages && it.target in pages && nb.links.none { l -> l.id == it.id } }
-        val saved = nb.copy(
-            pages = pages, outline = nb.outline.filter { it.pageId != new } + extras.outline, links = nb.links + links,
-            outlineUpdatedAt = if (extras.outline.isNotEmpty() || links.isNotEmpty()) maxOf(System.currentTimeMillis(), nb.outlineUpdatedAt + 1) else nb.outlineUpdatedAt,
-        ).also(notebooks::save)
+        val saved = notebooks.commit(nb, nb.copy(
+            pages = pages, outline = nb.outline.filter { it.pageId != new } + extras.outline, links = nb.links + links, bookmarks = (nb.bookmarks + extras.bookmarks).distinct(),
+            outlineUpdatedAt = if (extras.outline.isNotEmpty() || links.isNotEmpty() || extras.bookmarks.isNotEmpty()) maxOf(System.currentTimeMillis(), nb.outlineUpdatedAt + 1) else nb.outlineUpdatedAt,
+        ))
         dir(item.id).deleteRecursively()
         Restored.Page(saved, new)
     }

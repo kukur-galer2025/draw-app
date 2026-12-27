@@ -1,139 +1,45 @@
 package com.drawpaint.app.data
 
+import com.drawpaint.app.engine.DocMeta
+import com.drawpaint.app.engine.InkFlip
+import com.drawpaint.app.engine.LayerLook
+import com.drawpaint.app.engine.shrunkBy
 import com.drawpaint.app.tr
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.pdf.PdfDocument
 import com.drawpaint.app.engine.BlendMode
+import com.drawpaint.app.engine.LayerMeta
 import com.drawpaint.app.engine.LayerType
+import com.drawpaint.app.engine.THUMB_SIDE
+import com.drawpaint.app.engine.shrunkTo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.roundToInt
-
-// ================================================================ kertas (NT-01)
-
-enum class PaperSize(val label: String, val wMm: Float, val hMm: Float) {
-    A5("A5", 148f, 210f), A4("A4", 210f, 297f), A3("A3", 297f, 420f),
-    /** Papan tulis: halaman persegi besar yang bisa diperluas ke kanan dan ke bawah. */
-    BOARD(tr("Papan tulis"), 420f, 420f);
-
-    val board get() = this == BOARD
-
-    companion object {
-        /** Resolusi papan tulis: lebih rendah dari kertas supaya area besar tetap muat di memori GPU. */
-        const val BOARD_DPI = 150
-        /** Batas sisi dan luas papan setelah diperluas (piksel). */
-        const val BOARD_MAX_SIDE = 4800
-        const val BOARD_MAX_AREA = 16_000_000L
-
-        /** Ukuran baru papan setelah diperluas setengah ke kanan atau ke bawah; null = sudah maksimal. */
-        fun extendBoard(w: Int, h: Int, right: Boolean): Pair<Int, Int>? {
-            val nw = if (right) minOf(BOARD_MAX_SIDE, w + w / 2) else w
-            val nh = if (right) h else minOf(BOARD_MAX_SIDE, h + h / 2)
-            if (nw == w && nh == h) return null
-            if (nw.toLong() * nh > BOARD_MAX_AREA) {
-                // Perluas sebanyak yang masih muat.
-                val fitW = if (right) (BOARD_MAX_AREA / h).toInt() else w
-                val fitH = if (right) h else (BOARD_MAX_AREA / w).toInt()
-                return if (fitW > w || fitH > h) fitW to fitH else null
-            }
-            return nw to nh
-        }
-    }
-}
-
-enum class PaperPattern(val label: String, val template: Boolean = false) {
-    BLANK(tr("Polos")), LINED(tr("Garis")), DOT(tr("Titik")), GRID(tr("Kotak")),
-    GRAPH(tr("Grafik mm"), true), CORNELL("Cornell", true), PLANNER_DAY(tr("Planner harian"), true),
-    PLANNER_WEEK(tr("Planner mingguan"), true), CALENDAR(tr("Kalender"), true), MUSIC(tr("Paranada"), true),
-}
-
-enum class PaperColor(val label: String, val argb: Int, val line: Int, val ink: Int) {
-    WHITE(tr("Putih"), 0xFFFFFFFF.toInt(), 0xFFC5D0DE.toInt(), 0xFF1B1B1F.toInt()),
-    CREAM(tr("Krem"), 0xFFF7EFD9.toInt(), 0xFFD6C7A1.toInt(), 0xFF2B2118.toInt()),
-    BLACK(tr("Hitam"), 0xFF1C1C1F.toInt(), 0xFF3C3C44.toInt(), 0xFFF2F2F2.toInt()),
-}
-
-data class PaperSpec(
-    val size: PaperSize = PaperSize.A4,
-    val landscape: Boolean = false,
-    val pattern: PaperPattern = PaperPattern.LINED,
-    val color: PaperColor = PaperColor.WHITE,
-    /** Resolusi halaman. 200 dpi menjaga A3 di bawah 4096 px. */
-    val dpi: Int = 200,
-) {
-    val pxPerMm get() = dpi / 25.4f
-    val widthMm get() = if (landscape) size.hMm else size.wMm
-    val heightMm get() = if (landscape) size.wMm else size.hMm
-    val widthPx get() = (widthMm * pxPerMm).roundToInt()
-    val heightPx get() = (heightMm * pxPerMm).roundToInt()
-
-    /**
-     * Gambar pola kertas atau template di atas transparan. Null bila polos.
-     * [month] dipakai template kalender.
-     */
-    fun renderPattern(month: YearMonth = YearMonth.now()): Bitmap? {
-        if (pattern == PaperPattern.BLANK) return null
-        val w = widthPx; val h = heightPx; val mm = pxPerMm
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        if (pattern.template) {
-            PaperTemplates.draw(c, this, w.toFloat(), h.toFloat(), month)
-            return bmp
-        }
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@PaperSpec.color.line; strokeWidth = (0.25f * mm).coerceAtLeast(1f) }
-        when (pattern) {
-            PaperPattern.LINED -> {
-                val gap = 8f * mm
-                var y = 22f * mm
-                while (y < h - 10f * mm) { c.drawLine(0f, y, w.toFloat(), y, p); y += gap }
-                // Garis margin kiri.
-                val margin = Paint(p).apply { color = 0xFFE89A9A.toInt() }
-                c.drawLine(25f * mm, 0f, 25f * mm, h.toFloat(), margin)
-            }
-            PaperPattern.DOT -> {
-                val gap = 5f * mm
-                p.strokeWidth = 0f
-                var y = gap
-                while (y < h) { var x = gap; while (x < w) { c.drawCircle(x, y, 0.35f * mm, p); x += gap }; y += gap }
-            }
-            PaperPattern.GRID -> {
-                val gap = 5f * mm
-                p.strokeWidth = (0.18f * mm).coerceAtLeast(1f)
-                var x = gap; while (x < w) { c.drawLine(x, 0f, x, h.toFloat(), p); x += gap }
-                var y = gap; while (y < h) { c.drawLine(0f, y, w.toFloat(), y, p); y += gap }
-            }
-            else -> Unit
-        }
-        return bmp
-    }
-
-    fun toJson(): JSONObject = JSONObject().put("size", size.name).put("landscape", landscape)
-        .put("pattern", pattern.name).put("color", color.name).put("dpi", dpi)
-
-    companion object {
-        fun fromJson(o: JSONObject?) = PaperSpec(
-            size = runCatching { PaperSize.valueOf(o!!.getString("size")) }.getOrDefault(PaperSize.A4),
-            landscape = o?.optBoolean("landscape") ?: false,
-            pattern = runCatching { PaperPattern.valueOf(o!!.getString("pattern")) }.getOrDefault(PaperPattern.LINED),
-            color = runCatching { PaperColor.valueOf(o!!.getString("color")) }.getOrDefault(PaperColor.WHITE),
-            dpi = o?.optInt("dpi", 200) ?: 200,
-        )
-    }
-}
+import java.util.concurrent.ConcurrentHashMap
 
 // ================================================================ buku catatan (NT-02)
 
-data class Recording(val id: String, val label: String, val startedAt: Long, val durationMs: Long)
+data class Recording(val id: String, val label: String, val startedAt: Long, val durationMs: Long) {
+    companion object {
+        /** Sama dengan batas judul rekaman di server. */
+        const val MAX_LABEL = 120
+
+        /**
+         * Nama yang dipakai bila di server berbeda: yang berubah sejak [base] (nama terakhir yang sama di keduanya) menang,
+         * dan milik server bila dua-duanya berubah. Kedua = harus dikirim ke server.
+         */
+        fun mergeLabel(local: String, remote: String, base: String?): Pair<String, Boolean> =
+            if (local == remote || remote.isBlank()) local to false else if (base != null && remote == base) local to true else remote to false
+    }
+}
 
 /** Satu goresan yang ditulis saat rekaman berjalan (NT-09): untuk memutar rekaman dari tulisan. */
 data class AudioMark(val recordingId: String, val timeMs: Long, val pageId: String, val l: Float, val t: Float, val r: Float, val b: Float) {
@@ -156,18 +62,28 @@ data class Notebook(
     val outline: List<OutlineEntry> = emptyList(),
     /** Tautan antarhalaman (ikut daftar isi saat sinkron). */
     val links: List<PageLink> = emptyList(),
+    /** Halaman berpita penanda, tanpa judul (ikut daftar isi saat sinkron). */
+    val bookmarks: List<String> = emptyList(),
     /** Waktu rak / daftar isi terakhir diubah (ms), untuk memilih versi terbaru saat sinkron. 0 = belum pernah. */
     val shelfUpdatedAt: Long = 0,
     val outlineUpdatedAt: Long = 0,
     /** Dikunci dengan kunci layar perangkat. Hanya di perangkat ini (tidak ikut sinkron). */
     val locked: Boolean = false,
-    /** Jadwal kuliah untuk pengingat. Hanya di perangkat ini. */
+    /** Jadwal mingguan untuk pengingat. Hanya di perangkat ini. */
     val schedule: List<ClassSlot> = emptyList(),
     /** Tanggal ujian untuk hitung mundur dan pengingat (ikut sinkron, lihat StudySync). */
     val exams: List<Exam> = emptyList(),
     /** Template kertas buatan sendiri untuk halaman baru ([PageTemplate.id]); kosong = pola kertas buku. */
     val template: String = "",
-)
+    /** Sampul pilihan pengguna ([Cover.code]); kosong = ditentukan dari judul. Ikut rak saat sinkron. */
+    val cover: String = "",
+    /** Asal buku: [SOURCE_DOC] untuk PDF, PowerPoint, Word, atau hasil pindai; kosong = buku tulis. */
+    val source: String = "",
+) {
+    val isDocument get() = source == SOURCE_DOC
+
+    companion object { const val SOURCE_DOC = "doc" }
+}
 
 /** Disimpan di dalam folder karya (artworks/nb_<id>/) supaya ikut cadangan. */
 class NotebookStore(private val store: ArtworkStore) {
@@ -204,22 +120,47 @@ class NotebookStore(private val store: ArtworkStore) {
         val links = o.optJSONArray("links")?.let { a ->
             (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { linkFromJson(it) } }
         }.orEmpty().filter { it.pageId in pages && it.target in pages }
+        val bookmarks = o.optJSONArray("bookmarks")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty().filter { it in pages }
         return Notebook(id, o.optString("name", tr("Catatan")), PaperSpec.fromJson(o.optJSONObject("paper")), pages,
             o.optLong("createdAt"), o.optLong("updatedAt"), recs,
-            folder = o.optString("folder", ""), tags = tags, favorite = o.optBoolean("favorite"), outline = outline, links = links,
+            folder = o.optString("folder", ""), tags = tags, favorite = o.optBoolean("favorite"), outline = outline, links = links, bookmarks = bookmarks,
             shelfUpdatedAt = o.optLong("shelfUpdatedAt"), outlineUpdatedAt = o.optLong("outlineUpdatedAt"),
             locked = o.optBoolean("locked"), schedule = ClassSchedule.fromJson(o.optJSONArray("schedule")),
-            exams = Exams.fromJson(o.optJSONArray("exams")), template = o.optString("template", ""))
+            exams = Exams.fromJson(o.optJSONArray("exams")), template = o.optString("template", ""),
+            cover = o.optString("cover", ""),
+            // Buku lama belum mencatat asalnya: dokumen dikenali dari teks PDF di halaman pertamanya.
+            source = if (o.has("source")) o.getString("source") else if (pages.firstOrNull()?.let { PdfText.exists(store.dir(it)) } == true) Notebook.SOURCE_DOC else "")
     }
 
     /**
      * [touch] = false untuk perubahan rak (favorit, folder, tag) agar urutan "terbaru" tidak berubah.
      * Tanggal ujian hanya berubah lewat [updateLocal]: salinan [nb] yang sudah lama (editor) tidak menimpanya.
+     * Menulis [nb] apa adanya: untuk buku baru. Perubahan pada buku yang sudah ada lewat [commit].
      */
     fun save(nb: Notebook, touch: Boolean = true) = write(nb, touch, keepExams = true)
 
-    @Synchronized
-    private fun write(nb: Notebook, touch: Boolean, keepExams: Boolean) {
+    /**
+     * Simpan perubahan yang membuat [from] menjadi [to], dan kembalikan keadaan buku sesudahnya. Perubahan yang sementara itu
+     * disimpan pihak lain (sinkron, rekaman, sentuhan sebelumnya) tetap ada, lihat [NotebookMerge].
+     */
+    fun commit(from: Notebook, to: Notebook, touch: Boolean = true): Notebook = synchronized(LOCK) {
+        val now = if (file(to.id).exists()) runCatching { load(to.id) }.getOrNull() else null
+        val next = if (now == null) to else NotebookMerge.rebase(from.copy(exams = now.exams), to.copy(exams = now.exams), now)
+        save(next, touch)
+        next
+    }
+
+    /**
+     * Durasi rekaman yang dihentikan saat bukunya tertutup (misalnya dari notifikasi), dibaca dari berkas audionya.
+     * [running] = rekaman yang masih berjalan. Memblokir.
+     */
+    fun missingDurations(nb: Notebook, running: String?): Map<String, Long> = nb.recordings.filter { it.durationMs <= 0 && it.id != running }
+        .mapNotNull { r -> audioDurationMs(audioFile(nb, r.id)).takeIf { it > 0 }?.let { r.id to it } }.toMap()
+
+    /** Keadaan terakhir yang disimpan selama aplikasi berjalan; null = belum ada yang disimpan. */
+    fun latest(id: String): Notebook? = LATEST[id]
+
+    private fun write(nb: Notebook, touch: Boolean, keepExams: Boolean): Unit = synchronized(LOCK) {
         val exams = if (!keepExams || !file(nb.id).exists()) nb.exams
             else runCatching { Exams.fromJson(JSONObject(file(nb.id).readText()).optJSONArray("exams")) }.getOrDefault(nb.exams)
         val o = JSONObject().put("name", nb.name).put("paper", nb.paper.toJson())
@@ -231,18 +172,20 @@ class NotebookStore(private val store: ArtworkStore) {
             .put("folder", nb.folder).put("tags", JSONArray(nb.tags)).put("favorite", nb.favorite)
             .put("shelfUpdatedAt", nb.shelfUpdatedAt).put("outlineUpdatedAt", nb.outlineUpdatedAt)
             .put("locked", nb.locked).put("schedule", ClassSchedule.toJson(nb.schedule))
-            .put("exams", Exams.toJson(exams)).put("template", nb.template)
+            .put("exams", Exams.toJson(exams)).put("template", nb.template).put("cover", nb.cover).put("source", nb.source)
             .put("outline", JSONArray().apply {
                 nb.outline.filter { it.pageId in nb.pages }.forEach { put(JSONObject().put("page", it.pageId).put("title", it.title).put("level", it.level)) }
             })
             .put("links", JSONArray().apply {
                 nb.links.filter { it.pageId in nb.pages && it.target in nb.pages }.forEach { put(linkJson(it, it.pageId, it.target)) }
             })
+            .put("bookmarks", JSONArray(nb.bookmarks.filter { it in nb.pages }))
         dir(nb.id).mkdirs()
         val tmp = File(dir(nb.id), "$FILE.tmp")
         tmp.writeText(o.toString())
         val target = file(nb.id)
         if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
+        LATEST[nb.id] = nb.copy(exams = exams)
     }
 
     /** Buku tanpa halaman dan belum disimpan; pemanggil mengisi halamannya lalu memanggil [save]. */
@@ -264,39 +207,73 @@ class NotebookStore(private val store: ArtworkStore) {
     private fun templatePage(nb: Notebook, template: String, number: Int): String? {
         if (template.isEmpty()) return null
         val bmp = PageTemplates(store).render(template, nb.paper) ?: return null
-        return try { PdfImport.pageFromBitmap(store, nb, bmp, number, nb.paper.color) } finally { bmp.recycle() }
+        val id = try { PdfImport.pageFromBitmap(store, nb, bmp, number, nb.paper.color) } finally { bmp.recycle() }
+        PagePaper.note(store.dir(id), PagePaper.Used(nb.paper, template = template))
+        return id
     }
 
     /** Halaman = karya dengan layer Kertas (terkunci), Stabilo, dan Tinta. */
     fun newPage(nb: Notebook, paper: PaperSpec, number: Int): String {
         val w = paper.widthPx; val h = paper.heightPx
         val layers = ArrayList<ImportedLayer>()
-        paper.renderPattern(calendarMonth(nb, paper, number))?.let { bmp ->
-            layers.add(ImportedLayer(PAPER_LAYER, bitmapBytes(bmp), locked = true))
-            bmp.recycle()
-        }
-        layers.addAll(writingLayers(w, h, blackPaper = paper.color == PaperColor.BLACK))
+        val month = calendarMonth(nb, paper, number)
+        val pattern = paper.renderPattern(month)
+        pattern?.let { layers.add(ImportedLayer(PAPER_LAYER, bitmapBytes(it), locked = true)) }
+        layers.addAll(writingLayers(w, h, blackPaper = paper.color.dark))
         val pageId = store.createFromLayers(tr("%1\$s – hal. %2\$s", nb.name, number), w, h, layers, background = paper.color.argb)
         File(store.dir(pageId), ArtworkStore.PAGE_MARK).writeText(nb.id)
+        if (pattern != null) PagePaper.note(store.dir(pageId), PagePaper.Used(paper, month))
+        // Langsung ada, supaya rak dan panel halaman tidak menampilkan kertas kosong sampai halamannya dibuka.
+        runCatching { store.writeThumb(pageId, paper.thumbnail(pattern)) }
+        pattern?.recycle()
         return pageId
     }
 
+    /**
+     * Ganti kertas halaman yang tidak sedang terbuka di editor menjadi [to] seukuran halamannya sendiri; tulisannya tetap.
+     * [book] = kertas bukunya, [adapt] = warna tulisan ikut disesuaikan kalau kertasnya berganti gelap-terang. False = kertasnya
+     * dari PDF atau berupa gambar, jadi dibiarkan.
+     */
+    fun changePaper(pageId: String, book: PaperSpec, to: PagePaper.Used, adapt: Boolean): Boolean {
+        val now = PagePaper.sheet(store, pageId, book) as? PagePaper.Sheet.Drawn ?: return false
+        val next = to.copy(paper = to.paper.onSheet(now.used.paper))
+        val meta = store.meta(pageId)
+        val image = next.image(store, meta.width, meta.height)
+        try {
+            store.repaint(pageId, PAPER_LAYER, image, next.paper.color.argb, looksOn(next.paper.color), if (adapt) now.used.paper.color.flipTo(next.paper.color) else null)
+        } finally {
+            image?.recycle()
+        }
+        store.writing(pageId) { PagePaper.note(store.dir(pageId), next) }
+        Flatten.thumb(store, pageId)
+        return true
+    }
+
     /** Tanpa [paper] dan [template], halaman baru mengikuti bukunya (template buku, lalu pola kertasnya). */
-    fun addPage(nb: Notebook, afterIndex: Int, paper: PaperSpec? = null, template: String? = null): Notebook {
+    fun addPage(nb: Notebook, afterIndex: Int, paper: PaperSpec? = null, template: String? = null): Notebook = insertPage(nb, afterIndex, paper, template).first
+
+    /** Seperti [addPage], beserta id halaman barunya. */
+    fun insertPage(nb: Notebook, afterIndex: Int, paper: PaperSpec? = null, template: String? = null): Pair<Notebook, String> {
         val number = nb.pages.size + 1
         val tpl = template ?: if (paper == null) nb.template else ""
         val pageId = templatePage(nb, tpl, number) ?: newPage(nb, paper ?: nb.paper, number)
         val pages = nb.pages.toMutableList().apply { add((afterIndex + 1).coerceIn(0, size), pageId) }
-        return nb.copy(pages = pages).also(::save)
+        return commit(nb, nb.copy(pages = pages)) to pageId
     }
 
-    fun duplicatePage(nb: Notebook, index: Int): Notebook {
+    /** Buku dengan salinan halaman ke-[index] tepat sesudahnya, dan id salinannya. */
+    fun duplicatePage(nb: Notebook, index: Int): Pair<Notebook, String> {
         val copy = store.duplicate(nb.pages[index])
         val pages = nb.pages.toMutableList().apply { add(index + 1, copy) }
-        return nb.copy(pages = pages).also(::save)
+        return commit(nb, nb.copy(pages = pages)) to copy
     }
 
-    fun deletePage(nb: Notebook, index: Int): Notebook = deletePages(nb, listOf(nb.pages[index]))
+    /** Buku dengan versi [version] halaman [pageId] sebagai halaman baru tepat sesudahnya, dan id halaman barunya. */
+    fun insertVersion(nb: Notebook, pageId: String, version: String): Pair<Notebook, String> {
+        val copy = store.versionAsCopy(pageId, version)
+        val pages = nb.pages.toMutableList().apply { add(indexOf(pageId) + 1, copy) }
+        return commit(nb, nb.copy(pages = pages)) to copy
+    }
 
     /** Buang halaman [ids] ke Sampah. Buku tidak pernah dibiarkan tanpa halaman. */
     fun deletePages(nb: Notebook, ids: List<String>): Notebook {
@@ -304,29 +281,68 @@ class NotebookStore(private val store: ArtworkStore) {
         if (gone.isEmpty() || gone.size >= nb.pages.size) return nb
         val trash = Trash(store)
         gone.forEach { trash.putPage(nb, it) }
-        return nb.copy(pages = nb.pages.filter { it !in gone }).also(::save)
+        return commit(nb, nb.copy(pages = nb.pages.filter { it !in gone }))
     }
 
-    fun movePage(nb: Notebook, index: Int, delta: Int): Notebook {
-        val to = index + delta
-        if (to !in nb.pages.indices) return nb
-        val pages = nb.pages.toMutableList().apply { add(to, removeAt(index)) }
-        return nb.copy(pages = pages).also(::save)
+    /** Susun ulang halaman. Halaman yang tidak disebut di [order] (mis. baru datang dari anggota lain) tetap ada, di belakang. */
+    fun reorderPages(nb: Notebook, order: List<String>): Notebook {
+        val pages = order.filter { it in nb.pages }.distinct().let { it + (nb.pages - it.toSet()) }
+        return if (pages == nb.pages) nb else commit(nb, nb.copy(pages = pages))
     }
 
-    fun rename(nb: Notebook, name: String) = nb.copy(name = name).also(::save)
+    /** Pasang atau lepas pita penanda di halaman [pageId]. */
+    fun toggleBookmark(nb: Notebook, pageId: String): Notebook =
+        commit(nb, nb.copy(bookmarks = if (pageId in nb.bookmarks) nb.bookmarks - pageId else nb.bookmarks + pageId, outlineUpdatedAt = System.currentTimeMillis()), touch = false)
 
-    /** Ubah data pribadi yang bukan isi buku (kunci, jadwal kuliah, tanggal ujian): waktu "terakhir diubah" tetap. */
+    /** Sampul yang ditentukan dari judul dipertahankan: berganti nama tidak mengganti wajah bukunya. */
+    fun rename(nb: Notebook, name: String): Notebook {
+        val fresh = if (nb.cover.isNotEmpty()) nb else nb.copy(cover = Covers.of(nb).code(), shelfUpdatedAt = System.currentTimeMillis())
+        return commit(nb, fresh.copy(name = name))
+    }
+
+    /**
+     * Salinan lengkap [nb] bernama [name]: halaman, selotip, kartu, daftar isi, tautan, dan rekamannya. Letak di rak, sampul,
+     * dan kuncinya sama; sambungan cloud, jadwal, dan tanggal pentingnya tidak ikut.
+     */
+    fun duplicate(nb: Notebook, name: String): Notebook {
+        val empty = createEmpty(name, nb.paper).copy(
+            folder = nb.folder, tags = nb.tags, locked = nb.locked, template = nb.template, source = nb.source, cover = Covers.of(nb).code(),
+        )
+        try {
+            val copy = PageTransfer.copy(store, this, nb, nb.pages, empty)
+            copyRecordings(nb, copy.id, nb.pages.zip(copy.pages).toMap())
+            return commit(copy, copy.copy(recordings = nb.recordings))
+        } catch (e: Exception) {
+            runCatching { load(empty.id) }.onSuccess { it.pages.forEach(store::delete) }
+            dir(empty.id).deleteRecursively()
+            throw e
+        }
+    }
+
+    /** Salin rekaman beserta tanda waktunya; id halaman di tanda diganti menurut [pages]. */
+    private fun copyRecordings(from: Notebook, to: String, pages: Map<String, String>) {
+        val out = File(dir(to), "audio")
+        File(dir(from.id), "audio").listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { f ->
+            val target = File(out, f.name).apply { parentFile?.mkdirs() }
+            if (!f.name.endsWith(".marks")) { f.copyTo(target, overwrite = true); return@forEach }
+            target.writeText(f.readLines().joinToString("") { line ->
+                val p = line.split(',')
+                (if (p.size == 6) p.toMutableList().apply { this[1] = pages[p[1]] ?: p[1] }.joinToString(",") else line) + "\n"
+            })
+        }
+    }
+
+    /** Ubah data pribadi yang bukan isi buku (kunci, jadwal mingguan, tanggal penting): waktu "terakhir diubah" tetap. */
     @Synchronized
-    fun updateLocal(nb: Notebook, change: (Notebook) -> Notebook): Notebook {
+    fun updateLocal(nb: Notebook, change: (Notebook) -> Notebook): Notebook = synchronized(LOCK) {
         val fresh = runCatching { load(nb.id) }.getOrDefault(nb)
-        return change(fresh).also { write(it, touch = false, keepExams = false) }
+        change(fresh).also { write(it, touch = false, keepExams = false) }
     }
 
     /** Ubah data rak (favorit, folder, tag) tanpa mengubah waktu "terakhir diubah". */
-    fun updateShelf(nb: Notebook, change: (Notebook) -> Notebook): Notebook {
+    fun updateShelf(nb: Notebook, change: (Notebook) -> Notebook): Notebook = synchronized(LOCK) {
         val fresh = runCatching { load(nb.id) }.getOrDefault(nb)
-        return change(fresh).copy(shelfUpdatedAt = System.currentTimeMillis()).also { save(it, touch = false) }
+        change(fresh).copy(shelfUpdatedAt = System.currentTimeMillis()).also { save(it, touch = false) }
     }
 
     /**
@@ -390,25 +406,49 @@ class NotebookStore(private val store: ArtworkStore) {
         }
     }
 
+    fun renameRecording(nb: Notebook, recId: String, label: String): Notebook =
+        commit(nb, nb.copy(recordings = nb.recordings.map { if (it.id == recId) it.copy(label = label.trim().take(Recording.MAX_LABEL)) else it }))
+
     fun deleteRecording(nb: Notebook, recId: String): Notebook {
         audioFile(nb, recId).delete(); marksFile(nb.id, recId).delete(); Transcript.file(this, nb, recId).delete()
         momentsFile(nb.id, recId).delete()
-        return nb.copy(recordings = nb.recordings.filter { it.id != recId }).also(::save)
+        return commit(nb, nb.copy(recordings = nb.recordings.filter { it.id != recId }))
     }
 
     companion object {
         const val FILE = "notebook.json"
+        private val LOCK = Any()
+        private val LATEST = ConcurrentHashMap<String, Notebook>()
         /**
          * Layer Stabilo (di bawah, warna lembut) + Tinta halaman baru. Dengan tinta vektor keduanya menyimpan goresan
          * sebagai data: penghapus menghapus goresan utuh, warnanya bisa diganti, dan tetap tajam saat di-zoom.
          */
         fun writingLayers(w: Int, h: Int, blackPaper: Boolean, vector: Boolean = defaultVectorInk): List<ImportedLayer> {
             val empty = ByteArray(w * h * 4)
-            val type = if (vector) com.drawpaint.app.engine.LayerType.VECTOR else com.drawpaint.app.engine.LayerType.RASTER
+            val type = if (vector) LayerType.VECTOR else LayerType.RASTER
+            val marker = markerLook(blackPaper)
             return listOf(
-                ImportedLayer(HIGHLIGHT_LAYER, empty, opacity = 0.85f, blend = if (blackPaper) BlendMode.SCREEN else BlendMode.MULTIPLY, type = type),
+                ImportedLayer(HIGHLIGHT_LAYER, empty, opacity = marker.opacity, blend = marker.blend, type = type),
                 ImportedLayer(INK_LAYER, empty, type = type),
             )
+        }
+
+        /** Layer yang tampilannya bergantung pada warna kertas. */
+        fun looksOn(paper: PaperColor): Map<String, LayerLook> = mapOf(HIGHLIGHT_LAYER to markerLook(paper.dark))
+
+        /** Di kertas gelap warna stabilo menambah terang, jadi diredupkan supaya tinta terang di atasnya tetap terbaca. */
+        private fun markerLook(dark: Boolean) = if (dark) LayerLook(BlendMode.SCREEN, 0.4f) else LayerLook(BlendMode.MULTIPLY, 0.85f)
+
+        /** Sampai versi 0.10 stabilo di kertas gelap sepekat di kertas terang. */
+        internal fun dimmed(l: LayerMeta): LayerMeta =
+            if (l.name == HIGHLIGHT_LAYER && l.blend == BlendMode.SCREEN && l.opacity == 0.85f) l.copy(opacity = markerLook(true).opacity) else l
+
+        /** Layer yang isinya tulisan, jadi warnanya bisa disesuaikan dengan kertasnya. Sampai versi 0.10 teks ketikan berupa layer gambar. */
+        fun holdsInk(name: String, type: LayerType): Boolean = when (type) {
+            LayerType.VECTOR, LayerType.OBJECT -> name != HIGHLIGHT_LAYER
+            LayerType.RASTER -> name == INK_LAYER
+            LayerType.IMAGE -> name == "Teks" || name == "Text"
+            LayerType.ADJUST -> false
         }
 
         const val PAPER_LAYER = "Kertas"
@@ -438,33 +478,78 @@ object Flatten {
         val out = Bitmap.createBitmap(m.width, m.height, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         c.drawColor(m.background)
-        val groups = m.groups.associateBy { it.id }
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        for (l in m.layers) {
-            if (!l.visible || l.type == LayerType.ADJUST) continue
-            val g = l.group?.let(groups::get)
-            if (g != null && !g.visible) continue
-            val px = store.layerPixels(id, l.id)
-            if (l.hasMask && l.maskEnabled) {
-                val mask = store.layerPixels(id, l.id, mask = true)
-                var i = 0
-                while (i < px.size) {
-                    val k = (mask[i].toInt() and 0xFF)
-                    if (k != 255) for (j in 0..3) px[i + j] = ((px[i + j].toInt() and 0xFF) * k / 255).toByte()
-                    i += 4
-                }
-            }
-            val bmp = Bitmap.createBitmap(m.width, m.height, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(px))
-            paint.alpha = (l.opacity * (g?.opacity ?: 1f) * 255).roundToInt().coerceIn(0, 255)
-            paint.blendMode = l.blend.android()
-            c.drawBitmap(bmp, 0f, 0f, paint)
-            bmp.recycle()
-        }
+        m.layers.forEach { draw(c, store, id, m, it, it.blend) }
         return out
     }
 
-    private fun BlendMode.android(): android.graphics.BlendMode = when (this) {
+    /** Buat ulang gambar mini [id] dari isinya yang tersimpan; gagal = yang lama tetap dipakai. */
+    fun thumb(store: ArtworkStore, id: String) {
+        runCatching {
+            val full = page(store, id)
+            val small = full.shrunkTo(THUMB_SIDE)
+            if (small !== full) full.recycle()
+            store.writeThumb(id, small)
+        }
+    }
+
+    private fun draw(c: Canvas, store: ArtworkStore, id: String, m: DocMeta, l: LayerMeta, blend: BlendMode, ink: InkFlip? = null) {
+        val g = l.group?.let { group -> m.groups.firstOrNull { it.id == group } }
+        if (!l.visible || l.type == LayerType.ADJUST || g?.visible == false) return
+        val paint = Paint()
+        paint.alpha = (l.opacity * (g?.opacity ?: 1f) * 255).roundToInt().coerceIn(0, 255)
+        paint.blendMode = blend.android()
+        if (!l.hasMask || !l.maskEnabled) { store.paintLayer(c, id, m, l, paint, ink = ink?.takeIf { NotebookStore.holdsInk(l.name, l.type) }); return }
+        val bmp = Bitmap.createBitmap(m.width, m.height, Bitmap.Config.ARGB_8888)
+        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(pixels(store, id, l)))
+        c.drawBitmap(bmp, 0f, 0f, paint)
+        bmp.recycle()
+    }
+
+    /** Sebagian isi halaman; [layer] = nama layernya kalau cara bercampurnya bukan yang biasa, dan kepekatannya belum ada di gambarnya. */
+    class Part(val image: Bitmap, val look: LayerLook, val layer: String?)
+
+    /**
+     * Isi halaman tanpa layer [paper], selebar [width] piksel: ditumpuk berurutan di atas kertas mana pun hasilnya seperti halamannya.
+     * [ink] = penyesuaian warna tulisannya.
+     */
+    fun writing(store: ArtworkStore, id: String, paper: String, width: Int, ink: InkFlip? = null): List<Part> {
+        val m = store.meta(id)
+        val runs = ArrayList<ArrayList<LayerMeta>>()
+        for (l in m.layers.filter { it.name != paper }) {
+            // Layer biasa yang berurutan cukup menjadi satu gambar.
+            if (l.blend == BlendMode.NORMAL && runs.lastOrNull()?.last()?.blend == BlendMode.NORMAL) runs.last().add(l) else runs.add(arrayListOf(l))
+        }
+        val full = Bitmap.createBitmap(m.width, m.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(full)
+        try {
+            return runs.map { run ->
+                full.eraseColor(0)
+                val special = run[0].takeIf { it.blend != BlendMode.NORMAL }
+                run.forEach { draw(c, store, id, m, if (special == null) it else it.copy(opacity = 1f), BlendMode.NORMAL, ink) }
+                val small = full.shrunkBy(width.toFloat() / m.width).let { if (it === full) it.copy(Bitmap.Config.ARGB_8888, false) else it }
+                Part(small, LayerLook(run[0].blend, special?.opacity ?: 1f), special?.name)
+            }
+        } finally {
+            full.recycle()
+        }
+    }
+
+    /** Piksel layer [l] setelah dipotong mask-nya. */
+    internal fun pixels(store: ArtworkStore, id: String, l: LayerMeta): ByteArray {
+        val px = store.layerPixels(id, l.id)
+        if (l.hasMask && l.maskEnabled) {
+            val mask = store.layerPixels(id, l.id, mask = true)
+            var i = 0
+            while (i < px.size) {
+                val k = (mask[i].toInt() and 0xFF)
+                if (k != 255) for (j in 0..3) px[i + j] = ((px[i + j].toInt() and 0xFF) * k / 255).toByte()
+                i += 4
+            }
+        }
+        return px
+    }
+
+    internal fun BlendMode.android(): android.graphics.BlendMode = when (this) {
         BlendMode.MULTIPLY -> android.graphics.BlendMode.MULTIPLY
         BlendMode.SCREEN -> android.graphics.BlendMode.SCREEN
         BlendMode.OVERLAY -> android.graphics.BlendMode.OVERLAY
@@ -485,35 +570,11 @@ object Flatten {
     }
 }
 
-// ================================================================ PDF (NT-07)
+/** Yang disapu penghapus di buku catatan. */
+enum class EraseTarget(val layers: List<String>) {
+    INK(listOf(NotebookStore.INK_LAYER)),
+    HIGHLIGHT(listOf(NotebookStore.HIGHLIGHT_LAYER)),
+    ALL(listOf(NotebookStore.INK_LAYER, NotebookStore.HIGHLIGHT_LAYER));
 
-object PdfExport {
-    /**
-     * Tulis halaman sebagai PDF. [dpi] menentukan ukuran halaman fisik:
-     * halaman catatan 200 dpi -> ukuran kertas sebenarnya (A4 = 595 x 842 pt).
-     */
-    fun write(store: ArtworkStore, pages: List<String>, dpi: Int, out: OutputStream, progress: (Float) -> Unit = {}) {
-        val doc = PdfDocument()
-        try {
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-            pages.forEachIndexed { i, id ->
-                val bmp = Flatten.page(store, id)
-                val wPt = (bmp.width * 72f / dpi).roundToInt().coerceAtLeast(1)
-                val hPt = (bmp.height * 72f / dpi).roundToInt().coerceAtLeast(1)
-                val page = doc.startPage(PdfDocument.PageInfo.Builder(wPt, hPt, i + 1).create())
-                page.canvas.scale(wPt / bmp.width.toFloat(), hPt / bmp.height.toFloat())
-                page.canvas.drawBitmap(bmp, 0f, 0f, paint)
-                // Lapisan teks tak terlihat: teks asli PDF yang diimpor + tulisan tangan yang sudah dikenali.
-                val dir = store.dir(id)
-                val text = PdfText.load(dir) + HandwritingIndex.fresh(store, id)?.lines.orEmpty()
-                runCatching { PdfText.drawInvisible(page.canvas, text) }.onFailure { /* gambar halaman tetap tertulis */ }
-                doc.finishPage(page)
-                bmp.recycle()
-                progress((i + 1f) / pages.size)
-            }
-            doc.writeTo(out)
-        } finally {
-            doc.close()
-        }
-    }
+    val label get() = when (this) { INK -> tr("Tinta"); HIGHLIGHT -> tr("Stabilo"); ALL -> tr("Semua") }
 }

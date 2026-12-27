@@ -26,4 +26,30 @@ class ReplayTest {
         assertEquals(emptyList<Long>(), Replay.active(marks, "r1", "p1", 9_600).map { it.timeMs })
         assertEquals(listOf(9_000L, 9_500L), Replay.active(marks, "r1", "p2", 9_600).map { it.timeMs })
     }
+
+    private fun words(vararg boxes: List<Int>) = Replay.words(boxes.map { b -> FloatArray(4) { b[it].toFloat() } }).map { w -> w.map { it.toInt() } }.sortedBy { it[1] * 1000 + it[0] }
+
+    @Test fun lettersOnOneLineBecomeOneHighlight() {
+        // Empat huruf, spasi antarkata, lalu dua huruf lagi di baris yang sama.
+        assertEquals(listOf(listOf(0, 100, 190, 145)),
+            words(listOf(0, 110, 20, 140), listOf(26, 100, 40, 140), listOf(46, 112, 70, 141), listOf(76, 110, 96, 140), listOf(125, 110, 150, 145), listOf(156, 111, 190, 140)))
+    }
+
+    @Test fun linesAndFarApartWordsStaySeparate() {
+        assertEquals(listOf(listOf(0, 100, 60, 140), listOf(200, 100, 260, 140), listOf(0, 150, 60, 190)),
+            words(listOf(0, 100, 60, 140), listOf(200, 100, 260, 140), listOf(0, 150, 60, 190)))
+    }
+
+    @Test fun dotsAndCommasFollowTheNearestWord() {
+        // Titik huruf i di atas batangnya, dan koma di bawah garis yang lebih dekat ke barisnya sendiri daripada baris berikutnya.
+        assertEquals(listOf(listOf(0, 92, 66, 148), listOf(0, 164, 60, 200)),
+            words(listOf(0, 104, 60, 140), listOf(30, 92, 34, 96), listOf(62, 136, 66, 148), listOf(0, 164, 60, 200)))
+    }
+
+    @Test fun wordsLeavesTheInputUntouched() {
+        val a = floatArrayOf(0f, 0f, 10f, 10f)
+        Replay.words(listOf(a, floatArrayOf(12f, 0f, 20f, 10f)))
+        assertEquals(10f, a[2], 0f)
+        assertEquals(emptyList<FloatArray>(), Replay.words(emptyList()))
+    }
 }

@@ -15,6 +15,9 @@ class PrivacyPageTest extends TestCase
             ->assertSee('id="hapus-akun"', false)
             ->assertSee('Mikrofon')
             ->assertSee('30 hari')
+            ->assertSee('Google Gemini')
+            ->assertSee('OpenRouter')
+            ->assertSee('18 tahun ke atas')
             ->assertDontSee('mailto:', false);
     }
 

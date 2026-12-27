@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Memasang atau memperbarui Draw Paint. Jalankan di VPS sebagai user situs (bukan root):
+# Memasang atau memperbarui Prima-Notes. Jalankan di VPS sebagai user situs (bukan root):
 #   bash ~/draw-app/draw-paint-server/deploy/cloudpanel/pasang.sh
 # Tidak mengubah Nginx, firewall, PHP, Redis, atau situs lain.
 set -euo pipefail

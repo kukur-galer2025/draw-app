@@ -3,6 +3,7 @@ package com.drawpaint.app.data.cloud
 import android.content.Context
 import android.net.Uri
 import com.drawpaint.app.data.PdfImport
+import com.drawpaint.app.data.text
 import com.drawpaint.app.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +97,7 @@ object DocImport {
             while (true) {
                 when (status.getString("status")) {
                     "done" -> break
-                    "failed" -> throw DocImportException(status.optString("error").ifEmpty { tr("Dokumen ini tidak bisa diubah ke PDF.") + " " + asPdf })
+                    "failed" -> throw DocImportException(status.text("error").ifEmpty { tr("Dokumen ini tidak bisa diubah ke PDF.") + " " + asPdf })
                 }
                 if (System.currentTimeMillis() > until) throw DocImportException(tr("Server terlalu lama mengubah dokumen ini. Coba lagi nanti."))
                 val ahead = status.optInt("ahead")

@@ -26,7 +26,7 @@ class NotebookPolicy
 
         return $role->canEdit()
             ? Response::allow()
-            : Response::deny('Peran Anda hanya bisa melihat buku ini.');
+            : Response::deny('Kamu hanya bisa melihat buku ini.');
     }
 
     public function manage(User $user, Notebook $notebook): Response

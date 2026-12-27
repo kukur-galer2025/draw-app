@@ -102,15 +102,25 @@ class HandwritingTest {
         assertFalse(TextMatch.contains("apa saja", ""))
     }
 
-    @Test fun firstMatchUsesAllCandidates() {
+    @Test fun matchingUsesAllCandidates() {
         val page = PageText("s", listOf(
             TextLine(listOf("catatan kuliah"), floatArrayOf(0f, 0f, 10f, 10f)),
             TextLine(listOf("Hukum Ohm V = IR", "Hukum Ohm V=IR"), floatArrayOf(0f, 20f, 10f, 30f)),
             TextLine(listOf("rnatriks", "matriks"), floatArrayOf(0f, 40f, 10f, 50f)),
         ))
-        assertEquals(1, TextMatch.firstMatch(page, "hukum ohm"))
-        assertEquals(2, TextMatch.firstMatch(page, "matriks"))
-        assertNull(TextMatch.firstMatch(page, "vektor"))
+        fun found(q: String) = page.lines.indices.filter { TextMatch.matches(page.lines[it], q) }
+        assertEquals(listOf(1), found("hukum ohm"))
+        assertEquals(listOf(2), found("matriks"))
+        assertEquals(emptyList<Int>(), found("vektor"))
+    }
+
+    @Test fun aSimilarWordIsToldApartFromTheSameWord() {
+        fun line(vararg read: String) = TextLine(read.toList(), floatArrayOf(0f, 0f, 10f, 10f))
+        val plant = line("monstero-ku", "monstera-ku")
+        assertTrue(TextMatch.matches(plant, "stek"))
+        assertFalse(TextMatch.exact(plant, "stek"))
+        assertTrue("bacaan lainnya juga dihitung", TextMatch.exact(plant, "monstera"))
+        assertTrue("urutan katanya bebas", TextMatch.exact(line("Memperbanyak dengan Stek"), "stek memperbanyak"))
     }
 
     @Test fun pageTextJsonRoundTrip() {

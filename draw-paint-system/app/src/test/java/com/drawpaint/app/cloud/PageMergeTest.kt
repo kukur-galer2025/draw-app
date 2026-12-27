@@ -137,4 +137,65 @@ class PageMergeTest {
         assertArrayEquals(px(2, 2, 2, 2), inflate(out["layers/ink/1_0.bin"]))
         assertArrayEquals(px(1, 1, 1, 1), inflate(out["layers/ink/0_0.bin"]))
     }
+
+    /** Tile penuh berukuran [w]×[h]; barisnya disimpan dari bawah, [at] memberi nilai piksel (x, y dari atas). */
+    private fun tile(w: Int, h: Int, at: (Int, Int) -> Int) = ByteArray(w * h * 4).also { b ->
+        for (y in 0 until h) for (x in 0 until w) at(x, y).let { c -> if (c != 0) { val i = ((h - 1 - y) * w + x) * 4; b[i] = c.toByte(); b[i + 3] = 0xFF.toByte() } }
+    }
+    private fun at(px: ByteArray, w: Int, h: Int, x: Int, y: Int) = px[((h - 1 - y) * w + x) * 4].toInt()
+    private fun board(w: Int, h: Int, layers: List<JSONObject>, tiles: Map<String, ByteArray>, background: Int = -1, paper: String? = null) =
+        page(layers, tiles).toMutableMap().also {
+            it["meta.json"] = JSONObject(String(it["meta.json"]!!)).put("width", w).put("height", h).put("background", background).toString().toByteArray()
+            if (paper != null) it["paper.json"] = JSONObject().put("paper", JSONObject().put("pattern", paper)).put("month", "2026-12").toString().toByteArray()
+        }
+
+    @Test fun halfFilledEdgeTilesGrowBeforeTheyAreCompared() {
+        // Papan 300×200: tile kedua hanya 44 px lebar. Kita memperluas ke 500×200 dan menulis di bagian barunya, mereka menulis di bagian lamanya.
+        val ink = listOf(layer("ink"))
+        val base = board(300, 200, ink, mapOf("layers/ink/1_0.bin" to tile(44, 200) { x, y -> if (x == 1 && y == 1) 5 else 0 }))
+        val mine = board(500, 200, ink, mapOf("layers/ink/1_0.bin" to tile(244, 200) { x, y -> if (x == 1 && y == 1) 5 else if (x == 200 && y == 9) 7 else 0 }))
+        val theirs = board(300, 200, ink, mapOf("layers/ink/1_0.bin" to tile(44, 200) { x, y -> if (x == 1 && y == 1) 5 else if (x == 30 && y == 150) 9 else 0 }))
+        for (out in listOf(PageMerge.merge(base, mine, theirs), PageMerge.merge(base, theirs, mine))) {
+            val px = inflate(out["layers/ink/1_0.bin"])!!
+            assertEquals(244 * 200 * 4, px.size)
+            assertEquals(5, at(px, 244, 200, 1, 1)); assertEquals(7, at(px, 244, 200, 200, 9)); assertEquals(9, at(px, 244, 200, 30, 150))
+            assertEquals(500, JSONObject(String(out["meta.json"]!!)).getInt("width"))
+        }
+    }
+
+    private val sheets = listOf(layer("p", "Kertas"), layer("ink"))
+
+    @Test fun changedPaperIsTakenWholeFromOneSide() {
+        val base = board(2, 2, sheets, mapOf("layers/p/0_0.bin" to px(1, 0, 1, 0)), paper = "LINED")
+        val mine = board(2, 2, sheets, mapOf("layers/p/0_0.bin" to px(0, 4, 0, 0)), background = 28, paper = "DOT")
+        val theirs = board(2, 2, sheets, mapOf("layers/p/0_0.bin" to px(1, 0, 1, 0), "layers/ink/0_0.bin" to px(0, 0, 0, 9)), paper = "LINED")
+        val out = PageMerge.merge(base, mine, theirs)
+        assertArrayEquals("garis lamanya tidak tersisa", px(0, 4, 0, 0), inflate(out["layers/p/0_0.bin"]))
+        assertArrayEquals("tulisan mereka tetap ada", px(0, 0, 0, 9), inflate(out["layers/ink/0_0.bin"]))
+        assertEquals(28, JSONObject(String(out["meta.json"]!!)).getInt("background"))
+        assertTrue(String(out["paper.json"]!!).contains("DOT"))
+        val both = PageMerge.merge(base, mine, board(2, 2, sheets, mapOf("layers/p/0_0.bin" to px(0, 0, 0, 6)), background = 77, paper = "GRID"))
+        assertArrayEquals("dua-duanya mengganti: punya mereka, utuh", px(0, 0, 0, 6), inflate(both["layers/p/0_0.bin"]))
+        assertEquals(77, JSONObject(String(both["meta.json"]!!)).getInt("background"))
+        assertTrue(String(both["paper.json"]!!).contains("GRID"))
+    }
+
+    @Test fun anOldAppThatDoesNotNoteThePaperHasNotChangedIt() {
+        val base = board(2, 2, sheets, mapOf("layers/p/0_0.bin" to px(1, 0, 1, 0)), paper = "LINED")
+        val mine = board(2, 2, sheets, mapOf("layers/p/0_0.bin" to px(0, 4, 0, 0)), background = 28, paper = "DOT")
+        val theirs = board(2, 2, sheets, mapOf("layers/p/0_0.bin" to px(1, 0, 1, 0), "layers/ink/0_0.bin" to px(3, 0, 0, 0)))
+        val out = PageMerge.merge(base, mine, theirs)
+        assertArrayEquals(px(0, 4, 0, 0), inflate(out["layers/p/0_0.bin"]))
+        assertArrayEquals(px(3, 0, 0, 0), inflate(out["layers/ink/0_0.bin"]))
+        assertTrue(String(out["paper.json"]!!).contains("DOT"))
+    }
+
+    @Test fun twoPeopleGivingABlankPageAPatternLeaveOnePaper() {
+        val base = board(2, 2, listOf(layer("ink")), emptyMap())
+        val mine = board(2, 2, listOf(layer("a", "Kertas"), layer("ink")), mapOf("layers/a/0_0.bin" to px(1, 1, 0, 0)), paper = "LINED")
+        val theirs = board(2, 2, listOf(layer("b", "Kertas"), layer("ink")), mapOf("layers/b/0_0.bin" to px(0, 0, 2, 2)), paper = "DOT")
+        val out = PageMerge.merge(base, mine, theirs)
+        assertEquals(listOf("b", "ink"), layerIds(out))
+        assertTrue(String(out["paper.json"]!!).contains("DOT"))
+    }
 }

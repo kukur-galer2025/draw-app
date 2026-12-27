@@ -1,5 +1,6 @@
 package com.drawpaint.app.data.cloud
 
+import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -56,4 +57,51 @@ object LiveAudio {
             }
         }
     }
+
+    /** Server yang menerima potongan rekaman. */
+    interface Receiver {
+        /** Unggah byte [from, to) sebagai aset baru; hasilnya id aset. */
+        suspend fun upload(from: Long, to: Long): String
+        /** Sambungkan aset itu sebagai potongan ke-[index]. */
+        suspend fun append(asset: String, index: Int)
+        fun save()
+    }
+
+    /**
+     * Kirim yang belum terkirim. [state] (offset, index) disimpan pemanggil. Aset yang sudah diunggah dicatat sebelum
+     * disambungkan: kalau jawaban server hilang, potongan yang sama yang dikirim ulang dan server menerimanya.
+     * Potongan yang tidak cocok dengan milik server membuat [state] "whole": file utuhnya dikirim setelah selesai merekam.
+     */
+    suspend fun send(state: JSONObject, file: File, running: Boolean, to: Receiver) {
+        while (!state.optBoolean(WHOLE)) {
+            if (!state.has(ASSET)) {
+                val offset = state.getLong(OFFSET)
+                val end = if (running) safeEnd(file, offset) else file.length()
+                if (end <= offset) return
+                state.put(END, end).put(ASSET, to.upload(offset, end))
+                to.save()
+            }
+            val index = state.getInt(INDEX)
+            try {
+                to.append(state.getString(ASSET), index)
+                state.put(OFFSET, state.getLong(END)).put(INDEX, index + 1)
+            } catch (e: ApiException) {
+                if (e.status != 409 && e.status != 422) throw e
+                state.put(WHOLE, true)
+            }
+            state.remove(ASSET); state.remove(END)
+            to.save()
+            // Selama merekam cukup satu potongan tiap kali; sisanya menyusul di putaran berikutnya.
+            if (running) return
+        }
+    }
+
+    fun begin(): JSONObject = JSONObject().put(OFFSET, 0L).put(INDEX, 0).put("marks", 0)
+    fun whole(state: JSONObject) = state.optBoolean(WHOLE)
+
+    private const val OFFSET = "offset"
+    private const val INDEX = "index"
+    private const val ASSET = "asset"
+    private const val END = "end"
+    private const val WHOLE = "whole"
 }

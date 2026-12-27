@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 
 /**
  * Dialog yang menutupi seluruh layar. `Dialog` bawaan Compose mengecilkan jendelanya setinggi bar status dan
@@ -35,8 +37,10 @@ internal fun FullScreenDialog(onDismissRequest: () -> Unit, content: @Composable
         dialog.onBackPressedDispatcher.addCallback { dismiss() }
         dialog.window?.let { w ->
             WindowCompat.setDecorFitsSystemWindows(w, false)
+            // Android 10 hanya melaporkan tinggi keyboard dalam mode ini; isinya sendiri yang bergeser (imePadding).
+            @Suppress("DEPRECATION") w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             w.attributes = w.attributes.apply {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0

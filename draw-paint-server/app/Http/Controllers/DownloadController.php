@@ -19,7 +19,7 @@ class DownloadController extends Controller
         $release = AppRelease::current();
         abort_if($release === null, 404);
 
-        return response()->download(AppRelease::path(), "DrawPaint-{$release['version_name']}.apk", [
+        return response()->download(AppRelease::path(), "Prima-Notes-{$release['version_name']}.apk", [
             'Content-Type' => 'application/vnd.android.package-archive',
         ]);
     }

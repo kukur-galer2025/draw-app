@@ -36,10 +36,11 @@ class AppServiceProvider extends ServiceProvider
         ]);
         // Guessing the current password from a stolen session must be slow.
         RateLimiter::for('password', fn (Request $r) => Limit::perMinute(6)->by('pw:'.$key($r)));
+        RateLimiter::for('ai', fn (Request $r) => Limit::perMinute(6)->by('ai:'.$key($r)));
         RateLimiter::for('invite-preview', fn (Request $r) => Limit::perMinute(30)->by('inv:'.$r->ip()));
 
         ResetPassword::toMailUsing(fn (User $user, string $token) => (new MailMessage)
-            ->subject('Atur ulang kata sandi Draw Paint')
+            ->subject('Atur ulang kata sandi Prima-Notes')
             ->action('Buat kata sandi baru', config('collab.public_url').'/reset-password/'.$token.'?email='.urlencode($user->email))
             ->view(['mail.reset-password', 'mail.reset-password-text'], [
                 'name' => $user->name,

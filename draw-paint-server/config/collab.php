@@ -1,5 +1,8 @@
 <?php
 
+/** A comma-separated setting as a list. */
+$list = fn (string $key, string $default): array => array_values(array_filter(array_map('trim', explode(',', (string) env($key, $default)))));
+
 return [
 
     /*
@@ -98,6 +101,39 @@ return [
         'max_mb' => (int) env('COLLAB_CONVERT_MAX_MB', 100),
         'timeout' => (int) env('COLLAB_CONVERT_TIMEOUT', 180),
         'keep_hours' => 6,
+    ],
+
+    /*
+    | Summaries and flashcards by free AI services, tried in this order. A service without a key is skipped; without any
+    | key the feature is off and the app hides it. Free quota is counted per model, so the next model or service takes over
+    | when one is used up. The free tiers let some of them use the pages for training, which the app tells people first.
+    */
+    'ai' => [
+        'services' => [
+            'gemini' => [
+                'name' => 'Google Gemini',
+                'key' => (string) env('GEMINI_API_KEY', ''),
+                'models' => $list('GEMINI_MODELS', 'gemini-3.5-flash-lite,gemini-3.1-flash-lite'),
+            ],
+            'groq' => [
+                'name' => 'Groq',
+                'url' => 'https://api.groq.com/openai/v1/chat/completions',
+                'key' => (string) env('GROQ_API_KEY', ''),
+                'models' => $list('GROQ_MODELS', 'qwen/qwen3.8-27b'),
+                'max_images' => 3,
+            ],
+            'openrouter' => [
+                'name' => 'OpenRouter',
+                'url' => 'https://openrouter.ai/api/v1/chat/completions',
+                'key' => (string) env('OPENROUTER_API_KEY', ''),
+                'models' => $list('OPENROUTER_MODELS', 'particle-ai/particle-1:free,google/gemma-4-31b-it:free,openrouter/free'),
+            ],
+        ],
+        // Seconds for one try and for all tries together. The app waits 100.
+        'timeout' => (int) env('AI_TIMEOUT', 40),
+        'patience' => 90,
+        'daily_per_user' => (int) env('AI_DAILY_PER_USER', 30),
+        'max_pages' => 10,
     ],
 
     'invites' => [

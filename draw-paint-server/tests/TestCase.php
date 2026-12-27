@@ -68,6 +68,12 @@ abstract class TestCase extends BaseTestCase
         ], fn ($v) => $v !== null);
     }
 
+    /** Only the named AI services have a key, whatever .env on this machine says. */
+    protected function aiKeys(string $gemini = '', string $groq = '', string $openrouter = ''): void
+    {
+        config(['collab.ai.services.gemini.key' => $gemini, 'collab.ai.services.groq.key' => $groq, 'collab.ai.services.openrouter.key' => $openrouter]);
+    }
+
     protected function roleOf(Notebook $notebook, User $user): ?string
     {
         return $notebook->members()->where('user_id', $user->id)->first()?->role?->value;

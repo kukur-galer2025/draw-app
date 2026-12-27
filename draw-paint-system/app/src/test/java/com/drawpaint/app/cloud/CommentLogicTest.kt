@@ -23,13 +23,10 @@ class CommentLogicTest {
     }
 
     @Test
-    fun hitPicksTheNearestVisiblePinOnThisPage() {
-        val t = Comments.threads(listOf(c("a", x = 100f, y = 100f), c("b", x = 130f, y = 100f), c("done", x = 200f, y = 200f, resolved = true),
-            c("other", page = "p2", x = 100f, y = 100f)))
-        assertEquals("b", Comments.hit(t, "p1", 125f, 102f, 20f, false)?.root?.id)
-        assertNull(Comments.hit(t, "p1", 300f, 300f, 20f, false))
-        assertNull(Comments.hit(t, "p1", 200f, 200f, 20f, false))
-        assertEquals("done", Comments.hit(t, "p1", 200f, 200f, 20f, true)?.root?.id)
+    fun onlyOpenThreadsOfThisPageAreShownUnlessResolvedOnesAreWanted() {
+        val t = Comments.threads(listOf(c("a"), c("done", resolved = true), c("other", page = "p2")))
+        assertEquals(listOf("a"), Comments.on(t, "p1", false).map { it.root.id })
+        assertEquals(listOf("a", "done"), Comments.on(t, "p1", true).map { it.root.id })
     }
 
     @Test

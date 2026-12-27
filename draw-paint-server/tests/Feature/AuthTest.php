@@ -26,7 +26,9 @@ class AuthTest extends TestCase
     {
         $this->user(['email' => 'ada@example.com']);
         $this->postJson('/api/v1/auth/register', ['name' => '', 'email' => 'ada@example.com', 'password' => '123', 'device_name' => 'x'])
-            ->assertUnprocessable()->assertJsonValidationErrors(['name', 'email', 'password']);
+            ->assertUnprocessable()->assertJsonValidationErrors([
+                'name' => 'Nama belum diisi.', 'email' => 'Email ini sudah punya akun.', 'password' => 'Kata sandi minimal 8 karakter.',
+            ]);
     }
 
     public function test_login_with_correct_and_wrong_password(): void

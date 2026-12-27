@@ -79,6 +79,42 @@ class StudyTest extends TestCase
         $this->getJson($url)->assertJsonPath('version', 0);
     }
 
+    private function typed(string $id = 't1', array $attrs = []): array
+    {
+        return $this->card($id, ['front' => ['page' => 'p1', 'text' => 'Rumus luas lingkaran?'], 'back' => ['page' => 'p1', 'text' => 'L = πr²']] + $attrs);
+    }
+
+    public function test_written_cards_survive_an_older_app_that_does_not_know_them(): void
+    {
+        $nb = $this->notebookOf($this->user());
+        $url = "/api/v1/notebooks/{$nb->id}/study";
+        $mixed = $this->typed('campur');
+        $mixed['back'] = $this->card()['back'];
+
+        $this->putJson($url, $this->study(['cards' => [$this->card()], 'typed' => [$this->typed(), $mixed]]))->assertOk()
+            ->assertJsonPath('typed.0.back', ['page' => 'p1', 'text' => 'L = πr²'])
+            ->assertJsonPath('typed.1.back.r', 110.5);
+
+        $this->putJson($url, $this->study(['base_version' => 1, 'cards' => []]))->assertOk()
+            ->assertJsonCount(0, 'cards')->assertJsonCount(2, 'typed');
+        $this->putJson($url, $this->study(['base_version' => 2, 'typed' => []]))->assertOk()->assertJsonCount(0, 'typed');
+    }
+
+    public function test_written_cards_are_checked(): void
+    {
+        $nb = $this->notebookOf($this->user());
+        $url = "/api/v1/notebooks/{$nb->id}/study";
+
+        // Older apps read "cards", so text does not belong there.
+        $this->putJson($url, $this->study(['cards' => [$this->typed()]]))->assertUnprocessable()->assertJsonValidationErrors('cards');
+        foreach (['', str_repeat('a', 2001), 5] as $text) {
+            $card = $this->typed();
+            $card['back']['text'] = $text;
+            $this->putJson($url, $this->study(['typed' => [$card]]))->assertUnprocessable()->assertJsonValidationErrors('cards');
+        }
+        $this->getJson($url)->assertJsonPath('version', 0)->assertJsonPath('typed', []);
+    }
+
     public function test_outsiders_cannot_reach_study_data(): void
     {
         $nb = $this->notebookOf($this->user());

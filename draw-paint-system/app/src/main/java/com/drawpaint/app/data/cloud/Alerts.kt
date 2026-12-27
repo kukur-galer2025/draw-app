@@ -1,5 +1,6 @@
 package com.drawpaint.app.data.cloud
 
+import com.drawpaint.app.data.text
 import org.json.JSONObject
 
 enum class AlertKind { MENTION, REPLY, COMMENT }
@@ -22,10 +23,10 @@ data class CommentAlert(
         fun from(o: JSONObject): CommentAlert {
             val nb = o.optJSONObject("notebook"); val u = o.optJSONObject("user")
             return CommentAlert(
-                o.getString("id"), when (o.optString("kind")) { "mention" -> AlertKind.MENTION; "reply" -> AlertKind.REPLY; else -> AlertKind.COMMENT },
-                o.optBoolean("read"), o.optString("created_at"), nb?.optString("id").orEmpty(), nb?.optString("title").orEmpty(),
-                o.optString("page_id"), o.optString("thread_id"), o.optString("body"),
-                u?.optString("name").orEmpty(), u?.optString("color")?.takeIf { it.isNotEmpty() } ?: "#73737D",
+                o.getString("id"), when (o.text("kind")) { "mention" -> AlertKind.MENTION; "reply" -> AlertKind.REPLY; else -> AlertKind.COMMENT },
+                o.optBoolean("read"), o.text("created_at"), nb?.text("id").orEmpty(), nb?.text("title").orEmpty(),
+                o.text("page_id"), o.text("thread_id"), o.text("body"),
+                u?.text("name").orEmpty(), u?.text("color")?.takeIf { it.isNotEmpty() } ?: "#73737D",
             )
         }
     }

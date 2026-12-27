@@ -1,28 +1,26 @@
 package com.drawpaint.app.ui
 
-import com.drawpaint.app.tr
-import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,15 +32,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.ClassReminders
+import com.drawpaint.app.I18n
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.Trash
 import com.drawpaint.app.data.TrashItem
@@ -50,20 +49,21 @@ import com.drawpaint.app.data.TrashKind
 import com.drawpaint.app.data.cloud.Cloud
 import com.drawpaint.app.data.cloud.CloudSync
 import com.drawpaint.app.data.quietly
+import com.drawpaint.app.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** "12 MB", "340 KB". */
 fun formatBytes(b: Long): String = when {
-    b >= 1L shl 30 -> String.format(com.drawpaint.app.I18n.locale, "%.1f GB", b / (1L shl 30).toDouble())
+    b >= 1L shl 30 -> String.format(I18n.locale, "%.1f GB", b / (1L shl 30).toDouble())
     b >= 1L shl 20 -> "${b shr 20} MB"
     else -> "${(b + 1023) / 1024} KB"
 }
 
-/** Layar Sampah: pulihkan atau hapus permanen. [onChanged] dipanggil setelah sesuatu kembali ke rak. */
+/** Isi Sampah: pulihkan atau hapus permanen. [onChanged] dipanggil setelah sesuatu kembali ke rak. */
 @Composable
-fun TrashScreen(store: ArtworkStore, cloud: Cloud?, onChanged: () -> Unit, onDismiss: () -> Unit) {
+internal fun TrashPane(store: ArtworkStore, cloud: Cloud?, modifier: Modifier = Modifier, onChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val trash = remember { Trash(store) }
@@ -89,7 +89,7 @@ fun TrashScreen(store: ArtworkStore, cloud: Cloud?, onChanged: () -> Unit, onDis
                         toast(tr("\"%1\$s\" kembali ke rak", it.notebook.name)); onChanged()
                         launch(Dispatchers.IO) { quietly { ClassReminders.rescheduleAll(context) } }
                     }
-                    is Trash.Restored.Art -> { toast(tr("\"%1\$s\" kembali ke galeri", item.name)); onChanged() }
+                    is Trash.Restored.Art -> { toast(tr("\"%1\$s\" kembali ke Sketsa", item.name)); onChanged() }
                     is Trash.Restored.Page -> { toast(tr("Halaman kembali ke \"%1\$s\" di hal. %2\$s", it.notebook.name, it.notebook.pages.indexOf(it.pageId) + 1)); onChanged() }
                     is Trash.Restored.BookInTrash -> toast(tr("Buku \"%1\$s\" juga ada di Sampah. Pulihkan bukunya dulu.", it.name))
                     is Trash.Restored.AlreadyOnShelf -> toast(tr("Buku ini sudah ada di rak dengan nama \"%1\$s\"", it.name))
@@ -98,84 +98,63 @@ fun TrashScreen(store: ArtworkStore, cloud: Cloud?, onChanged: () -> Unit, onDis
         }
     }
 
-    FullScreenDialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxSize().background(AppBackground).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val items = data?.first
-            Row(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val items = data?.first
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item("judul") {
+            Row(Modifier.widthIn(max = 820.dp).fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(tr("Sampah"), color = TextPrimary, fontSize = 26.sp, fontFamily = DisplayFont)
-                    if (!items.isNullOrEmpty()) Text(tr("%1\$s item · %2\$s", items.size, formatBytes(data!!.second)), color = TextSecondary, fontSize = 14.sp)
+                    Text(tr("Sampah"), color = TextPrimary, style = MaterialTheme.typography.headlineMedium)
+                    Text(if (items.isNullOrEmpty()) tr("Dihapus permanen setelah 30 hari") else tr("%1\$s item · %2\$s. Dihapus permanen setelah 30 hari, dan hanya ada di perangkat ini.", items.size, formatBytes(data!!.second)),
+                        color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
                 }
-                if (!items.isNullOrEmpty()) TextButton(onClick = { clearing = true }) { Text(tr("Kosongkan"), color = Danger) }
-                IconAction("close", tr("Tutup"), onClick = onDismiss)
-            }
-            when {
-                items == null -> Unit
-                items.isEmpty() -> Column(Modifier.weight(1f).padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(ToolIcons.of("delete"), null, Modifier.size(44.dp), tint = TextSecondary)
-                    Text(tr("Sampah kosong"), color = TextPrimary, fontSize = 22.sp, fontFamily = DisplayFont, modifier = Modifier.padding(top = 14.dp))
-                    Text(tr("Buku, karya, dan halaman yang dihapus disimpan di sini selama 30 hari."), color = TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 6.dp).widthIn(max = 400.dp))
-                }
-                else -> LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Text(tr("Dihapus permanen setelah 30 hari. Isi Sampah hanya ada di perangkat ini."), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp)) }
-                    items(items, key = { it.id }) { item ->
-                        TrashRow(item, trash, busy = busyId == item.id, onRestore = { restore(item) }, onRemove = { removing = item })
-                    }
-                    item { Box(Modifier.height(16.dp)) }
-                }
+                if (!items.isNullOrEmpty()) AppButton(tr("Kosongkan"), { clearing = true }, kind = ButtonKind.OUTLINE, icon = "delete", height = 44.dp)
             }
         }
-        removing?.let { item ->
-            AlertDialog(
-                onDismissRequest = { removing = null },
-                title = { Text(tr("Hapus \"%1\$s\" permanen?", item.name)) },
-                text = { Text(tr("Ini tidak bisa dibatalkan.")) },
-                confirmButton = { TextButton(onClick = {
-                    removing = null
-                    scope.launch { withContext(Dispatchers.IO) { trash.remove(item) }; version++ }
-                }) { Text(tr("Hapus permanen"), color = Danger) } },
-                dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("Batal")) } },
-            )
+        if (items != null && items.isEmpty()) item("kosong") {
+            Box(Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) {
+                EmptyState("delete", tr("Sampah kosong"), tr("Buku, sketsa, dan halaman yang dihapus disimpan di sini selama 30 hari."))
+            }
         }
-        if (clearing) AlertDialog(
-            onDismissRequest = { clearing = false },
-            title = { Text(tr("Kosongkan Sampah?")) },
-            text = { Text(tr("%1\$s item dihapus permanen. Ini tidak bisa dibatalkan.", data?.first?.size ?: 0)) },
-            confirmButton = { TextButton(onClick = {
-                clearing = false
-                scope.launch { withContext(Dispatchers.IO) { trash.clear() }; version++ }
-            }) { Text(tr("Hapus permanen"), color = Danger) } },
-            dismissButton = { TextButton(onClick = { clearing = false }) { Text(tr("Batal")) } },
-        )
+        items(items.orEmpty(), key = { it.id }) { item ->
+            TrashRow(item, trash, busyId == item.id, { restore(item) }, { removing = item }, Modifier.animateItem())
+        }
+    }
+    removing?.let { item ->
+        ConfirmSheet(tr("Hapus \"%1\$s\" permanen?", item.name), tr("Ini tidak bisa dibatalkan."), tr("Hapus permanen"), { removing = null }) {
+            removing = null
+            scope.launch { withContext(Dispatchers.IO) { trash.remove(item) }; version++ }
+        }
+    }
+    if (clearing) ConfirmSheet(tr("Kosongkan Sampah?"), tr("%1\$s item dihapus permanen. Ini tidak bisa dibatalkan.", items?.size ?: 0), tr("Hapus permanen"), { clearing = false }) {
+        clearing = false
+        scope.launch { withContext(Dispatchers.IO) { trash.clear() }; version++ }
     }
 }
 
 @Composable
-private fun TrashRow(item: TrashItem, trash: Trash, busy: Boolean, onRestore: () -> Unit, onRemove: () -> Unit) {
-    val thumb by produceState<Bitmap?>(null, item.id) {
-        value = withContext(Dispatchers.IO) { trash.thumbnail(item)?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.path) }.getOrNull() } }
+private fun TrashRow(item: TrashItem, trash: Trash, busy: Boolean, onRestore: () -> Unit, onRemove: () -> Unit, modifier: Modifier) {
+    val thumb by produceState<ImageBitmap?>(null, item.id) {
+        value = withContext(Dispatchers.IO) { trash.thumbnail(item)?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() } }
     }
     val kind = when (item.kind) {
         TrashKind.BOOK -> tr("Buku · %1\$s halaman", item.pages.size)
-        TrashKind.ART -> tr("Karya")
+        TrashKind.ART -> tr("Sketsa")
         TrashKind.PAGE -> tr("Halaman %1\$s", item.index + 1)
     }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ChromeColor).padding(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.width(48.dp).height(60.dp).clip(RoundedCornerShape(6.dp)).background(ChromeRaised), contentAlignment = Alignment.Center) {
-                val t = thumb
-                if (t != null) Image(t.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else Icon(ToolIcons.of(if (item.locked) "lock" else if (item.kind == TrashKind.ART) "palette" else "book"), null, Modifier.size(22.dp), tint = TextSecondary)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(item.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(kind, color = TextSecondary, fontSize = 13.sp, maxLines = 1)
-                val left = item.daysLeft(System.currentTimeMillis())
-                Text(tr("Sisa %1\$s hari", left), color = if (left <= 3) Warning else TextSecondary, fontSize = 13.sp, maxLines = 1)
-            }
-            IconAction("delete", tr("Hapus permanen"), tint = TextSecondary) { if (!busy) onRemove() }
+    val left = item.daysLeft(System.currentTimeMillis())
+    Row(modifier.widthIn(max = 820.dp).fillMaxWidth().clip(Radii.card).background(ChromeColor).border(1.dp, ChromeBorder, Radii.card).padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.size(44.dp, 58.dp).clip(RoundedCornerShape(4.dp)).background(ChromeRaised).border(1.dp, ChromeBorder, RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) {
+            val t = thumb
+            if (t != null) Image(t, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Icon(ToolIcons.of(if (item.locked) "lock" else if (item.kind == TrashKind.ART) "sketchbook" else "book"), null, Modifier.size(20.dp), tint = TextSecondary)
         }
-        ToolButton(if (busy) tr("Memulihkan…") else tr("Pulihkan"), Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !busy, selected = true, onClick = onRestore)
+        Column(Modifier.weight(1f)) {
+            Text(item.name, color = TextPrimary, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(kind, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+            Text(tr("Sisa %1\$s hari", left), color = if (left <= 3) Warning else TextSecondary, fontSize = 12.sp, lineHeight = 17.sp, fontWeight = if (left <= 3) FontWeight.SemiBold else FontWeight.Normal)
+        }
+        AppButton(tr("Pulihkan"), onRestore, kind = ButtonKind.SOFT, loading = busy, height = 44.dp)
+        IconBtn("delete", tr("Hapus \"%1\$s\" permanen", item.name), onRemove, enabled = !busy, tint = TextSecondary)
     }
 }

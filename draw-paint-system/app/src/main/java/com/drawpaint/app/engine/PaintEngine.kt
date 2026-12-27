@@ -3,7 +3,6 @@ package com.drawpaint.app.engine
 import com.drawpaint.app.tr
 import android.graphics.Bitmap
 import android.graphics.Path
-import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -24,8 +23,29 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.graphics.RectF
+import android.view.InputDevice
+import android.view.VelocityTracker
+import android.view.animation.DecelerateInterpolator
+import android.widget.OverScroller
+import com.drawpaint.app.data.ObjectCodec
+import java.util.UUID
+import kotlin.random.Random
 
-enum class PenButtonAction(val label: String) { NONE(tr("Tidak ada")), EYEDROPPER(tr("Pipet")), ERASER(tr("Penghapus")), UNDO("Undo") }
+/** Tugas tombol samping pena. [hold] = berlaku selama tombolnya ditahan sambil menggores; yang lain dijalankan sekali saat ditekan. */
+enum class PenButtonAction(val label: String, val hold: Boolean) {
+    NONE(tr("Tidak ada"), false),
+    ERASER(tr("Penghapus sementara"), true),
+    SELECT(tr("Seleksi sementara"), true),
+    EYEDROPPER(tr("Ambil warna"), true),
+    UNDO(tr("Urungkan"), false),
+    REDO(tr("Ulangi"), false),
+    SWITCH(tr("Alat sebelumnya"), false),
+    COLORS(tr("Buka warna"), false),
+}
 enum class LiquifyMode(val label: String) { PUSH(tr("Dorong")), TWIRL(tr("Pusar")), PINCH(tr("Kerut")), BLOAT(tr("Gembung")), RESTORE(tr("Pulihkan")) }
 
 /**
@@ -46,24 +66,62 @@ class PaintEngine(
         fun onToolChanged(tool: Tool)
         /** Goresan selesai; [bounds] = kiri, atas, kanan, bawah di koordinat dokumen. */
         fun onStrokeCommitted(bounds: FloatArray) {}
-        /** Goresan lengkap yang baru dibuat pengguna (untuk sinkron kolaborasi). */
         /**
-         * Goresan selesai. [replayable] = bisa digambar ulang persis dari titik-titiknya
-         * (bukan smudge/blur/cat basah, bukan di mask, tanpa simetri/pola).
+         * Goresan lengkap yang baru dibuat pengguna (untuk sinkron kolaborasi). [replayable] = bisa digambar ulang persis
+         * dari titik-titiknya (bukan smudge/blur/cat basah, bukan di mask, tanpa simetri/pola).
          */
         fun onStrokeFinished(stroke: Stroke, replayable: Boolean) {}
+        /** Isi halaman [id] berubah [count] kali, termasuk goresan yang sudah dilaporkan [onStrokeFinished] dan [inkChanges]. */
+        fun onPageChanged(id: String, count: Int) {}
+        /**
+         * Tinta vektor akan diubah tanpa goresan baru (penghapus, coret untuk menghapus, rapikan). Mengembalikan penerima
+         * hasilnya: dipanggil di thread GL, sekali per layer, sebelum revisi barunya terlihat. Diminta di thread utama
+         * supaya perubahannya tercatat di halaman yang benar walau pengguna segera pindah halaman.
+         */
+        fun inkChanges(): (InkChange) -> Unit = {}
+        /** Tulisan dihapus dengan dicoret; [count] = jumlah goresan. */
+        fun onScribbleErased(count: Int) {}
+        /** Tulisan baru saja dilingkari: ketuk di dalamnya untuk memilih. */
+        fun onLoopDrawn() {}
+        /** Pena ditahan di akhir goresan: garis atau bentuknya baru saja dirapikan. */
+        fun onShaped() {}
+        /** Benda yang digeser baru saja menempel rata ke benda lain atau ke tengah halaman. */
+        fun onAligned() {}
+        /** Isi lingkaran dipilih; lingkarannya sendiri sudah dihapus. */
+        fun onLoopSelected() {}
+        /** Buku catatan: ada yang baru terpilih, atau (null) tidak ada lagi. */
+        fun onPicked(kind: PickKind?) {}
+        /** Buku catatan: alat Pindahkan mengetuk foto atau teks di titik dokumen ini. */
+        fun onThing(x: Float, y: Float) {}
+        /** Satu usapan penghapus selesai; [byButton] = lewat tombol atau ujung belakang pen, bukan alat Penghapus. */
+        fun onEraseFinished(byButton: Boolean) {}
         /** Pen menyentuh layar selagi jari masih boleh menggambar. */
         fun onPenUsed() {}
+        /** Tombol pena dengan tugas yang dijalankan oleh layar: [PenButtonAction.SWITCH] atau [PenButtonAction.COLORS]. */
+        fun onPenAction(action: PenButtonAction) {}
+        /** Baru ketahuan apakah pena [descriptor] (InputDevice) benar-benar melaporkan tekanan. */
+        fun onPressureKnown(descriptor: String, live: Boolean) {}
+        /** Buku: halaman [id] perlu dibuka karena digulir ke sana atau disentuh pena. */
+        fun onPageTurn(id: String) {}
+        /** Buku: halaman yang sedang terlihat selama digulir (urutannya), atau -1 begitu berhenti. */
+        fun onPageSeen(index: Int) {}
+        /** Buku: halaman terakhir ditarik melewati ujungnya. */
+        fun onPulledPastEnd() {}
+        /** Laser menunjuk titik ini (px kanvas); dipanggil untuk tiap titik selama [Tool.LASER] menempel atau melayang. */
+        fun onLaser(x: Float, y: Float) {}
     }
 
     val stats = LatencyStats()
-    private val renderer = PaintRenderer(stats, totalMemBytes)
+    private val renderer = PaintRenderer(stats, totalMemBytes, Pictures::later, { wait -> main.postDelayed(::requestRedraw, wait) }) { main.post(::gpuTrouble) }
     private val front = GLFrontBufferedRenderer(view, renderer)
     private val predictor = MotionEventPredictor.newInstance(view)
     private val main = Handler(Looper.getMainLooper())
+    private val density = view.resources.displayMetrics.density
     private val worker = Executors.newSingleThreadExecutor()
 
     val state: StateFlow<DocState> = renderer.state
+    /** Foto, teks, dan stiker yang sedang terpilih. */
+    val picks: StateFlow<Picks> = renderer.picks
     val latencyMs: StateFlow<Float> = stats.ms
 
     // ---------------------------------------------------------------- pengaturan dari UI
@@ -74,18 +132,33 @@ class PaintEngine(
     var tool: Tool = Tool.BRUSH
         set(value) { field = value; updateGuides() }
     var pressureProfile: PressureProfile = PressureProfile.Default
-    /** IN-01: jari boleh menggambar (HP tanpa pen). Mati = jari hanya menggeser dan zoom, jadi telapak tidak mencoret. */
-    var fingerDraws = false
+    private val touches = TouchArbiter()
+    /** IN-01: siapa yang menulis di kanvas: pen, jari, atau keduanya. */
+    var inputMode: InputMode by touches::mode
+    var palmGuard: PalmGuard by touches::guard
+    /** Pen pernah dipakai di perangkat ini. */
+    var penSeen: Boolean by touches::penSeen
+    /** Lingkaran seukuran ujung pena di bawah pen yang melayang. */
+    var hoverCursor = true
     var predictionEnabled = true
+    /** Getaran tangan dan sensor disaring sebelum menjadi titik goresan; tidak berlaku bila [stabilizer] untuk melukis menyala. */
+    private val inkFilter = InkFilter()
+    var smoothing: Smoothing by inkFilter::level
+    /** Deskriptor pena yang tekanannya tidak pernah berubah: garisnya digambar setebal pilihan pengguna. */
+    var fixedPens: Set<String> = emptySet()
     val stabilizer = Stabilizer()
     /** 0 = mati, 1 = koreksi kuat setelah goresan. */
     var postCorrection = 0f
     var quickShape = true
-    var penButton = PenButtonAction.EYEDROPPER
+    /** Tugas tombol pena yang dekat ujung, dan tombol di belakangnya. */
+    var penButton = PenButtonAction.ERASER
+    var penButton2 = PenButtonAction.SELECT
     var gestureUndo = true
     var gestureRedo = true
-    var longPressPick = true
+    var longPressPick = false
     var rotateCanvas = true
+    /** Ketuk dua kali dengan jari untuk memperbesar atau memaskan halaman. */
+    var doubleTapZoom = true
 
     var selectShape = SelectShape.RECT
     var selectMode = SelectMode.NEW
@@ -98,10 +171,36 @@ class PaintEngine(
     var fillSampleAll = true
     var gradientRadial = false
     var shapeKind = ShapeKind.LINE
+    /** Di buku catatan: gaya bentuk baru, yang menjadi benda di halaman dan bisa diubah lagi. Null = bentuk digambar dengan kuas. */
+    var shapeStyle: ShapeSpec? = null
+    /** Kuas yang sedang dipakai selalu menarik garis lurus, mis. stabilo untuk menandai baris. */
+    var straightStroke = false
+    /** Garis lurus x0, y0 - x1, y1 yang menyusuri baris teks dokumen menempel ke kotak ini (kiri, atas, kanan, bawah). */
+    var lineSnap: ((Float, Float, Float, Float) -> FloatArray?)? = null
+    /** Halaman ini berisi teks dokumen yang bisa dipilih. Titiknya dalam piksel halaman; hasil true = dipakai. */
+    var textPicker: ((TextDrag, Float, Float) -> Boolean)? = null
+    /** Alat Pilih sedang dalam mode teks: tarikannya memilih huruf, bukan melingkari tinta. */
+    var pickText = false
+    private var textDragging = false
+    /** Tarikan alat Bentuk sekarang menghasilkan benda, bukan goresan kuas. */
+    private var thingDrag = false
+    /** Penghapus juga menghapus bentuk yang garisnya tersapu. */
+    var eraseShapes = false
     var liquifyMode = LiquifyMode.PUSH
     var liquifySize = 120f
     var liquifyStrength = 0.6f
     var vectorOp = VectorOp(VectorOpKind.DELETE)
+
+    /** Layer yang disapu penghapus (nama layer, buku catatan); kosong = layer aktif saja. */
+    var eraseNames: List<String> = emptyList()
+    /** Penghapus di tinta vektor: true = hanya bagian yang tersentuh, false = goresan utuh. */
+    var erasePartial = false
+    /** Piksel per milimeter kertas; 0 = karya tanpa ukuran kertas, gestur pen tidak berlaku. */
+    var pageMm = 0f
+    /** Coret bolak-balik di atas tulisan untuk menghapusnya. */
+    var scribbleErase = true
+    /** Lingkari tulisan lalu ketuk di dalamnya untuk memilihnya. */
+    var loopSelect = true
 
     var symmetry: Symmetry? = null
         set(value) { field = value?.takeIf { it.mode != SymmetryMode.OFF }; updateGuides() }
@@ -125,15 +224,18 @@ class PaintEngine(
     private val inverse = android.graphics.Matrix()
     private val pts = FloatArray(2)
 
-    private enum class Mode { IDLE, DRAW, DRAG, GESTURE, SAMPLE, BLOCKED }
+    /** WAIT = pena menulis di halaman yang sedang dibuka; goresannya disusulkan begitu halamannya siap. */
+    private enum class Mode { IDLE, DRAW, DRAG, GESTURE, SAMPLE, LASER, BLOCKED, WAIT }
     private var mode = Mode.IDLE
 
     // Goresan
     private var drawPointer = INVALID
+    private var drawDevice = INVALID
     private var drawToolType = MotionEvent.TOOL_TYPE_UNKNOWN
     private var strokeTool = Tool.BRUSH
     private var direct: DirectKind? = null
     private var drawLayerId = ""
+    private var drawOpacity = 1f
     private var drawLayerVector = false
     private var builder: StrokeBuilder? = null
     private var strokeBrush = brush
@@ -142,21 +244,69 @@ class PaintEngine(
     private var strokePoints = PointList()
     private var strokeStartTime = 0L
     private var shaped = false
+    /** Tekanan goresan ini diabaikan: jari, pena tanpa sensor tekanan, atau dimatikan pengguna. */
+    private var fixedPressure = false
+    private val senses = HashMap<Int, PressureSense>()
+    /** Posisi layar terakhir saat pena masih dianggap bergerak (untuk "tahan jadi bentuk"). */
+    private var stillX = 0f
+    private var stillY = 0f
     private val strokeLog = ArrayList<Stroke>()
     private val stab = FloatArray(3)
     // Perspektif
     private var perspOrigin = FloatArray(2)
     private var perspDir: FloatArray? = null
     private var perspWaiting = false
+    // Usapan penghapus: layer yang disapu (null = bukan penghapus bersesi) dan jumlah titik yang sudah dikirim.
+    private var eraseLayers: List<LayerInfo>? = null
+    private var eraseSent = 0
+    /** Lingkaran yang baru digambar di sekitar tulisan; berubah jadi seleksi bila bagian dalamnya diketuk. */
+    private class Loop(val poly: FloatArray, val layerId: String, val key: StrokeKey, val at: Long)
+    private var pendingLoop: Loop? = null
 
     // Drag alat (seleksi, gradien, bentuk, liquify, isi)
     private var dragTool = Tool.SELECT
     private var dragStart = FloatArray(2)
     private var dragEnd = FloatArray(2)
     private var dragMoved = 0f
+    /** Garis yang sedang ditarik untuk memilih area. */
+    private var dragOutline: FloatArray? = null
+
+    /**
+     * Yang terpilih di buku catatan. [area] = garis lasonya (kosong = tidak ada); [quad] = empat sudut kotak isinya, ikut
+     * miring kalau isinya diputar (null = belum diketahui, atau area tanpa tulisan); [layerId] = layer gambar yang terpilih
+     * utuh, null = goresan di layer tinta.
+     */
+    private class Held(
+        val area: FloatArray, val quad: FloatArray?, val layerId: String? = null, val locked: Boolean = false,
+        /** Satu bentuk yang terpilih beserta id layernya: pegangannya mengubah ukurannya sendiri, bukan memperbesar gambarnya. */
+        val shape: Pair<String, VectorStroke>? = null,
+    )
+    private var held: Held? = null
+    private var heldSeq = 0
+    /** Bagian bingkai yang sedang dipegang, lihat [FrameMath]. */
+    private var grip = FrameMath.NONE
+    /** Yang terpilih sudah terangkat dari kertas dan ikut bergerak; terpasang begitu pen diangkat. */
+    private var carrying = false
+    /** Bentuk yang sedang ditarik atau baru digambar, belum terpasang di kertas: id layer dan keadaannya sekarang. */
+    private var bent: Pair<String, VectorStroke>? = null
+    /** Garis yang ujungnya menempel di bentuk yang sedang digerakkan, jadi ikut bergerak. Angka = titik sambungannya, -1 = bebas. */
+    private class Tie(val layer: String, val line: VectorStroke, val start: Int, val end: Int)
+    private var ties: List<Tie> = emptyList()
+    private var ports: FloatArray? = null
+    private var lineDrag = false
+    /** Benda yang digeser menempel rata ke benda lain dan ke tengah halaman. */
+    var alignThings = true
+    /** Patokan perataan selama satu tarikan: [box] = kotak yang digeser di tempat asalnya, [others] = kotak benda lain. */
+    private class Aligner(val box: FloatArray, val others: List<FloatArray>) { var now: SnapLines.Result? = null }
+    private var aligner: Aligner? = null
+    private var grabX = 0f
+    private var grabY = 0f
+    private var knobBelow = false
+
+    /** Seleksi ini digambar sambil menahan tombol pena: alatnya pindah ke Seleksi setelah ada isinya. */
+    private var selectByButton = false
     private val lasso = ArrayList<Float>()
     private var tempLines = FloatArray(0)
-    private var tempHandles = FloatArray(0)
     private var lastSelUpload = 0L
 
     // Seleksi (CPU)
@@ -165,8 +315,16 @@ class PaintEngine(
 
     // Gestur
     private var gestureStart = 0L
-    private var gestureMaxPointers = 0
+    /** Saat halaman mulai bergerak, dan jarak yang sudah ditempuh (piksel layar). */
+    private var gestureLiveAt = 0L
+    private var gestureTravel = 0f
     private var gestureMoved = 0f
+    /** Tampilan saat jari pertama menyentuh; dipulihkan bila ternyata itu telapak. */
+    private val gestureFrom = android.graphics.Matrix()
+    /** Gerakannya sudah melewati ambang: baru sejak itu halaman ikut bergerak. */
+    private var gestureLive = false
+    private val gestureContacts = ArrayList<TouchArbiter.Contact>()
+    private var pendingTap: Runnable? = null
     private var prevCx = 0f
     private var prevCy = 0f
     private var prevDist = 0f
@@ -175,11 +333,22 @@ class PaintEngine(
     private var longPressX = 0f
     private var longPressY = 0f
     private val longPress = Runnable {
-        if (mode == Mode.GESTURE && prevCount == 1 && gestureMoved < SLOP && longPressPick) {
+        val finger = touches.navigators.singleOrNull()
+        if (mode != Mode.GESTURE || finger == null || finger.guarded || gestureMoved >= SLOP) return@Runnable
+        val d = toDoc(longPressX, longPressY)
+        if (picksTextByHold() && textPicker?.invoke(TextDrag.HOLD, d[0], d[1]) == true) {
+            // Kata terpilih; jari yang masih menempel bisa langsung melebarkannya.
+            grip = FrameMath.NONE; dragTool = Tool.SELECT; textDragging = true
+            mode = Mode.DRAG; dragMoved = 0f; dragEnd = floatArrayOf(d[0], d[1])
+        } else if (longPressPick && !touches.navigateOnly) {
             mode = Mode.SAMPLE
             sampleAtView(longPressX, longPressY)
-        }
+        } else return@Runnable
+        drawDevice = TouchArbiter.deviceOf(finger.key); drawPointer = TouchArbiter.pointerOf(finger.key)
     }
+
+    /** Menahan jari memilih teks hanya saat membaca atau memegang alat yang tidak menulis. */
+    private fun picksTextByHold() = textPicker != null && tapHandler == null && (readOnly || tool == Tool.SELECT || tool == Tool.HAND)
     private var lastSample = 0L
     private var lastMoveTime = 0L
     private val quickShapeCheck = Runnable { tryQuickShape() }
@@ -187,6 +356,7 @@ class PaintEngine(
     // Penempatan gambar (IM-02) dan transform (TR-01, TR-02)
     private var placing = false
     private val placeMatrix = android.graphics.Matrix()
+    private val placeSize = FloatArray(2)
     private var placeOpacity = 1f
     private var placeAddAbove = true
     private var transforming = false
@@ -196,19 +366,28 @@ class PaintEngine(
     private var tCorners = FloatArray(8)
     var transformDistort = false
         set(value) {
+            if (value && state.value.activeLayer?.type == LayerType.OBJECT) { listener.onMessage(tr("Foto dan teks tidak bisa dimiringkan bebas")); return }
             if (value && !field) tCorners = boundsCorners(tMatrix)
             field = value
             sendTransform()
         }
     private var dragHandle = -1
+    /** Matriks transform saat pegangannya mulai ditarik. */
+    private val dragFrom = android.graphics.Matrix()
     private var liqMesh: Mesh? = null
     private var liqOrig: FloatArray? = null
 
     init {
+        renderer.pageChanged = { id, count -> main.post { listener.onPageChanged(id, count) } }
+        renderer.density = density
+        touches.pxPerMm = view.resources.displayMetrics.xdpi / 25.4f
+        inkFilter.pxPerMm = touches.pxPerMm
+        // Android 11+: titik pen dikirim begitu tiba, tidak dikumpulkan sampai gambar layar berikutnya.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) view.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
         view.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {}
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                view.post { zoomRect?.let { showDocRect(it[0], it[1], it[2], it[3]) } ?: keepView() }
+                view.post { zoomRect?.let(::showDocRect) ?: keepView() }
             }
             override fun surfaceDestroyed(holder: SurfaceHolder) {}
         })
@@ -216,22 +395,95 @@ class PaintEngine(
 
     // ================================================================ API dokumen
 
-    fun open(data: DocumentData) {
-        docW = data.meta.width
-        docH = data.meta.height
-        strokeLog.clear()
-        selection = null
-        post(Command.Open(data))
-        view.post { fitPage() }
+    /** Buka dokumen. [id] = halaman buku; bila halaman itu yang diminta lewat [Listener.onPageTurn], ia terbuka tepat di tempatnya terlihat. */
+    fun open(data: DocumentData, id: String? = null, savedAs: Long? = null) = open(data, data.meta.width, data.meta.height, id, savedAs)
+
+    /**
+     * Buka lagi halaman [id] dari memori bila isinya masih sama dengan yang tersimpan ([stamp], lihat [open]). Hasilnya
+     * layer-layernya, atau null bila harus dimuat dari penyimpanan.
+     */
+    fun reopen(id: String, stamp: Long, savedAs: Long?): List<LayerInfo>? {
+        val p = parks.remove(id) ?: return null
+        if (p.stamp != stamp || pageFlow == PageFlow.SINGLE) { post(Command.Unpark(id)); return null }
+        open(null, p.w, p.h, id, savedAs)
+        return p.layers
     }
 
-    /** Ruang (px) di tepi atas kanvas yang tertutup bar melayang; halaman dipaskan di bawahnya. */
-    var topInset = 0f
-        set(v) { if (field != v) { field = v; if (docW > 0) fitPage() } }
+    /** Kertas digambar ulang sedikit lebih luas dari layar kalau memorinya cukup; lihat [paperView]. */
+    private val paperSpare = if (totalMemBytes < SMALL_MEMORY) 1f else 1.5f
+
+    private class Park(val stamp: Long, val w: Int, val h: Int, val layers: List<LayerInfo>) { val bytes get() = w.toLong() * h * 4 * layers.size }
+    private val parks = LinkedHashMap<String, Park>()
+    /** Memori GPU untuk halaman yang ditinggalkan; perangkat bermemori kecil selalu memuat ulang. */
+    private val parkRoom = if (totalMemBytes < SMALL_MEMORY) 0L else totalMemBytes / 24
+
+    /** [savedAs] = tanda simpanan halaman yang ditinggalkan; bila diketahui, isinya disimpan di memori untuk [reopen]. */
+    private fun open(data: DocumentData?, w: Int, h: Int, id: String?, savedAs: Long?) {
+        val stay = id != null && turning == id && turned && strip() != null
+        turned = false
+        // Isi halaman yang sama dimuat ulang (kiriman kolaborator): tampilannya tidak bergeser.
+        val again = id != null && id == around.openId && docW == w && docH == h && zoomRect == null
+        val keep = around.leaving(id)
+        val offset = around.opened(id, docW)
+        turning = null
+        main.removeCallbacks(giveUp)
+        val here = state.value
+        val park = if (keep != null && savedAs != null && here.ready && here.width == docW) Park(savedAs, docW, docH, here.layers).takeIf { it.bytes in 1..parkRoom } else null
+        if (id != null && data != null && parks.remove(id) != null) post(Command.Unpark(id))
+        if (park != null) {
+            parks[keep!!] = park
+            while (parks.size > MAX_PARKS || parks.values.sumOf { it.bytes } > parkRoom) parks.keys.first().let { parks.remove(it); post(Command.Unpark(it)) }
+        }
+        docW = w
+        docH = h
+        strokeLog.clear()
+        selection = null
+        grip = FrameMath.NONE; carrying = false; aligner = null; transforming = false; dragOutline = null
+        hold(null)
+        pendingLoop = null
+        if (mode == Mode.DRAW && eraseLayers != null) { eraseLayers = null; builder = null; drawPointer = INVALID; mode = Mode.BLOCKED }
+        eraseRing = FloatArray(0)
+        if (!stay) { waiting.forEach { it.recycle() }; waiting.clear(); if (mode == Mode.WAIT) mode = Mode.BLOCKED }
+        post(Command.Open(data, ++epoch, id, keep, park != null))
+        if (again) publishView()
+        else if (stay && offset != null) { viewMatrix.preTranslate(offset[0], offset[1]); fittedView = null; publishView() }
+        else if (view.width > 0) enter() else view.post { enter() }
+    }
+
+    /** Halaman dibuka dari awal. Zoom yang diatur sendiri dipakai terus di halaman berikutnya. */
+    private fun enter() {
+        val i = around.open
+        if (byHand && zoomRect == null && i >= 0) place(spot(i, currentScale()), smooth = false, fitted = false)
+        else zoomRect?.let(::showDocRect) ?: fitPage()
+    }
+
+    private val inset = FloatArray(4)
+
+    /**
+     * Tepi kanvas (px) yang tertutup bar melayang atau dipakai gestur sistem. Halaman dipaskan di sisanya; halaman yang sedang
+     * di-zoom atau digeser tetap di tempatnya.
+     */
+    fun setInsets(left: Float, top: Float, right: Float, bottom: Float) {
+        if (inset[0] == left && inset[1] == top && inset[2] == right && inset[3] == bottom) return
+        val still = !moved()
+        inset[0] = left; inset[1] = top; inset[2] = right; inset[3] = bottom
+        val writing = zoomRect
+        if (docW > 0) { if (writing != null) showDocRect(writing) else if (!showWrittenRow()) { if (still) fitPage() else refit() } }
+    }
+
+    /**
+     * Bidang tulis berubah lebarnya selagi halamannya sudah digulir: lebar halaman mengikutinya dan baris yang sedang dibaca
+     * tetap di tempatnya. Halaman yang diperbesar sendiri hanya digeser secukupnya. False = bukan halaman bergulir.
+     */
+    private fun refit(): Boolean {
+        if (strip() == null) return false
+        val next = if (!byHand && pageFlow == PageFlow.DOWN) column(toDoc(0f, inset[1])[1]) else here()
+        next?.let { place(tidy(it), smooth = false, fitted = false) }
+        return true
+    }
 
     /** Buku catatan: di layar pendek (HP mendatar) halaman dibuka selebar layar dari atas, supaya cukup besar untuk ditulisi. */
     var fitWidthWhenShort = false
-
     /** Hasil pemasan halaman terakhir dan ukuran kanvas saat itu; lihat [keepView]. */
     private var fittedView: FloatArray? = null
     private var keptW = 0f
@@ -243,57 +495,101 @@ class PaintEngine(
      */
     private fun keepView() {
         val w = view.width.toFloat(); val h = view.height.toFloat()
-        val moved = keptW > 0f && keptH > 0f && docW > 0 && fittedView?.contentEquals(matrixValues(viewMatrix)) == false
-        if (moved) { viewMatrix.postTranslate((w - keptW) / 2f, (h - keptH) / 2f); publishView() } else fitPage()
+        if (keptW > 0f && keptH > 0f && docW > 0 && moved()) {
+            val scrolls = pageFlow == PageFlow.DOWN && !byHand && strip() != null
+            if (!scrolls) viewMatrix.postTranslate((w - keptW) / 2f, (h - keptH) / 2f)
+            if (!refit()) publishView()
+        } else fitPage()
         keptW = w; keptH = h
     }
 
-    /** Tampilan awal halaman. */
-    private fun fitPage() {
-        val d = view.resources.displayMetrics.density
-        val vw = view.width.toFloat(); val vh = view.height.toFloat() - topInset
-        if (!fitWidthWhenShort || docW == 0 || vh <= 0f || vh > SHORT_VIEW_DP * d || docH * vw <= docW * vh) { fitToView(); return }
-        val margin = 12f * d
-        val scale = ((vw - 2 * margin) / docW).coerceAtLeast(0.01f)
-        viewMatrix.reset()
-        viewMatrix.setScale(scale, scale)
-        viewMatrix.postTranslate(margin, topInset + margin / 2)
-        fittedView = matrixValues(viewMatrix)
-        publishView()
+    /** Pengguna sudah menggeser, memutar, atau memperbesar halaman sejak terakhir dipaskan. */
+    private fun moved() = fittedView?.contentEquals(matrixValues(viewMatrix)) == false
+
+    private fun area() = PageFit.Area(inset[0], inset[1], view.width - inset[2], view.height - inset[3])
+
+    /** [area] tanpa bagian yang tertutup panel; panel yang menutupi lebih dari separuhnya tidak dihitung. */
+    private fun beside(left: Float, right: Float) = area().let { a ->
+        if (left + right > a.w / 2) a else PageFit.Area(a.l + left, a.t, a.r - right, a.b)
     }
 
+    /** Tampilan awal halaman. */
+    private fun fitPage(smooth: Boolean = false) {
+        byHand = false
+        val a = area()
+        val short = fitWidthWhenShort && a.h <= SHORT_VIEW_DP * density && docH * a.w > docW * a.h
+        place((if (pageFlow == PageFlow.DOWN) column(0f) else if (short && pageFlow != PageFlow.SPREAD) PageFit.width(docW.toFloat(), docH.toFloat(), a, 12f * density) else whole())?.let(::tidy), smooth = smooth)
+    }
+
+    /** Halaman utuh; di susunan dua halaman, bersama pasangannya. */
+    private fun whole(): Placement? {
+        val s = around.strip
+        if (s == null || around.open < 0 || pageFlow != PageFlow.SPREAD) return PageFit.whole(docW.toFloat(), docH.toFloat(), area(), 16f * density)
+        val u = s.unitBox(around.open, around.open)
+        return PageFit.whole(u[2] - u[0], u[3] - u[1], area(), 16f * density)?.let { Placement(it.scale, it.x - u[0] * it.scale, it.y - u[1] * it.scale) }
+    }
+
+    /** Lebar halaman (px) di susunan menurun: selebar layar, kecuali di layar mendatar yang lebar supaya halamannya tidak kebesaran. */
+    private fun columnWidth(a: PageFit.Area) = (if (a.w > WIDE_VIEW_DP * density && a.w > a.h) a.w * WIDE_SHARE else a.w) - 24f * density
+
+    private fun column(top: Float) = area().let { PageFit.column(docW.toFloat(), docH.toFloat(), it, columnWidth(it), STRIP_EDGE_DP * density, top) }
+
     /** Seluruh halaman terlihat. */
-    fun fitToView() {
-        val vw = view.width.toFloat()
-        val vh = view.height.toFloat() - topInset
-        if (vw <= 0f || vh <= 0f || docW == 0) return
-        val margin = 16f * view.resources.displayMetrics.density
-        val scale = min((vw - 2 * margin) / docW, (vh - 2 * margin) / docH).coerceAtLeast(0.01f)
-        viewMatrix.reset()
-        viewMatrix.setScale(scale, scale)
-        viewMatrix.postTranslate((vw - docW * scale) / 2f, topInset + (vh - docH * scale) / 2f)
-        fittedView = matrixValues(viewMatrix)
-        publishView()
+    fun fitToView() { byHand = pageFlow == PageFlow.DOWN; place(whole()?.let(::tidy), smooth = true) }
+
+    /** Selebar layar; bagian halaman yang sedang dilihat tetap terlihat. */
+    fun fitWidth() {
+        val a = area()
+        val top = toDoc(a.l + a.w / 2f, a.t)[1].coerceIn(0f, docH.toFloat())
+        byHand = pageFlow != PageFlow.DOWN && pageFlow != PageFlow.SINGLE
+        place((if (pageFlow == PageFlow.DOWN) column(top) else PageFit.width(docW.toFloat(), docH.toFloat(), a, 12f * density, top))?.let(::tidy), smooth = true)
+    }
+
+    private var gliding: ValueAnimator? = null
+
+    /**
+     * Letakkan halaman; [smooth] = meluncur ke sana. Sentuhan apa pun menghentikan luncuran di tempatnya. [fitted] = letak ini
+     * hasil pemasan, jadi ikut dipaskan lagi bila ukuran layar berubah. [done] dipanggil bila sampai tanpa dihentikan.
+     */
+    private fun place(p: Placement?, smooth: Boolean, fitted: Boolean = true, done: (() -> Unit)? = null) {
+        halt()
+        if (p == null) return
+        val to = floatArrayOf(p.scale, 0f, p.x, 0f, p.scale, p.y, 0f, 0f, 1f)
+        // Kosong = tidak sama dengan tampilan mana pun, jadi tetap dianggap sudah digeser.
+        fittedView = if (fitted) to else FloatArray(0)
+        val from = matrixValues(viewMatrix)
+        if (!smooth || !ValueAnimator.areAnimatorsEnabled()) { viewMatrix.setValues(to); publishView(); done?.invoke() ?: settleSoon(); return }
+        gliding = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = GLIDE_MS
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { val f = it.animatedValue as Float; viewMatrix.setValues(if (f >= 1f) to else FloatArray(9) { i -> from[i] + (to[i] - from[i]) * f }); publishView() }
+            addListener(object : AnimatorListenerAdapter() {
+                private var stopped = false
+                override fun onAnimationCancel(a: Animator) { stopped = true }
+                override fun onAnimationEnd(a: Animator) { if (gliding === a) gliding = null; if (!stopped) done?.invoke() ?: settleSoon() }
+            })
+            start()
+        }
     }
 
     /**
-     * Arahkan tampilan ke area dokumen [l],[t],[r],[b] (mis. hasil pencarian tulisan) dan beri kotak penanda
-     * beberapa detik.
+     * Arahkan tampilan ke area dokumen [l],[t],[r],[b] (mis. hasil pencarian tulisan) dan sorot area itu
+     * beberapa detik. [left] dan [right] = lebar yang sedang tertutup panel, px layar.
      */
-    fun focusDoc(l: Float, t: Float, r: Float, b: Float) {
-        val vw = view.width.toFloat(); val vh = view.height.toFloat()
-        if (vw <= 0f || vh <= 0f || docW == 0) { view.post { focusDoc(l, t, r, b) }; return }
+    fun focusDoc(l: Float, t: Float, r: Float, b: Float, left: Float = 0f, right: Float = 0f) {
+        val a = beside(left, right)
+        if (!a.usable || docW == 0) { view.post { focusDoc(l, t, r, b, left, right) }; return }
+        gliding?.cancel()
         val pad = max(24f, (b - t) * 0.6f)
         val bw = (r - l) + 2 * pad; val bh = (b - t) + 2 * pad
-        val fit = min(vw / bw, vh / bh)
-        val whole = min(vw / docW, vh / docH)
+        val fit = min(a.w / bw, a.h / bh)
+        val whole = min(a.w / docW, a.h / docH)
         val scale = fit.coerceIn(whole, max(whole, 2.5f))
         viewMatrix.reset()
         viewMatrix.setScale(scale, scale)
-        viewMatrix.postTranslate(vw / 2f - (l + r) / 2f * scale, vh / 2f - (t + b) / 2f * scale)
+        viewMatrix.postTranslate((a.l + a.r) / 2f - (l + r) / 2f * scale, (a.t + a.b) / 2f - (t + b) / 2f * scale)
         publishView()
-        val p = 6f
-        highlight = floatArrayOf(l - p, t - p, r + p, t - p, r + p, t - p, r + p, b + p, r + p, b + p, l - p, b + p, l - p, b + p, l - p, t - p)
+        highlight = softened(listOf(floatArrayOf(l, t, r, b)))
         updateGuides()
         main.removeCallbacks(clearHighlight)
         main.postDelayed(clearHighlight, 4000)
@@ -302,21 +598,45 @@ class PaintEngine(
     private val clearHighlight = Runnable { highlight = FloatArray(0); updateGuides() }
 
     /**
-     * Kotak di sekitar tulisan yang ditulis pada detik rekaman yang sedang diputar.
-     * [boxes] = l, t, r, b per tulisan (koordinat dokumen); kosong = tidak ada.
+     * Sorot tulisan yang ditulis pada detik rekaman yang sedang diputar.
+     * [boxes] = l, t, r, b per kata (koordinat dokumen); kosong = tidak ada.
      */
     fun setPlaybackBoxes(boxes: List<FloatArray>) {
+        val out = softened(boxes)
+        if (out.contentEquals(playbackBoxes)) return
+        playbackBoxes = out
+        updateGuides()
+    }
+    private var playbackBoxes = FloatArray(0)
+
+    /** Kotak sorotan yang sedikit lebih longgar daripada tulisannya. */
+    private fun softened(boxes: List<FloatArray>): FloatArray {
+        val out = FloatArray(boxes.size * 4)
+        boxes.forEachIndexed { i, b ->
+            val p = 5f + (b[3] - b[1]).coerceAtMost(120f) * 0.1f
+            floatArrayOf(b[0] - p, b[1] - p, b[2] + p, b[3] + p).copyInto(out, i * 4)
+        }
+        return out
+    }
+
+    /** Kotak area yang sudah dijadikan kartu, atau yang baru dilingkari dan masih menunggu pasangannya. */
+    fun setMarkBoxes(boxes: List<FloatArray>) {
+        val out = frames(boxes)
+        if (out.contentEquals(markBoxes)) return
+        markBoxes = out
+        updateGuides()
+    }
+    private var markBoxes = FloatArray(0)
+
+    private fun frames(boxes: List<FloatArray>): FloatArray {
         val p = 4f
         val out = FloatArray(boxes.size * 16)
         boxes.forEachIndexed { i, b ->
             val l = b[0] - p; val t = b[1] - p; val r = b[2] + p; val bt = b[3] + p
             floatArrayOf(l, t, r, t, r, t, r, bt, r, bt, l, bt, l, bt, l, t).copyInto(out, i * 16)
         }
-        if (out.contentEquals(playbackBoxes)) return
-        playbackBoxes = out
-        updateGuides()
+        return out
     }
-    private var playbackBoxes = FloatArray(0)
 
     /** Garis bawah tautan antarhalaman di halaman ini ([l, t, r, b] per tautan, koordinat dokumen). */
     fun setLinkBoxes(boxes: List<FloatArray>) {
@@ -328,36 +648,24 @@ class PaintEngine(
     }
     private var linkLines = FloatArray(0)
 
-    /**
-     * Tanda komentar di halaman ini: kotak kecil bergaris dua di tengah titik komentar.
-     * [pins] = [x, y] koordinat dokumen; [size] = sisi kotak (px dokumen).
-     */
-    fun setCommentPins(pins: List<FloatArray>, size: Float) {
-        val h = size / 2f
-        val out = FloatArray(pins.size * 24)
-        pins.forEachIndexed { i, p ->
-            val l = p[0] - h; val t = p[1] - h; val r = p[0] + h; val b = p[1] + h
-            val il = l + size * 0.25f; val ir = r - size * 0.25f
-            floatArrayOf(
-                l, t, r, t, r, t, r, b, r, b, l, b, l, b, l, t,
-                il, t + size * 0.38f, ir, t + size * 0.38f,
-                il, t + size * 0.62f, ir, t + size * 0.62f,
-            ).copyInto(out, i * 24)
-        }
-        if (out.contentEquals(commentLines)) return
-        commentLines = out
-        updateGuides()
+    /** Penanda komentar di halaman ini. */
+    fun setCommentPins(pins: List<PagePin>) {
+        if (pins == renderer.pins) return
+        renderer.pins = pins
+        requestRedraw()
     }
-    private var commentLines = FloatArray(0)
+
+    /** Penanda komentar di titik dokumen ini (urutan di [setCommentPins]), atau -1. */
+    fun pinAt(x: Float, y: Float): Int {
+        val v = viewGl
+        return PinMath.hit(floatArrayOf(v[0], v[1], v[4], v[5]), renderer.pins, x, y, PaintRenderer.PIN_DP * density, 24f * density)
+    }
 
     /** Selotip penutup di halaman ini. Tertutup = warna penuh; terbuka = transparan tipis dengan garis tepi. */
     fun setTapes(tapes: List<TapeView>) {
-        val out = FloatArray(tapes.size * 8)
+        val out = covers(tapes)
         val edges = ArrayList<Float>()
-        tapes.forEachIndexed { i, t ->
-            val c = t.color
-            floatArrayOf(t.l, t.t, t.r, t.b, ((c shr 16) and 0xFF) / 255f, ((c shr 8) and 0xFF) / 255f, (c and 0xFF) / 255f,
-                if (t.revealed) 0.16f else 1f).copyInto(out, i * 8)
+        for (t in tapes) {
             if (t.revealed) floatArrayOf(t.l, t.t, t.r, t.t, t.r, t.t, t.r, t.b, t.r, t.b, t.l, t.b, t.l, t.b, t.l, t.t).forEach { edges.add(it) }
         }
         val e = edges.toFloatArray()
@@ -368,11 +676,35 @@ class PaintEngine(
     }
     private var tapeLines = FloatArray(0)
 
+    private fun covers(tapes: List<TapeView>) = FloatArray(tapes.size * 8).also { out ->
+        tapes.forEachIndexed { i, t ->
+            val c = t.color
+            floatArrayOf(t.l, t.t, t.r, t.b, ((c shr 16) and 0xFF) / 255f, ((c shr 8) and 0xFF) / 255f, (c and 0xFF) / 255f, if (t.revealed) 0.16f else 1f).copyInto(out, i * 8)
+        }
+    }
+
+    /** Selotip di halaman-halaman lain, supaya jawabannya tetap tertutup saat halamannya ikut terlihat. */
+    fun setSideTapes(tapes: Map<String, List<TapeView>>) {
+        around.covers = tapes.mapValues { covers(it.value) }
+        if (docW > 0) publishView()
+    }
+
     /**
      * Ketukan satu jari (saat jari tidak menggambar) di koordinat dokumen. Mengembalikan true bila ketukan
      * dipakai (mis. membuka tautan). Ketukan pen tetap menggambar.
      */
     var fingerTapHandler: ((Float, Float) -> Boolean)? = null
+
+    /**
+     * Bila diisi, area yang dilingkari atau ditarik dengan alat Pilih tidak menjadi seleksi, tetapi garisnya (titik x, y di
+     * koordinat dokumen) dikirim ke sini. Ketukan mengirim sudut-sudut benda di titik itu.
+     */
+    var areaHandler: ((FloatArray) -> Unit)? = null
+
+    /** Kotak isi area [outline] di halaman; lihat [AreaMath.box]. */
+    fun contentBox(outline: FloatArray, words: List<FloatArray> = emptyList()): FloatArray = AreaMath.box(outline, linkedLayers().flatMap { inkOf(it.id) }, words).also { b ->
+        b[0] = b[0].coerceIn(0f, docW.toFloat()); b[1] = b[1].coerceIn(0f, docH.toFloat()); b[2] = b[2].coerceIn(0f, docW.toFloat()); b[3] = b[3].coerceIn(0f, docH.toFloat())
+    }
 
     /** Salinan mask seleksi (lebar x tinggi dokumen, 0 = di luar) atau null bila tidak ada seleksi. */
     fun selectionSnapshot(): Triple<ByteArray, Int, Int>? = selection?.let { Triple(it.copyOf(), docW, docH) }
@@ -390,13 +722,69 @@ class PaintEngine(
         publishView()
     }
 
-    fun undo() = post(Command.Undo)
-    fun redo() = post(Command.Redo)
+    /** Keyboard fisik kembali ke kanvas, misalnya setelah selesai mengetik. */
+    fun takeFocus() { (view as? CanvasSurfaceView)?.takeFocus() }
 
-    fun addLayer(type: LayerType = LayerType.RASTER, adjust: Adjustment? = null) {
+    /** Perbesar atau perkecil sebesar [factor] di tengah layar. */
+    fun zoomBy(factor: Float) {
+        if (docW == 0 || mode != Mode.IDLE || zoomLocked) return
+        halt()
+        val a = area()
+        gx = (a.l + a.r) / 2f; gy = (a.t + a.b) / 2f
+        if (strip() != null) { dragStrip(0f, 0f, factor); place(tidy(here()!!), smooth = false, fitted = false); return }
+        viewMatrix.postScale(clampScale(factor), clampScale(factor), gx, gy)
+        leash()
+        publishView()
+    }
+
+    /** Geser tampilan sampai titik ([x], [y]) halaman ini ada di tengah layar; besarnya tetap. [left], [right] seperti di [focusDoc]. */
+    fun centerOn(x: Float, y: Float, left: Float = 0f, right: Float = 0f) {
+        if (docW == 0 || mode != Mode.IDLE) return
+        halt()
+        val a = beside(left, right)
+        val p = floatArrayOf(x, y).also(viewMatrix::mapPoints)
+        val dx = (a.l + a.r) / 2f - p[0]; val dy = (a.t + a.b) / 2f - p[1]
+        if (strip() != null) { here()!!.let { place(tidy(Placement(it.scale, it.x + dx, it.y + dy)), smooth = false, fitted = false) }; return }
+        viewMatrix.postTranslate(dx, dy)
+        leash()
+        publishView()
+    }
+
+    /** Gulir sejauh [dx],[dy] px layar. */
+    fun scrollBy(dx: Float, dy: Float) {
+        if (docW == 0 || mode != Mode.IDLE) return
+        if (strip() != null) {
+            // Ditekan berulang: lanjut dari tujuan sebelumnya, bukan dari tengah luncurannya.
+            val p = (if (gliding != null) scrolling else null) ?: here()!!
+            val to = tidy(Placement(p.scale, p.x + dx, p.y + dy))
+            place(to, smooth = true, fitted = false)
+            scrolling = to
+            return
+        }
+        halt()
+        viewMatrix.postTranslate(dx, dy)
+        leash()
+        publishView()
+    }
+    private var scrolling: Placement? = null
+    /** Tinggi area kerja (px layar), untuk menggulir selayar penuh. */
+    val screenful: Float get() = area().let { if (it.usable) it.h * 0.9f else 0f }
+
+    /** Geser yang terpilih sejauh [dx],[dy] px dokumen. False = tidak ada yang terpilih. */
+    fun movePicked(dx: Float, dy: Float): Boolean {
+        if (held?.quad == null) return false
+        nudge { postTranslate(dx, dy) }
+        return true
+    }
+
+    fun undo() { if (held != null) deselect(); post(Command.Undo(listener.inkChanges())) }
+    fun redo() { if (held != null) deselect(); post(Command.Redo(listener.inkChanges())) }
+
+    /** [name] null = nama bawaan dengan nomor berikutnya. */
+    fun addLayer(type: LayerType = LayerType.RASTER, adjust: Adjustment? = null, name: String? = null) {
         val s = state.value
         if (s.layers.size >= s.maxLayers) { listener.onMessage(tr("Batas %1\$s layer tercapai untuk ukuran canvas ini", s.maxLayers)); return }
-        post(Command.AddLayer(null, type, adjust))
+        post(Command.AddLayer(name, type, adjust))
     }
     fun deleteLayers(ids: List<String>) {
         if (state.value.layers.size <= ids.size) { listener.onMessage(tr("Minimal harus ada satu layer")); return }
@@ -405,13 +793,14 @@ class PaintEngine(
     fun duplicateLayer(id: String) = post(Command.DuplicateLayer(id))
     /** delta +1 = naik satu tingkat. */
     fun moveLayers(ids: List<String>, delta: Int) = post(Command.MoveLayers(ids, delta))
+    /** Urutan dan grup semua layer, dari yang terbawah. */
+    fun arrangeLayers(order: List<Placed>) = post(Command.ArrangeLayers(order))
     fun setActiveLayer(id: String) = post(Command.SetActive(id))
+    /** Melukis di layer gambar [name] pada halaman buku; dibuat di bawah layer [below] kalau belum ada. */
+    fun usePaintLayer(name: String, below: String) = post(Command.PaintLayer(name, below))
     fun setMaskEdit(on: Boolean) = post(Command.SetMaskEdit(on))
     fun setLayerProps(cmd: Command.SetLayerProps) = post(cmd)
     fun renameLayer(id: String, name: String) = post(Command.SetLayerProps(id, name = name))
-    fun setLayerVisible(id: String, visible: Boolean) = post(Command.SetLayerProps(id, visible = visible))
-    fun setLayerOpacity(id: String, opacity: Float) = post(Command.SetLayerProps(id, opacity = opacity))
-    fun setLayerLocked(id: String, locked: Boolean) = post(Command.SetLayerProps(id, locked = locked))
     fun clearLayer(id: String) = post(Command.ClearLayers(listOf(id)))
 
     /**
@@ -419,14 +808,24 @@ class PaintEngine(
      * ini dipindah dan dihapus bersama.
      */
     var linkedNames: List<String> = emptyList()
+        set(value) { field = value; renderer.tintSelection = value.isNotEmpty() }
 
     private fun linkedLayers(): List<LayerInfo> = state.value.layers
         .filter { it.name in linkedNames && it.visible && !it.locked && it.type != LayerType.ADJUST }.sortedBy { linkedNames.indexOf(it.name) }
 
-    /** Hapus isi seleksi: layer aktif, atau semua layer tulisan di buku catatan. */
+    /** Hapus isi seleksi: layer aktif, atau semua layer tulisan di buku catatan. Gambar yang terpilih dihapus bersama layernya. */
     fun clearSelected() {
+        val h = held
+        if (h?.layerId != null) { deselect(); return deleteLayers(listOf(h.layerId)) }
         val ids = linkedLayers().map { it.id }.ifEmpty { listOfNotNull(state.value.activeLayerId) }
         if (ids.isNotEmpty()) post(Command.ClearLayers(ids))
+        if (h != null) deselect()
+    }
+
+    /** Kosongkan layer tulisan bernama [names] di halaman ini (satu langkah undo). */
+    fun clearWriting(names: List<String> = linkedNames) {
+        if (selection != null) setSelection(null)
+        linkedLayers().filter { it.name in names }.map { it.id }.takeIf { it.isNotEmpty() }?.let { post(Command.ClearLayers(it)) }
     }
 
     /** SL-04: isi seleksi aktif dengan warna brush. */
@@ -451,8 +850,37 @@ class PaintEngine(
         else m.setTranslate((w - docW) * anchorX, (h - docH) * anchorY)
         docW = w; docH = h
         selection = null
+        around.resized(w.toFloat(), h.toFloat())
         post(Command.Resize(w, h, matrixValues(m)))
         view.post { fitPage() }
+    }
+
+    /**
+     * Ganti kertas halaman yang terbuka; tulisannya tidak berubah dan bisa diurungkan. [layer] = nama layer kertasnya, [pattern] =
+     * gambar seukuran halaman (null = polos), [looks] = tampilan layer lain yang bergantung pada gelap-terang kertas, per nama.
+     * [ink] = sesuaikan juga warna tulisan di layer yang [inky].
+     */
+    fun changePaper(layer: String, pattern: Bitmap?, color: Int, looks: Map<String, LayerLook>, ink: InkFlip?, inky: (String, LayerType) -> Boolean) =
+        post(Command.Paper(layer, pattern, color, looks, ink, inky))
+
+    /**
+     * Perluas papan ke kanan atau ke bawah menjadi [w]×[h]; [pattern] = kertas seukuran barunya untuk layer [layer]. Papan yang tampil
+     * utuh dipaskan lagi, yang sedang diperbesar bergeser secukupnya supaya bagian barunya terlihat.
+     */
+    fun extend(w: Int, h: Int, layer: String, pattern: Bitmap?) {
+        if (w < docW || h < docH) return
+        val fitted = !moved()
+        val oldW = docW; val oldH = docH
+        docW = w; docH = h
+        selection = null
+        around.resized(w.toFloat(), h.toFloat())
+        post(Command.Extend(w, h, layer, pattern))
+        if (fitted) { fitPage(smooth = true); return }
+        val a = area(); val p = here() ?: return
+        // Tepi lama digeser ke sekitar tengah layar, jadi tempat menulis berikutnya langsung ada.
+        val dx = if (w > oldW) min(0f, a.l + a.w * 0.55f - (oldW * p.scale + p.x)) else 0f
+        val dy = if (h > oldH) min(0f, a.t + a.h * 0.55f - (oldH * p.scale + p.y)) else 0f
+        place(tidy(Placement(p.scale, p.x + dx, p.y + dy)), smooth = true, fitted = false)
     }
 
     /** Potong canvas ke batas seleksi. */
@@ -463,29 +891,51 @@ class PaintEngine(
         val m = android.graphics.Matrix().apply { setTranslate(-b[0].toFloat(), -b[1].toFloat()) }
         docW = w; docH = h
         selection = null
+        around.resized(w.toFloat(), h.toFloat())
         post(Command.Resize(w, h, matrixValues(m)))
         view.post { fitPage() }
     }
 
     fun loadTip(id: String, alpha: ByteArray, w: Int, h: Int) = post(Command.LoadTip(id, alpha, w, h))
 
-    /** [callback] dipanggil di thread utama. */
-    fun save(callback: (SaveData) -> Unit) = post(Command.Save { data -> main.post { callback(data) } })
+    /**
+     * Isi yang berubah, untuk ditulis ke penyimpanan; [callback] dipanggil di thread utama. Hasilnya null kalau tidak ada yang
+     * berubah sejak simpanan terakhir, dan [GpuFailure] kalau isi halamannya tidak terbaca (tidak ada yang boleh ditulis).
+     */
+    fun save(force: Boolean = false, callback: (Result<SaveData?>) -> Unit) = post(Command.Save(force) { r -> main.post { callback(r) } })
+
+    private var troubleAt = 0L
+    private fun gpuTrouble() {
+        val now = SystemClock.uptimeMillis()
+        if (troubleAt != 0L && now - troubleAt < 10_000) return
+        troubleAt = now
+        listener.onMessage(tr("Memori grafis penuh, jadi langkah tadi dibatalkan. Tutup aplikasi lain, lalu coba lagi."))
+    }
+
+    /** [data] gagal ditulis; isinya ikut lagi di [save] berikutnya. */
+    fun saveFailed(data: SaveData) = post(Command.SaveFailed(data))
     fun export(transparent: Boolean, callback: (Bitmap?) -> Unit) =
         post(Command.Export(transparent) { bmp -> main.post { callback(bmp) } })
     fun snapshot(maxSide: Int, callback: (Bitmap) -> Unit) =
         post(Command.Snapshot(maxSide) { bmp -> callback(bmp) })
 
-    /** Goresan selesai sejak terakhir diambil, untuk log data goresan (LY-06). */
     /** Peran penonton di buku bersama: kanvas hanya bisa dilihat, digeser, dan di-zoom. */
     var readOnly = false
     private var drawMask = false
 
+    /** Halaman [id] terbuka dan [state] sudah menggambarkan isinya, bukan halaman sebelumnya. */
+    fun shows(id: String) = openPage == id && state.value.let { it.ready && it.page == id }
+
+    /** Terapkan perubahan kolaborator ke halaman [id]; lihat [Command.Patch]. */
+    fun patch(id: String, patch: PagePatch, done: (Boolean) -> Unit) = post(Command.Patch(id, patch, done))
+
     /**
-     * Gambar goresan dari kolaborator. [points] = x, y, tekanan per titik (stride 3).
+     * Gambar goresan dari kolaborator. [points] = x, y, tekanan per titik (stride 3), [lean] = kemiringan pena per titik.
      * Tidak masuk riwayat undo lokal. Mengembalikan false kalau layer tidak ada.
      */
-    fun applyRemoteStroke(layerId: String, brush: BrushSettings, points: FloatArray, erase: Boolean, seed: Long): Boolean {
+    fun applyRemoteStroke(
+        layerId: String, brush: BrushSettings, points: FloatArray, erase: Boolean, seed: Long, lean: FloatArray? = null,
+    ): Boolean {
         if (state.value.layers.none { it.id == layerId }) return false
         val n = points.size / 3
         val full = FloatArray(n * Stroke.POINT_STRIDE)
@@ -493,9 +943,12 @@ class PaintEngine(
         val b = StrokeBuilder(brush, seed)
         for (i in 0 until n) {
             val x = points[i * 3]; val y = points[i * 3 + 1]; val p = points[i * 3 + 2]
-            full[i * Stroke.POINT_STRIDE] = x; full[i * Stroke.POINT_STRIDE + 1] = y; full[i * Stroke.POINT_STRIDE + 2] = p
-            b.addPoint(x, y, p, stamps)
+            val tilt = lean?.getOrNull(i) ?: 0f
+            full[i * Stroke.POINT_STRIDE] = x; full[i * Stroke.POINT_STRIDE + 1] = y
+            full[i * Stroke.POINT_STRIDE + 2] = p; full[i * Stroke.POINT_STRIDE + 3] = tilt
+            b.addPoint(x, y, p, stamps, tilt)
         }
+        b.finish(stamps)
         val stroke = Stroke(layerId, brush, stamps, full, erase, seed)
         // Ikut log goresan halaman, supaya tulisan kolaborator juga bisa dicari.
         strokeLog.add(stroke)
@@ -503,9 +956,27 @@ class PaintEngine(
         return true
     }
 
+    /** Hapus goresan yang dihapus kolaborator; tidak masuk riwayat undo lokal. False kalau layer tidak ada. */
+    fun applyRemoteRemove(layerId: String, keys: List<StrokeKey>): Boolean {
+        if (state.value.layers.none { it.id == layerId }) return false
+        post(Command.RemoteRemove(layerId, keys))
+        return true
+    }
+
+    /** Goresan vektor per layer dari keadaan terakhir (untuk merapikan tulisan). */
+    fun inkOf(layerId: String): List<VectorStroke> = renderer.vectorInk[layerId].orEmpty()
+
+    /** Goresan yang sedang terpilih, per layer; [done] di thread utama. */
+    fun pickedInk(done: (Map<String, List<VectorStroke>>) -> Unit) = post(Command.PickedInk { ink -> main.post { done(ink) } })
+
+    /** Ganti goresan vektor, satu langkah undo: id layer -> goresan lama -> penggantinya (kosong = hapus). */
+    fun replaceInk(changes: Map<String, Map<VectorStroke, List<VectorStroke>>>) = post(Command.VectorReplace(changes, listener.inkChanges()))
+
     fun takeStrokeLog(): List<Stroke> = ArrayList(strokeLog).also { strokeLog.clear() }
 
     fun release() {
+        PenRouter.detach(view)
+        settleTap(run = false)
         main.removeCallbacks(longPress)
         main.removeCallbacks(quickShapeCheck)
         worker.shutdown()
@@ -514,15 +985,23 @@ class PaintEngine(
 
     // ================================================================ seleksi (SL-xx)
 
-    fun selectAll() = setSelection(ByteArray(docW * docH) { -1 })
-    fun deselect() = setSelection(null)
+    fun selectAll() = setSelection(ByteArray(docW * docH) { -1 }, FrameMath.corners(floatArrayOf(0f, 0f, docW.toFloat(), docH.toFloat())))
+    fun deselect() {
+        if (carrying) settle()
+        setSelection(null)
+    }
 
     /** Ubah warna goresan vektor di dalam seleksi. [done] = jumlah goresan (di thread utama). */
-    fun recolorSelectedStrokes(color: Int, done: (Int) -> Unit) {
+    fun recolorSelectedStrokes(color: Int, done: (Int) -> Unit) = restyle(color, 1f, done)
+
+    /** Tebal goresan terpilih dikali [factor]. */
+    fun resizeSelectedStrokes(factor: Float) = restyle(null, factor) {}
+
+    private fun restyle(color: Int?, scale: Float, done: (Int) -> Unit) {
         // Di buku catatan: tintanya; kalau yang terpilih hanya stabilo, stabilonya.
         val ids = linkedLayers().map { it.id }.ifEmpty { listOfNotNull(state.value.activeLayerId) }
         if (ids.isEmpty()) return done(0)
-        post(Command.VectorRecolorSelection(ids, color) { n -> main.post { done(n) } })
+        post(Command.VectorRestyle(ids, color, scale, listener.inkChanges()) { n -> main.post { done(n) } })
     }
     fun invertSelection() {
         val s = selection ?: run { selectAll(); return }
@@ -538,17 +1017,159 @@ class PaintEngine(
         })
     }
 
-    private fun setSelection(mask: ByteArray?) {
+    /** [area] = garis yang membentuk [mask] (titik x, y). Di buku catatan isinya langsung diberi kotak yang bisa digeser. */
+    private fun setSelection(mask: ByteArray?, area: FloatArray = NO_POINTS) {
         val m = mask?.takeIf { it.size == docW * docH && !SelectionOps.isEmpty(it) }
         selection = m
         post(Command.SetSelection(m?.copyOf(), docW, docH))
+        if (m == null || linkedNames.isEmpty()) hold(null) else Held(area, null).let { hold(it); measure(it) }
+    }
+
+    private fun hold(h: Held?) {
+        val had = held != null
+        held = h
+        heldSeq++
+        showFrame()
+        if (h == null && had) listener.onPicked(null)
+    }
+
+    /** Cari kotak tulisan di dalam seleksi; jawabannya datang setelah perintah yang sudah antre selesai. */
+    private fun measure(h: Held) {
+        val at = heldSeq
+        post(Command.SelectionBox(linkedLayers().map { it.id }) { b -> main.post {
+            if (at != heldSeq) return@post
+            if (b == null && (h.area.isEmpty() || FrameMath.boundsOf(h.area).let { max(it[2] - it[0], it[3] - it[1]) } < SMALL_AREA_MM * max(1f, pageMm))) return@post setSelection(null)
+            hold(Held(h.area, b?.let(::framed), shape = if (b == null) null else pickedShape()))
+            listener.onPicked(if (b == null) PickKind.AREA else kindOfPicks())
+        } })
+    }
+
+    /** Bentuk yang terpilih sendirian, menurut jawaban terakhir dari kertas. */
+    private fun pickedShape() = picks.value.takeIf { it.strokes == 0 }?.objects?.singleOrNull()?.takeIf { it.second.obj?.shape != null }
+
+    private fun kindOfPicks() = picks.value.let { p ->
+        if (p.strokes > 0 || p.objects.isEmpty()) PickKind.INK
+        else if (p.objects.all { it.second.obj?.locked == true }) PickKind.LOCKED else PickKind.OBJECT
+    }
+
+    /** Yang terpilih berubah bentuk atau urutannya: bingkainya disesuaikan setelah perintah yang antre selesai. */
+    private fun reframe() {
+        val at = heldSeq
+        post(Command.SelectionBox(linkedLayers().map { it.id }) { b -> main.post {
+            if (at != heldSeq || held == null) return@post
+            if (b == null) return@post setSelection(null)
+            val q = framed(b); val kind = kindOfPicks()
+            follow(q, q)
+            hold(Held(q, q, locked = kind == PickKind.LOCKED, shape = pickedShape()))
+            listener.onPicked(kind)
+        } })
+    }
+
+    /** Sudut bingkai di sekeliling isi [b], sedikit lebih longgar supaya tidak menempel di tulisannya. */
+    private fun framed(b: FloatArray): FloatArray {
+        // Empat sudut = satu foto atau teks: bingkainya pas di tepinya.
+        if (b.size == 8) return b
+        val p = FRAME_PAD_DP * density * docPerPx()
+        return FrameMath.corners(floatArrayOf(b[0] - p, b[1] - p, b[2] + p, b[3] + p))
+    }
+
+    /** Ketukan alat Pilih di buku catatan: bentuk, gambar, teks, atau stiker di titik itu langsung terpilih. */
+    private fun pickAt(x: Float, y: Float) {
+        val at = heldSeq
+        post(Command.PickAt(linkedLayers().map { it.id }, x, y, PICK_DP * density * docPerPx()) { p ->
+            if (p != null) main.post { if (at == heldSeq && held == null) pick(p) }
+        })
+    }
+
+    private fun pick(p: Command.Picked) {
+        val q = if (p.whole || p.thing) p.quad else framed(FrameMath.boundsOf(p.quad))
+        if (!p.whole) follow(q, q)
+        hold(Held(q, q, p.layerId.takeIf { p.whole }, p.locked, p.shape?.let { p.layerId to it }))
+        listener.onPicked(if (p.locked) PickKind.LOCKED else if (p.whole || p.thing || p.many) PickKind.OBJECT else PickKind.INK)
+    }
+
+    /** Area seleksi mengikuti goresan yang sudah terpilih; goresannya sendiri tidak dipilih ulang. */
+    private fun follow(area: FloatArray, quad: FloatArray) {
+        val m = SelectionOps.pathMask(docW, docH, pathOf(if (area.size >= 6) area else quad), 0f)
+        selection = m
+        post(Command.SetSelection(m.copyOf(), docW, docH, keep = true))
+    }
+
+    private fun pathOf(p: FloatArray) = Path().apply {
+        moveTo(p[0], p[1])
+        for (i in 1 until p.size / 2) lineTo(p[i * 2], p[i * 2 + 1])
+        close()
+    }
+
+    /** Layer gambar yang sedang terpilih utuh. */
+    val pickedLayer: LayerInfo? get() = held?.layerId?.let { id -> state.value.layers.firstOrNull { it.id == id } }
+
+    /** Kotak tegak di sekeliling yang terpilih: isinya bila ada, selain itu areanya (px dokumen). */
+    fun pickedBounds(): FloatArray? = (held?.quad ?: held?.area?.takeIf { it.size >= 6 })?.let { q ->
+        FrameMath.boundsOf(q).let { floatArrayOf(it[0].coerceAtLeast(0f), it[1].coerceAtLeast(0f), it[2].coerceAtMost(docW.toFloat()), it[3].coerceAtMost(docH.toFloat())) }
+    }
+
+    /** Putar yang terpilih di tempatnya. */
+    fun turnPicked(degrees: Float) = nudge { q -> FrameMath.center(q).let { c -> setRotate(degrees, c[0], c[1]) } }
+
+    /** Cerminkan yang terpilih menurut bingkainya, juga bila bingkainya sedang miring. */
+    fun flipPicked(horizontal: Boolean) = nudge { q ->
+        val c = FrameMath.center(q)
+        val edge = Math.toDegrees(atan2((q[3] - q[1]).toDouble(), (q[2] - q[0]).toDouble())).toFloat()
+        setRotate(-edge, c[0], c[1])
+        postScale(if (horizontal) -1f else 1f, if (horizontal) 1f else -1f, c[0], c[1])
+        postRotate(edge, c[0], c[1])
+    }
+
+    private fun nudge(change: android.graphics.Matrix.(FloatArray) -> Unit) {
+        val h = held ?: return
+        val q = h.quad ?: return
+        if (carrying || h.locked || !lift(h, q)) return
+        tMatrix.change(q)
+        sendTransform()
+        settle()
+    }
+
+    fun lockPicked(locked: Boolean) {
+        val h = held ?: return
+        val id = h.layerId ?: return editPicked { it.with(it.obj!!.copy(locked = locked)) }
+        setLayerProps(Command.SetLayerProps(id, locked = locked))
+        hold(Held(h.area, h.quad, id, locked))
+        listener.onPicked(if (locked) PickKind.LOCKED else PickKind.OBJECT)
+    }
+
+    /** Urutan gambar terpilih. Stabilo dan lukisan tidak dihitung satu langkah: melewatinya hampir tidak terlihat. */
+    fun orderPicked(to: Stacking) {
+        if (held != null && held?.layerId == null) return post(Command.ObjectsOrder(to))
+        val id = held?.layerId ?: return
+        val all = state.value.layers.asReversed() // bawah ke atas
+        val at = all.indexOfFirst { it.id == id }
+        if (at < 0) return
+        val floor = all.indexOfFirst { it.type != LayerType.RASTER || !it.locked }.coerceAtLeast(0)
+        val goal = to.target(all.map { it.type == LayerType.IMAGE || it.type == LayerType.OBJECT || it.name == linkedNames.firstOrNull() }, at, floor)
+        if (goal != at) moveLayers(listOf(id), goal - at)
+    }
+
+    /** Salinan yang terpilih, sedikit bergeser; salinannya yang lalu terpilih. */
+    fun duplicateSelected(pxPerMm: Float?) {
+        val h = held ?: return
+        val q = h.quad ?: return
+        val b = FrameMath.boundsOf(q)
+        val step = COPY_MM * max(1f, pageMm)
+        val dx = if (b[2] + step > docW && b[0] - step >= 0f) -step else step
+        val dy = if (b[3] + step > docH && b[1] - step >= 0f) -step else step
+        if (h.layerId == null) return copySelected(pxPerMm) { clip -> if (clip != null) paste(clip, pxPerMm, floatArrayOf((clip.bounds[0] + clip.bounds[2]) / 2f + dx, (clip.bounds[1] + clip.bounds[3]) / 2f + dy)) }
+        if (state.value.layers.size >= state.value.maxLayers) return listener.onMessage(tr("Halaman ini sudah penuh gambar"))
+        val at = heldSeq
+        val moved = FloatArray(8) { q[it] + if (it % 2 == 0) dx.roundToInt() else dy.roundToInt() }
+        post(Command.CopyObject(h.layerId, dx.roundToInt(), dy.roundToInt()) { id -> main.post { if (at == heldSeq) hold(Held(moved, moved, id)) } })
     }
 
     // ================================================================ filter
 
     fun beginFilter(): Boolean {
         val l = state.value.activeLayer ?: return false
-        if (l.type == LayerType.ADJUST || l.type == LayerType.VECTOR) { listener.onMessage(tr("Filter hanya untuk layer raster")); return false }
+        if (l.type == LayerType.ADJUST || l.type.listed) { listener.onMessage(tr("Filter hanya untuk layer raster")); return false }
         post(Command.FilterBegin(l.id)); return true
     }
     fun updateFilter(type: FilterType, p: FloatArray) = post(Command.FilterUpdate(type, p))
@@ -557,24 +1178,125 @@ class PaintEngine(
 
     // ================================================================ penempatan gambar & teks
 
+    /** Letak awal gambar [pw] x [ph] piksel: di tengah halaman, atau di [topLeft] (mis. menggantikan tulisan tangan) tanpa keluar halaman. */
+    private fun placement(pw: Int, ph: Int, scale: Float, topLeft: FloatArray?, middle: FloatArray = floatArrayOf(docW / 2f, docH / 2f)) = android.graphics.Matrix().apply {
+        val w = pw * scale; val h = ph * scale
+        val x = topLeft?.get(0) ?: (middle[0] - w / 2f); val y = topLeft?.get(1) ?: (middle[1] - h / 2f)
+        setScale(scale, scale)
+        if (topLeft == null && (w > docW || h > docH)) postTranslate((docW - w) / 2f, (docH - h) / 2f)
+        else postTranslate(x.coerceIn(0f, max(0f, docW - w)), y.coerceIn(0f, max(0f, docH - h)))
+    }
+
+    /**
+     * Pasang foto, stiker, atau teks [list]; yang lebih dari satu dijajarkan. Di buku catatan masuk ke layer benda di bawah
+     * tulisan (atau di atasnya bila [front]) dan langsung terpilih; di kanvas lukis tiap benda menjadi layer bernama [name].
+     */
+    fun addObjects(list: List<PageObject>, name: String, front: Boolean = false, topLeft: FloatArray? = null): Boolean {
+        if (docW == 0 || list.isEmpty()) return false
+        if (isTransforming) commitTransform()
+        deselect()
+        val quads = ObjectMath.arrange(list.map { floatArrayOf(it.width, it.height) }, topLeft, seen(), docW.toFloat(), docH.toFloat())
+        val made = list.mapIndexed { i, o -> thing(o, quads[i]) }
+        if (linkedNames.isEmpty()) { made.forEach { post(Command.ObjectsAdd(listOf(it), null, name)) }; return true }
+        post(Command.ObjectsAdd(made, if (front) ObjectLayer.FRONT else ObjectLayer.BACK, pick = true))
+        val q = if (quads.size == 1) quads[0] else framed(InkClip.boundsOf(made)!!)
+        follow(q, q)
+        hold(Held(q, q))
+        listener.onPicked(PickKind.OBJECT)
+        return true
+    }
+
+    private fun thing(o: PageObject, quad: FloatArray) =
+        VectorStroke(ObjectCodec.holder, ObjectMath.points(quad), newSeed(), obj = o)
+
+    private fun newSeed(): Long = Random.nextLong().let { if (it == 0L) 1L else it }
+
+    /** Ubah semua foto dan teks yang terpilih (null = hapus); satu urungan, atau digabung dengan urungan [session] yang sama. */
+    fun editPicked(session: Long = 0L, change: (VectorStroke) -> VectorStroke?) {
+        if (held == null) return
+        post(Command.ObjectsEdit(session) { s -> if (s.obj == null) s else change(s) })
+        reframe()
+    }
+
+    /** Benda-benda yang terpilih menjadi satu kelompok, atau dilepas lagi. */
+    fun groupPicked(on: Boolean) { val g = if (on) newSeed() else 0L; editPicked { s -> s.with(s.obj!!.copy(group = g)) } }
+
+    /** Foto atau teks teratas di titik dokumen ([x], [y]) beserta id layernya. */
+    fun objectAt(x: Float, y: Float, test: (PageObject) -> Boolean = { true }): Pair<String, VectorStroke>? {
+        val reach = PICK_DP * density * docPerPx()
+        for (l in state.value.layers) if (l.type == LayerType.OBJECT && l.visible)
+            inkOf(l.id).lastOrNull { s -> s.obj?.let(test) == true && s.hit(x, y, reach) }?.let { return l.id to it }
+        return null
+    }
+
+    /**
+     * Teks yang sedang diketik: pasang yang baru ([layerId] null), atau ganti yang bertanda [seed] di [layerId]. [next] null =
+     * hapus. Semua perubahan ber-[session] sama menjadi satu urungan. Hasilnya id layer tempat teksnya.
+     */
+    fun putObject(layerId: String?, seed: Long, next: VectorStroke?, session: Long): String? {
+        if (layerId != null) { post(Command.ObjectReplace(layerId, seed, session, missing = next) { next }); return layerId }
+        if (next == null) return null
+        val where = if (paperNames.isEmpty()) null else ObjectLayer.BACK
+        val id = where?.id ?: UUID.randomUUID().toString()
+        post(Command.ObjectsAdd(listOf(next), where, tr("Teks"), session = session, id = id))
+        return id
+    }
+
+    /** Benda [seed] tidak digambar di kertas selama disunting di atasnya; [layerId] null = tampil lagi. */
+    fun conceal(layerId: String?, seed: Long = 0L, words: Boolean = false) = post(Command.Conceal(layerId, seed, words))
+
+    /** Ganti bentuk [old] di [layerId] menjadi [next]; garis yang menempel padanya ikut menyesuaikan. */
+    fun putShape(layerId: String, old: VectorStroke, next: VectorStroke, session: Long) {
+        ties = if (old.quad.contentEquals(next.quad)) emptyList() else tiesOf(old)
+        for ((id, s) in listOf(layerId to next) + tied(next)) post(Command.ObjectReplace(id, s.seed, session) { s })
+        ties = emptyList()
+    }
+
+    fun newObjectSeed() = newSeed()
+
+    /** Ada huruf baru yang siap dipakai: teks di halaman digambar ulang. */
+    fun objectsReady() = post(Command.ObjectsReady)
+
+    /** Buku catatan: gambar, teks, atau stiker langsung terpasang tepat di atas layer [above] dan terpilih, siap digeser. False = tidak muat. */
+    fun placeObject(bitmap: Bitmap, name: String, above: String?, topLeft: FloatArray? = null): Boolean {
+        if (docW == 0 || above == null || state.value.layers.size >= state.value.maxLayers) { bitmap.recycle(); return false }
+        deselect()
+        val pw = bitmap.width; val ph = bitmap.height
+        // Di tengah bagian halaman yang sedang dilihat, bukan di tengah halaman yang mungkin sedang tidak terlihat.
+        val m = placement(pw, ph, min(1f, min(docW * 0.9f / pw, docH * 0.9f / ph)), topLeft, seen())
+        val q = floatArrayOf(0f, 0f, pw.toFloat(), 0f, pw.toFloat(), ph.toFloat(), 0f, ph.toFloat()).also(m::mapPoints)
+        val at = heldSeq
+        post(Command.PlaceBegin(bitmap, matrixValues(m)))
+        post(Command.PlaceCommit(name, addLayerAbove = false, above = above) { id -> main.post {
+            if (at == heldSeq) { hold(Held(q, q, id)); listener.onPicked(PickKind.OBJECT) }
+        } })
+        return true
+    }
+
+    /** Titik tengah bagian halaman yang terlihat. */
+    private fun seen(): FloatArray {
+        val v = area()
+        val a = toDoc(v.l, v.t).copyOf(); val b = toDoc(v.r, v.b).copyOf()
+        fun mid(p: Float, q: Float, size: Int) = (min(p, q).coerceIn(0f, size.toFloat()) + max(p, q).coerceIn(0f, size.toFloat())) / 2f
+        return floatArrayOf(mid(a[0], b[0], docW), mid(a[1], b[1], docH))
+    }
+
     /** IM-02: gambar ditampilkan melayang dan bisa digeser, diskalakan, diputar. */
     fun beginPlaceImage(bitmap: Bitmap, fitExact: Boolean, addLayerAbove: Boolean = true, topLeft: FloatArray? = null) {
         if (docW == 0) { bitmap.recycle(); return }
+        if (isTransforming) commitTransform()
         val pw = bitmap.width; val ph = bitmap.height
+        placeSize[0] = pw.toFloat(); placeSize[1] = ph.toFloat()
         val scale = if (!addLayerAbove) min(1f, min(docW * 0.9f / pw, docH * 0.9f / ph))
         else min(docW.toFloat() / pw, docH.toFloat() / ph) * (if (fitExact) 1f else 0.8f)
-        placeMatrix.reset()
-        placeMatrix.setScale(scale, scale)
-        if (topLeft != null) {
-            // Di posisi tertentu (mis. menggantikan tulisan tangan), tetap di dalam halaman.
-            val x = topLeft[0].coerceIn(0f, max(0f, docW - pw * scale)); val y = topLeft[1].coerceIn(0f, max(0f, docH - ph * scale))
-            placeMatrix.postTranslate(x, y)
-        } else placeMatrix.postTranslate((docW - pw * scale) / 2f, (docH - ph * scale) / 2f)
+        placeMatrix.set(placement(pw, ph, scale, topLeft))
         placeOpacity = 1f
         placeAddAbove = addLayerAbove
         placing = true
         mode = Mode.IDLE
+        dragHandle = FrameMath.NONE
         post(Command.PlaceBegin(bitmap, matrixValues(placeMatrix)))
+        showFrame()
     }
 
     fun setPlaceOpacity(opacity: Float) {
@@ -587,6 +1309,7 @@ class PaintEngine(
         placing = false
         mode = Mode.IDLE
         post(Command.PlaceCommit(name, placeAddAbove))
+        showFrame()
     }
 
     fun cancelPlace() {
@@ -594,15 +1317,31 @@ class PaintEngine(
         placing = false
         mode = Mode.IDLE
         post(Command.PlaceCancel)
+        showFrame()
     }
 
     // ================================================================ transform & liquify
 
+    /** Ketukan dengan alat Pindahkan: benda teratas di titik itu yang dipindah, di layer mana pun letaknya. */
+    private fun transformAt(x: Float, y: Float) {
+        post(Command.LayerAt(x, y, PICK_DP * density * docPerPx(), paperNames) { id -> main.post {
+            val l = state.value.layers.firstOrNull { it.id == id }
+            // Di buku catatan foto dan teks dipindah satu per satu, bukan seluruh layernya.
+            if (l?.type == LayerType.OBJECT && paperNames.isNotEmpty()) return@post listener.onThing(x, y)
+            if (l == null) listener.onMessage(tr("Tidak ada gambar di titik itu"))
+            else if (!transforming) { setActiveLayer(l.id); beginTransform(l) }
+        } })
+    }
+
+    /** Nama layer yang tidak pernah dipindah dengan ketukan (kertas dan tulisan di buku catatan). */
+    var paperNames: Set<String> = emptySet()
+
     /** TR-01: layer aktif (atau isi seleksi) melayang di dalam kotak transform. */
-    fun beginTransform() {
+    fun beginTransform(layer: LayerInfo? = null) {
+        if (held != null) deselect()
         val sel = selection
         val linked = if (sel != null) linkedLayers() else emptyList()
-        val active = state.value.activeLayer
+        val active = layer ?: state.value.activeLayer
         val l = linked.firstOrNull { it.id == active?.id } ?: linked.firstOrNull() ?: active ?: return
         if (l.type == LayerType.ADJUST) { listener.onMessage(tr("Adjustment layer tidak bisa ditransformasi")); return }
         if (l.locked) { listener.onMessage(tr("Layer aktif terkunci")); return }
@@ -622,51 +1361,70 @@ class PaintEngine(
             post(Command.ReadPixels(l.id) { px, w, h ->
                 worker.execute {
                     val b = SelectionOps.bounds(SelectionOps.fromAlpha(px, w, h), w, h)
-                    main.post {
-                        if (b == null) listener.onMessage(tr("Layer kosong"))
-                        else start(floatArrayOf(b[0].toFloat(), b[1].toFloat(), b[2].toFloat(), b[3].toFloat()))
-                    }
+                    // Layer kosong: bilah opsi sudah menyuruh mengetuk gambarnya.
+                    if (b != null) main.post { start(floatArrayOf(b[0].toFloat(), b[1].toFloat(), b[2].toFloat(), b[3].toFloat())) }
                 }
             })
         }
     }
 
-    /** Salin tulisan di dalam seleksi. [done] di thread utama; null = tidak ada tulisan di dalamnya. */
+    /** Salin tulisan di dalam seleksi, atau gambar yang terpilih. [done] di thread utama; null = tidak ada isinya. */
     fun copySelected(pxPerMm: Float?, done: (InkClip?) -> Unit) {
-        val ids = linkedLayers().map { it.id }.ifEmpty { listOfNotNull(state.value.activeLayerId) }
-        if (selection == null || ids.isEmpty()) return done(null)
-        post(Command.CopySelection(ids) { strokes, image, bounds ->
+        val whole = held?.layerId
+        val ids = if (whole != null) listOf(whole) else linkedLayers().map { it.id }.ifEmpty { listOfNotNull(state.value.activeLayerId) }
+        if ((selection == null && whole == null) || ids.isEmpty()) return done(null)
+        post(Command.CopySelection(ids, whole != null) { strokes, image, bounds ->
             main.post { done(if (bounds == null) null else InkClip(strokes, image, bounds, pxPerMm)) }
         })
     }
 
     /**
-     * Tempel [clip] di tengah bagian halaman yang terlihat, melayang sampai diterapkan. Goresan masuk ke layer
-     * bernama sama (stabilo ke Stabilo). False = tidak ada layer yang bisa ditulisi.
+     * Tempel [clip] di [at] (null = tengah bagian halaman yang terlihat). Goresan masuk ke layer bernama sama (stabilo ke
+     * Stabilo). Di buku catatan langsung terpasang dan terpilih; di kanvas lukis melayang sampai diterapkan. False = tidak
+     * ada layer yang bisa ditulisi.
      */
-    fun beginPaste(clip: InkClip, pxPerMm: Float?): Boolean {
+    fun paste(clip: InkClip, pxPerMm: Float?, at: FloatArray? = null): Boolean {
         if (docW == 0) return false
         if (isTransforming) commitTransform()
-        val a = toDoc(0f, 0f).copyOf(); val b = toDoc(view.width.toFloat(), view.height.toFloat()).copyOf()
-        fun mid(p: Float, q: Float, size: Int) = (min(p, q).coerceIn(0f, size.toFloat()) + max(p, q).coerceIn(0f, size.toFloat())) / 2f
-        val cx = mid(a[0], b[0], docW); val cy = mid(a[1], b[1], docH)
+        val (cx, cy) = at ?: seen()
         if (clip.image != null) {
             val s = clip.scaleFor(pxPerMm, docW, docH)
             val w = max(1, (clip.width * s).roundToInt()); val h = max(1, (clip.height * s).roundToInt())
             // Salinan baru: gambar yang ditempatkan dilepas setelah dipasang, sedangkan tempelan bisa dipakai lagi.
             val bmp = Bitmap.createScaledBitmap(clip.image, w, h, true).let { if (it === clip.image) it.copy(Bitmap.Config.ARGB_8888, false) else it }
-            beginPlaceImage(bmp, fitExact = false, addLayerAbove = false, topLeft = clip.topLeft(w.toFloat(), h.toFloat(), cx, cy, docW, docH))
+            val corner = clip.topLeft(w.toFloat(), h.toFloat(), cx, cy, docW, docH)
+            if (linkedNames.isNotEmpty()) return placeObject(bmp, tr("Gambar"), linkedLayers().lastOrNull()?.id, corner)
+            beginPlaceImage(bmp, fitExact = false, addLayerAbove = false, topLeft = corner)
             return true
         }
-        fun usable(l: LayerInfo?) = l != null && l.visible && !l.locked && l.type != LayerType.ADJUST
-        val fallback = (linkedLayers().firstOrNull() ?: state.value.activeLayer)?.takeIf(::usable) ?: return false
+        fun usable(l: LayerInfo?) = l != null && l.visible && !l.locked && l.type != LayerType.ADJUST && l.type != LayerType.OBJECT
         val placed = clip.place(pxPerMm, docW, docH, cx, cy)
-        val byLayer = LinkedHashMap<String, List<VectorStroke>>()
-        for ((name, list) in placed.strokes) {
-            val target = state.value.layers.firstOrNull { it.name == name && usable(it) } ?: fallback
-            byLayer[target.id] = byLayer[target.id].orEmpty() + list
+        // Salinan foto dan teks adalah benda baru, tidak terkunci.
+        val groups = HashMap<Long, Long>().apply { put(0L, 0L) }
+        val things = placed.strokes.values.flatten().filter { it.obj != null }
+            .associateWith { it.copy(seed = newSeed(), obj = it.obj!!.copy(locked = false, group = groups.getOrPut(it.obj.group) { newSeed() })) }
+        if (linkedNames.isEmpty() && things.size == placed.strokes.values.sumOf { it.size }) {
+            things.values.forEach { post(Command.ObjectsAdd(listOf(it), null, if (it.obj?.text != null) tr("Teks") else tr("Gambar"))) }
+            return true
         }
-        if (selection != null) setSelection(null)
+        val fallback = (linkedLayers().firstOrNull { it.type != LayerType.OBJECT } ?: state.value.activeLayer)?.takeIf(::usable) ?: return false
+        val byLayer = LinkedHashMap<String, List<VectorStroke>>()
+        for ((name, list) in placed.strokes) for ((isThing, part) in list.groupBy { it.obj != null }) {
+            val id = if (isThing && linkedNames.isNotEmpty()) (ObjectLayer.entries.firstOrNull { it.label == name } ?: ObjectLayer.BACK).id
+            else (state.value.layers.firstOrNull { it.name == name && usable(it) } ?: fallback).id
+            byLayer[id] = byLayer[id].orEmpty() + part.map { things[it] ?: it }
+        }
+        if (selection != null || held != null) setSelection(null)
+        if (linkedNames.isNotEmpty()) {
+            post(Command.PasteBegin(byLayer, placed.bounds))
+            post(Command.TransformCommit(pick = true, changes = listener.inkChanges(), moved = ::logMoved))
+            val only = byLayer.values.flatten()
+            val q = only.singleOrNull()?.takeIf { it.obj != null }?.quad ?: framed(placed.bounds)
+            follow(q, q)
+            hold(Held(q, q, shape = byLayer.entries.singleOrNull()?.let { (id, l) -> l.singleOrNull()?.takeIf { it.obj?.shape != null }?.let { id to it } }))
+            listener.onPicked(if (only.all { it.obj != null }) PickKind.OBJECT else PickKind.INK)
+            return true
+        }
         tBounds = placed.bounds
         tMatrix.reset()
         transformDistort = false
@@ -699,43 +1457,336 @@ class PaintEngine(
     }
 
     fun commitTransform() {
-        // Tulisan yang pindah masuk log goresan di posisi barunya, supaya tetap bisa dicari dan diubah ke teks.
-        if (transforming || liquifying) post(Command.TransformCommit { moved ->
-            main.post { moved.forEach { (id, s) -> strokeLog.add(Stroke(id, s.brush, StampList(1), s.points, s.erase, s.seed)) } }
-        })
+        if (carrying) { grip = FrameMath.NONE; if (mode == Mode.DRAG) mode = Mode.BLOCKED; return settle() }
+        if (transforming || liquifying) post(Command.TransformCommit(changes = listener.inkChanges(), moved = ::logMoved))
         transforming = false; liquifying = false
         liqMesh = null
-        tempLines = FloatArray(0); tempHandles = FloatArray(0)
         if (selection != null) setSelection(null)
-        updateGuides()
+        showFrame()
     }
 
     fun cancelTransform() {
+        if (bent != null) { bent = null; ports = null; ties = emptyList(); post(Command.Sketch(emptyList())) }
         if (transforming || liquifying) post(Command.TransformCancel)
-        transforming = false; liquifying = false
+        transforming = false; liquifying = false; carrying = false; aligner = null
         liqMesh = null
-        tempLines = FloatArray(0); tempHandles = FloatArray(0)
-        updateGuides()
+        showFrame()
+    }
+
+    /** Tulisan yang pindah masuk log goresan di posisi barunya, supaya tetap bisa dicari dan diubah ke teks. */
+    private fun logMoved(moved: List<Pair<String, VectorStroke>>) {
+        main.post { moved.forEach { (id, s) -> strokeLog.add(Stroke(id, s.brush, StampList(1), s.points, s.erase, s.seed)) } }
+    }
+
+    // ---------------------------------------------------------------- yang terpilih di buku catatan
+
+    /** Angkat yang terpilih dari kertas supaya bisa digerakkan. */
+    private fun lift(h: Held, quad: FloatArray): Boolean {
+        val layers = if (h.layerId != null) listOfNotNull(pickedLayer) else linkedLayers()
+        val l = layers.firstOrNull() ?: return false
+        tBounds = FrameMath.boundsOf(quad)
+        tMatrix.reset()
+        transformDistort = false
+        transforming = true; carrying = true
+        post(Command.TransformBegin(l.id, tBounds, useSelection = h.layerId == null, alsoIds = layers.map { it.id }))
+        return true
+    }
+
+    /** Pen yang memegang bingkai sekarang di ([x], [y]). */
+    private fun carry(x: Float, y: Float) {
+        val h = held; val q = h?.quad
+        h?.shape?.let { return carryShape(it.first, it.second, x, y) }
+        if (!carrying && h != null && q != null) aligner = alignerOf(h, q)
+        if (h == null || q == null || (!carrying && !lift(h, q))) { grip = FrameMath.NONE; mode = Mode.BLOCKED; return }
+        tMatrix.set(pulled(q, grip, dragStart, x, y))
+        if (grip == FrameMath.INSIDE) {
+            val at = q.copyOf().also(tMatrix::mapPoints)
+            val back = FrameMath.keepInside(at, docW.toFloat(), docH.toFloat())
+            tMatrix.postTranslate(back[0], back[1])
+            if (back[0] != 0f || back[1] != 0f) aligner?.now = null
+            // Gambar digeser per piksel utuh supaya tidak makin buram setiap kali dipindah.
+            if (h.layerId != null) { val v = matrixValues(tMatrix); tMatrix.setTranslate(v[2].roundToInt().toFloat(), v[5].roundToInt().toFloat()) }
+        }
+        sendTransform()
+    }
+
+    // ---------------------------------------------------------------- perataan
+
+    /** Patokan untuk yang terpilih; null = diletakkan bebas, seperti tulisan tangan. */
+    private fun alignerOf(h: Held, q: FloatArray): Aligner? {
+        if (!alignThings) return null
+        if (h.layerId != null) return Aligner(FrameMath.boundsOf(q), thingsBut(emptySet()))
+        val p = picks.value
+        if (p.strokes > 0 || p.objects.isEmpty()) return null
+        val points = p.objects.flatMap { it.second.quad.asList() }.toFloatArray()
+        return Aligner(FrameMath.boundsOf(points), thingsBut(p.objects.mapTo(HashSet()) { it.second.seed }))
+    }
+
+    /** Kotak semua benda di halaman ini selain yang di [skip]; garis tidak dijadikan patokan. */
+    private fun thingsBut(skip: Set<Long>): List<FloatArray> = state.value.layers.filter { it.type == LayerType.OBJECT && it.visible }
+        .flatMap { inkOf(it.id) }.filter { it.obj != null && it.seed !in skip && it.obj.shape?.straight != true }.map { FrameMath.boundsOf(it.quad) }
+
+    /** Geseran [dx], [dy] yang dibulatkan ke patokan terdekat. */
+    private fun aligned(dx: Float, dy: Float): FloatArray {
+        val a = aligner ?: return floatArrayOf(dx, dy)
+        val b = a.box
+        val r = SnapLines.of(floatArrayOf(b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy), a.others, docW.toFloat(), docH.toFloat(), ALIGN_DP * density * docPerPx())
+        fun fresh(now: Float, old: Float?) = !now.isNaN() && now != old
+        if (fresh(r.atX, a.now?.atX) || fresh(r.atY, a.now?.atY)) listener.onAligned()
+        a.now = r
+        return floatArrayOf(dx + r.dx, dy + r.dy)
+    }
+
+    // ---------------------------------------------------------------- bentuk
+
+    /** Bentuk [s] sekarang mengikuti pen di ([x], [y]): dipindah, diputar, ditarik sisinya, atau ditarik ujung garisnya. */
+    private fun carryShape(layer: String, s: VectorStroke, x: Float, y: Float) {
+        val o = s.obj!!; val spec = o.shape!!; val q = s.quad
+        if (!carrying) {
+            carrying = true
+            ties = if (spec.kind.closed) tiesOf(s) else emptyList()
+            aligner = if (alignThings && !spec.straight) Aligner(FrameMath.boundsOf(q), thingsBut(setOf(s.seed))) else null
+            // Pegangan yang disentuh sedikit meleset tidak membuat sisinya melompat ke ujung pen.
+            val p = if (spec.straight) ShapeLines.ends(spec, q) else ShapeLines.handles(q)
+            val i = if (grip >= ShapeLines.LINE) grip - ShapeLines.LINE else if (grip >= ShapeLines.SIDES) grip - ShapeLines.SIDES + 4 else grip
+            grabX = if (i * 2 < p.size) dragStart[0] - p[i * 2] else 0f; grabY = if (i * 2 < p.size) dragStart[1] - p[i * 2 + 1] else 0f
+        }
+        ports = null
+        val next = when {
+            grip == FrameMath.INSIDE || grip == FrameMath.KNOB -> {
+                val m = pulled(q, grip, dragStart, x, y)
+                val at = q.copyOf().also(m::mapPoints)
+                val back = if (grip == FrameMath.INSIDE) FrameMath.keepInside(at, docW.toFloat(), docH.toFloat()) else floatArrayOf(0f, 0f)
+                if (back[0] != 0f || back[1] != 0f) aligner?.now = null
+                s.with(o, FloatArray(8) { at[it] + back[it % 2] })
+            }
+            spec.straight -> {
+                val e = ShapeLines.ends(spec, q)
+                when (grip - ShapeLines.LINE) {
+                    0 -> lineEnd(e[2], e[3], x - grabX, y - grabY, s.seed).let { ShapeLines.relined(s, it[0], it[1], e[2], e[3]) }
+                    1 -> lineEnd(e[0], e[1], x - grabX, y - grabY, s.seed).let { ShapeLines.relined(s, e[0], e[1], it[0], it[1]) }
+                    else -> ShapeLines.relined(s, e[0], e[1], e[2], e[3], ShapeLines.bendTo(e, x - grabX, y - grabY, ObjectCodec.MAX_BEND))
+                }
+            }
+            else -> {
+                val at = ShapeLines.stretched(q, grip, x - grabX, y - grabY, MIN_FRAME_DP * density * docPerPx() / 2)
+                val sx = ObjectMath.scaleX(q, o.width); val sy = ObjectMath.scaleY(q, o.height)
+                s.with(o.copy(width = ObjectMath.scaleX(at, 1f) / sx, height = ObjectMath.scaleY(at, 1f) / sy), at)
+            }
+        }
+        sketch(layer to next)
+    }
+
+    /** Tampilkan [now] di layar bersama garis yang menempel padanya. */
+    private fun sketch(now: Pair<String, VectorStroke>) {
+        bent = now
+        post(Command.Sketch(listOf(now) + tied(now.second)))
+        showFrame()
+    }
+
+    private fun tied(s: VectorStroke): List<Pair<String, VectorStroke>> {
+        if (ties.isEmpty()) return emptyList()
+        val a = s.anchors()
+        return ties.map { t ->
+            val e = ShapeLines.ends(t.line.obj!!.shape!!, t.line.quad)
+            if (t.start >= 0) { e[0] = a[t.start * 2]; e[1] = a[t.start * 2 + 1] }
+            if (t.end >= 0) { e[2] = a[t.end * 2]; e[3] = a[t.end * 2 + 1] }
+            t.layer to ShapeLines.relined(t.line, e[0], e[1], e[2], e[3])
+        }
+    }
+
+    private fun shapesOnPage(test: (VectorStroke) -> Boolean): List<Pair<String, VectorStroke>> = state.value.layers
+        .filter { it.type == LayerType.OBJECT && it.visible }.flatMap { l -> inkOf(l.id).filter { it.obj?.shape != null && test(it) }.map { l.id to it } }
+
+    private fun tiesOf(s: VectorStroke): List<Tie> {
+        val a = s.anchors()
+        val near = max(2f, TIE_DP * density * docPerPx())
+        return shapesOnPage { it.obj!!.shape!!.straight && !it.obj.locked }.mapNotNull { (id, line) ->
+            val e = ShapeLines.ends(line.obj!!.shape!!, line.quad)
+            val from = FrameMath.nearest(e[0], e[1], a, near); val to = FrameMath.nearest(e[2], e[3], a, near)
+            if (from < 0 && to < 0) null else Tie(id, line, from, to)
+        }
+    }
+
+    /** Titik sambungan bentuk lain yang terdekat dari ([x], [y]); [ports] = semua titik bentuk itu, untuk ditampilkan. */
+    private fun portAt(x: Float, y: Float, skip: Long): FloatArray? {
+        val reach = PORT_REACH_DP * density * docPerPx()
+        var best: FloatArray? = null; var bestD = reach * 2.5f
+        for ((_, s) in shapesOnPage { it.seed != skip && it.obj!!.shape!!.kind.closed }) {
+            val b = s.box ?: continue
+            if (x < b[0] - bestD || x > b[2] + bestD || y < b[1] - bestD || y > b[3] + bestD) continue
+            val a = s.anchors()
+            val i = FrameMath.nearest(x, y, a, bestD)
+            if (i < 0) continue
+            bestD = hypot(a[i * 2] - x, a[i * 2 + 1] - y)
+            ports = a
+            best = floatArrayOf(a[i * 2], a[i * 2 + 1])
+        }
+        return best?.takeIf { bestD <= reach }
+    }
+
+    /** Ujung garis dari ([ax], [ay]) yang ditarik ke ([x], [y]): menempel ke bentuk lain, atau ke kelipatan 15 derajat. */
+    private fun lineEnd(ax: Float, ay: Float, x: Float, y: Float, skip: Long = 0L): FloatArray = portAt(x, y, skip) ?: snapped15(ax, ay, x, y)
+
+    private fun snapped15(ax: Float, ay: Float, x: Float, y: Float): FloatArray {
+        val ang = atan2(y - ay, x - ax)
+        val snap = Math.toRadians(Math.round(Math.toDegrees(ang.toDouble()) / 15.0) * 15.0).toFloat()
+        if (abs(snap - ang) >= 0.05f) return floatArrayOf(x, y)
+        val len = hypot(x - ax, y - ay)
+        return floatArrayOf(ax + cos(snap) * len, ay + sin(snap) * len)
+    }
+
+    /** Bentuk baru dari tarikan pen sejauh ini. */
+    private fun drawnShape(style: ShapeSpec, x: Float, y: Float): VectorStroke {
+        ports = null
+        val ax = dragStart[0]; val ay = dragStart[1]
+        val quad: FloatArray; val w: Float; val h: Float
+        if (style.straight) {
+            val e = lineEnd(ax, ay, x, y)
+            w = max(1f, hypot(e[0] - ax, e[1] - ay)); h = 1f
+            quad = ShapeLines.lineQuad(ax, ay, e[0], e[1])
+        } else {
+            var dx = x - ax; var dy = y - ay
+            val side = max(abs(dx), abs(dy))
+            // Hampir persegi atau lingkaran: dibuat pas.
+            if (abs(abs(dx) - abs(dy)) < side * SQUARE_SNAP) { dx = if (dx < 0) -side else side; dy = if (dy < 0) -side else side }
+            w = max(1f, abs(dx)); h = max(1f, abs(dy))
+            quad = ObjectMath.upright(min(ax, ax + dx), min(ay, ay + dy), w, h)
+        }
+        return VectorStroke(ObjectCodec.holder, ObjectMath.points(quad), strokeSeed, obj = PageObject(w, h, shape = style))
+    }
+
+    /** Pegangan [s] selain sudut dan tombol putarnya; yang terlalu rapat disembunyikan (NaN). */
+    private fun dotsOf(s: VectorStroke): FloatArray {
+        val spec = s.obj!!.shape!!; val q = s.quad
+        val room = SIDE_ROOM_DP * density * docPerPx()
+        if (spec.straight) return ShapeLines.ends(spec, q).also {
+            val len = max(1f, hypot(it[2] - it[0], it[3] - it[1]))
+            // Sedikit di luar ujungnya, supaya panahnya tidak tertutup.
+            val out = END_GAP_DP * density * docPerPx() / len
+            val dx = (it[2] - it[0]) * out; val dy = (it[3] - it[1]) * out
+            it[0] -= dx; it[1] -= dy; it[2] += dx; it[3] += dy
+            if (len < room) { it[4] = Float.NaN; it[5] = Float.NaN }
+        }
+        val sides = ShapeLines.handles(q).copyOfRange(8, 16)
+        val wide = ObjectMath.scaleX(q, 1f) >= room; val tall = ObjectMath.scaleY(q, 1f) >= room
+        return FloatArray(8) { if (if (it / 2 % 2 == 0) wide else tall) sides[it] else Float.NaN }
+    }
+
+    /** Bagian [s] yang dipegang di ([x], [y]). [drawing] = alat Bentuk: di dalam bentuk berarti menggambar yang baru, bukan memindahkan. */
+    private fun shapeGrip(s: VectorStroke, x: Float, y: Float, drawing: Boolean): Int {
+        val reach = GRIP_DP * density * docPerPx()
+        val straight = s.obj!!.shape!!.straight
+        val dot = FrameMath.nearest(x, y, dotsOf(s), reach)
+        if (straight) return if (dot >= 0) ShapeLines.LINE + dot else if (s.onShape(x, y, reach / 2)) FrameMath.INSIDE else FrameMath.NONE
+        val g = FrameMath.grip(x, y, s.quad, renderer.frame?.knob, reach)
+        if (g in 0..FrameMath.KNOB) return g
+        if (dot >= 0) return ShapeLines.SIDES + dot
+        return if (!drawing) g else if (s.onShape(x, y, reach / 2, inside = false)) FrameMath.INSIDE else FrameMath.NONE
+    }
+
+    /** Tarikan selesai: bentuknya terpasang di kertas dan tetap terpilih. */
+    private fun settleShape(now: Pair<String, VectorStroke>) {
+        val q = now.second.quad
+        post(Command.SketchCommit(listOf(now) + tied(now.second)))
+        bent = null; ports = null; ties = emptyList()
+        follow(q, q)
+        hold(Held(q, q, shape = now))
+    }
+
+    /** Perubahan yang diminta bila bagian [part] dari bingkai [q] ditarik dari [from] ke ([x], [y]). */
+    private fun pulled(q: FloatArray, part: Int, from: FloatArray, x: Float, y: Float) = android.graphics.Matrix().apply {
+        when (part) {
+            FrameMath.INSIDE -> aligned(x - from[0], y - from[1]).let { setTranslate(it[0], it[1]) }
+            FrameMath.KNOB -> FrameMath.center(q).let { c -> setRotate(FrameMath.turn(q, from[0], from[1], x, y), c[0], c[1]) }
+            else -> {
+                val o = (part + 2) % 4
+                val s = FrameMath.scale(q, part, from[0], from[1], x, y, MIN_FRAME_DP * density * docPerPx(), 4f * max(docW, docH))
+                setScale(s, s, q[o * 2], q[o * 2 + 1])
+            }
+        }
+    }
+
+    /** Pen diangkat: yang dipindah langsung terpasang dan tetap terpilih. */
+    private fun settle() {
+        aligner = null
+        bent?.let { carrying = false; return settleShape(it) }
+        carrying = false; transforming = false
+        val h = held; val q = h?.quad
+        if (h == null || q == null || tMatrix.isIdentity) { post(Command.TransformCancel); return showFrame() }
+        val m = android.graphics.Matrix(tMatrix)
+        post(Command.TransformCommit(pick = h.layerId == null, changes = listener.inkChanges(), moved = ::logMoved))
+        val area = h.area.copyOf().also(m::mapPoints); val quad = q.copyOf().also(m::mapPoints)
+        if (h.layerId == null) follow(area, quad)
+        hold(Held(area, quad, h.layerId))
+    }
+
+    /** Bingkai di atas kanvas mengikuti keadaan sekarang; tombol putarnya selalu dicarikan tempat yang terlihat. */
+    private fun showFrame() {
+        val h = held
+        val guides = aligner?.now?.lines
+        renderer.frame = dragOutline?.let { SelectionFrame(it, closed = false) } ?: when {
+            placing -> currentCorners().let { SelectionFrame(NO_POINTS, true, it, knobOf(it)) }
+            transforming && !carrying -> currentCorners().let { SelectionFrame(NO_POINTS, true, it, if (transformDistort) null else knobOf(it)) }
+            bent != null || h?.shape != null -> {
+                val s = (bent ?: h!!.shape!!).second; val spec = s.obj!!.shape!!; val locked = h?.locked == true
+                if (spec.straight) SelectionFrame(if (locked) s.shapeLines()[0] else NO_POINTS, false, handles = !locked, dots = if (bent != null && !carrying) null else dotsOf(s), ports = ports)
+                else if (bent != null && !carrying) null
+                else SelectionFrame(NO_POINTS, true, s.quad, if (locked) null else knobOf(s.quad), !locked, dotsOf(s), bare = !locked && (spec.kind == ShapeKind.RECT || spec.kind == ShapeKind.TABLE), guides = guides)
+            }
+            h == null -> null
+            h.quad == null -> SelectionFrame(h.area, closed = true)
+            else -> {
+                val q = if (carrying) h.quad.copyOf().also(tMatrix::mapPoints) else h.quad
+                SelectionFrame(h.area, true, q, if (h.locked) null else knobOf(q), handles = !h.locked, guides = guides)
+            }
+        }
+        requestRedraw()
+    }
+
+    private fun knobOf(q: FloatArray): FloatArray {
+        val arm = KNOB_DP * density * docPerPx()
+        // Selama diputar, tombolnya tidak boleh berpindah sisi di bawah pen.
+        if (grip != FrameMath.KNOB && dragHandle != FrameMath.KNOB) {
+            knobBelow = !knobShown(FrameMath.knob(q, arm, below = false)) && knobShown(FrameMath.knob(q, arm, below = true))
+        }
+        return FrameMath.knob(q, arm, knobBelow)
+    }
+
+    private fun knobShown(k: FloatArray): Boolean {
+        val p = floatArrayOf(k[2], k[3]).also(viewMatrix::mapPoints)
+        val a = area(); val m = 14f * density
+        return p[0] in a.l + m..a.r - m && p[1] in a.t + m..a.b - m
+    }
+
+    private fun gripAt(x: Float, y: Float, drawing: Boolean = false): Int {
+        val h = held
+        if (h?.quad == null || h.locked || (selectMode != SelectMode.NEW && !drawing)) return FrameMath.NONE
+        h.shape?.let { return shapeGrip(it.second, x, y, drawing) }
+        if (drawing) return FrameMath.NONE
+        return FrameMath.grip(x, y, h.quad, renderer.frame?.knob, GRIP_DP * density * docPerPx())
     }
 
     val isTransforming get() = transforming || liquifying
 
+    /** Yang sedang digeser: foto yang baru disisipkan, atau isi kotak Pindahkan. */
+    private val moving get() = if (placing) placeMatrix else tMatrix
+
     private fun boundsCorners(m: android.graphics.Matrix): FloatArray {
-        val b = tBounds
+        val b = if (placing) floatArrayOf(0f, 0f, placeSize[0], placeSize[1]) else tBounds
         val c = floatArrayOf(b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3])
         m.mapPoints(c)
         return c
     }
 
-    private fun currentCorners() = if (transformDistort) tCorners else boundsCorners(tMatrix)
+    private fun currentCorners() = if (transformDistort && !placing) tCorners else boundsCorners(moving)
 
     private fun sendTransform() {
+        if (placing) { post(Command.PlaceUpdate(matrixValues(placeMatrix), placeOpacity)); return showFrame() }
         if (!transforming) return
         val c = currentCorners()
         post(Command.TransformUpdate(Mesh.fromCorners(tBounds, c, if (transformDistort) 16 else 1)))
-        tempLines = floatArrayOf(c[0], c[1], c[2], c[3], c[2], c[3], c[4], c[5], c[4], c[5], c[6], c[7], c[6], c[7], c[0], c[1])
-        tempHandles = c
-        updateGuides()
+        showFrame()
     }
 
     // ================================================================ input
@@ -745,6 +1796,347 @@ class PaintEngine(
      * (dipakai untuk memutar rekaman dari tulisan). Dua jari tetap menggeser/zoom canvas.
      */
     var tapHandler: ((Float, Float) -> Unit)? = null
+    /** Alat Teks: ketukan di titik dokumen ini. Selain ketukan, sentuhannya menggeser dan memperbesar halaman. */
+    var textTap: ((Float, Float) -> Unit)? = null
+    /** Halaman bergeser, diperbesar, atau diputar di layar; lihat [viewTransform]. */
+    private val viewWatchers = LinkedHashSet<() -> Unit>()
+    /** [watcher] dipanggil di thread utama tiap halaman digeser atau diperbesar; hasilnya menghentikannya. */
+    fun watchView(watcher: () -> Unit): () -> Unit { viewWatchers.add(watcher); return { viewWatchers.remove(watcher) } }
+    fun viewTransform() = android.graphics.Matrix(viewMatrix)
+
+    /** Letak halaman sebelum diangkat [raise], dan letak yang dituju angkatan terakhir. */
+    private var raisedFrom: FloatArray? = null
+    private var raisedTo: FloatArray? = null
+    private var raising: ValueAnimator? = null
+    /** Halaman masih di tempat yang dituju [raise] terakhir, atau sedang ke sana: belum digeser sendiri oleh pengguna. */
+    private fun untouched() = raising.let { it != null && it === gliding && it.isRunning } ||
+        raisedTo?.let { to -> matrixValues(viewMatrix).let { at -> at.indices.all { kotlin.math.abs(at[it] - to[it]) < 0.5f } } } == true
+
+    /** Angkat halaman [dy] piksel supaya yang sedang diketik tidak tertutup papan ketik; [lower] mengembalikannya. */
+    fun raise(dy: Float) {
+        val at = matrixValues(viewMatrix)
+        if (raisedFrom == null || !untouched()) raisedFrom = at
+        glideView(at.copyOf().also { it[5] += dy })
+    }
+
+    fun lower() {
+        val home = raisedFrom ?: return
+        if (untouched()) glideView(home)
+        raisedFrom = null; raisedTo = null
+    }
+
+    private fun glideView(to: FloatArray) {
+        gliding?.cancel()
+        raisedTo = to
+        val at = matrixValues(viewMatrix)
+        gliding = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = if (ValueAnimator.areAnimatorsEnabled()) SHIFT_MS else 0L
+            addUpdateListener { val f = it.animatedValue as Float; viewMatrix.setValues(FloatArray(9) { i -> at[i] + (to[i] - at[i]) * f }); publishView() }
+            raising = this
+            start()
+        }
+    }
+
+    // ================================================================ gulir antarhalaman
+
+    /** Susunan halaman buku. Kanvas lukis selalu [PageFlow.SINGLE]. */
+    var pageFlow = PageFlow.SINGLE
+        set(v) {
+            if (field == v) return
+            field = v
+            // Susunan lama tidak berlaku lagi; yang baru menyusul lewat [setStrip].
+            around.use(null)
+            if (docW > 0 && zoomRect == null) fitPage()
+        }
+    private val around = StripView(if (totalMemBytes < SMALL_MEMORY) SMALL_SIDE_PX else Int.MAX_VALUE, ::post)
+    /** Ruang (px layar) setelah halaman terakhir, untuk tombol tambah halaman. */
+    var tail = 0f
+    /** Halaman tidak berganti sendiri setelah digulir, misalnya selama mengetik. */
+    var stayPut = false
+    private var epoch = 0
+    private var viewGl = FloatArray(16).also { android.opengl.Matrix.setIdentityM(it, 0) }
+    /** Zoom diatur sendiri (dicubit), jadi tidak ikut dipaskan lagi. */
+    private var byHand = false
+    private var gestureUnit = -1
+    /** Seberapa jauh halaman terakhir ditarik melewati ujungnya; 1 = dilepas sekarang berarti menambah halaman. */
+    var pulled = 0f
+        private set
+    /** Sentuhan ini mulai saat ujung buku sudah terlihat. */
+    private var fromEnd = false
+    private var speed: VelocityTracker? = null
+    /** Halaman yang sedang diminta lewat [Listener.onPageTurn]. */
+    private var turning: String? = null
+    /** [turning] terbuka di tempatnya terlihat sekarang, bukan dari awal. */
+    private var turned = false
+    private val waiting = ArrayList<MotionEvent>()
+    private var replaying = false
+    private var afterOpen: (() -> Unit)? = null
+    private val giveUp = Runnable { stay() }
+    private var announced = -1
+    private val roller = OverScroller(view.context)
+    private var rolling = false
+    private var rollX = 0
+    private var rollY = 0
+    /** Sentuhan ini menghentikan guliran yang sedang berjalan. */
+    private var halted = false
+
+    /** Sumber gambar halaman lain: diminta dengan id halaman dan lebar px (0 = yang tercepat saja), dijawab lewat [putPageImage]. */
+    fun pageImages(source: ((id: String, width: Int) -> Unit)?) { around.source = source }
+    fun putPageImage(id: String, bitmap: Bitmap) { around.put(id, bitmap); if (strip() != null) settleSoon(turn = false) }
+    /** Isi halaman [id] berubah di penyimpanan. */
+    fun stalePage(id: String) { around.stale(id); if (strip() != null) settleSoon(turn = false) }
+
+    val openPage: String? get() = around.openId
+
+    fun setStrip(s: PageStrip?) {
+        val first = around.strip == null
+        around.use(s?.takeIf { it.flow == pageFlow })
+        if (docW == 0 || strip() == null) return
+        if (first && !moved()) fitPage() else { publishView(); settleSoon(turn = false) }
+    }
+
+    /** Susunan halaman yang sedang berlaku; null = hanya halaman ini (kanvas lukis, jendela zoom, tampilan dicerminkan). */
+    private fun strip(): PageStrip? {
+        if (pageFlow == PageFlow.SINGLE || zoomRect != null || around.open < 0) return null
+        val v = matrixValues(viewMatrix)
+        return if (v[0] > 0f && v[1] == 0f && v[3] == 0f) around.strip else null
+    }
+
+    private fun here(): Placement? = matrixValues(viewMatrix).let { Placement(it[0], it[2], it[5]) }
+
+    private fun rectAt(p: Placement, l: Float, t: Float, r: Float, b: Float) = floatArrayOf((l - p.x) / p.scale, (t - p.y) / p.scale, (r - p.x) / p.scale, (b - p.y) / p.scale)
+    /** Bagian dokumen di area kerja, dan di seluruh kanvas (di belakang bar melayang juga). */
+    private fun inView(p: Placement = here()!!) = area().let { rectAt(p, it.l, it.t, it.r, it.b) }
+    private fun screenRect() = rectAt(here()!!, 0f, 0f, view.width.toFloat(), view.height.toFloat())
+
+    /** Letak [p] setelah dirapikan: halaman di tengah, dan buku tidak lepas dari ujung layar. */
+    private fun tidy(p: Placement): Placement {
+        val s = around.strip
+        if (s == null || around.open < 0 || pageFlow == PageFlow.SINGLE) return p
+        val a = area(); val m = STRIP_EDGE_DP * density; val k = p.scale
+        val all = s.bounds(around.open)
+        val own = s.unitBox(s.center(inView(p), around.open), around.open)
+        return if (pageFlow.vertical) Placement(k, p.x + PageStrip.rest(own[0] * k + p.x, own[2] * k + p.x, a.l, a.r, m), p.y + PageStrip.rest(all[1] * k + p.y, all[3] * k + p.y + tail, a.t, a.b, m))
+        else {
+            // Di tepi buku, halaman pertama dan terakhir tetap bisa berada di tengah layar.
+            val first = s.unitBox(0, around.open); val last = s.unitBox(s.pages.lastIndex, around.open)
+            val sideL = ((a.w - (first[2] - first[0]) * k) / 2f).coerceAtLeast(m); val sideR = ((a.w - (last[2] - last[0]) * k) / 2f).coerceAtLeast(m)
+            val l = all[0] * k + p.x; val r = all[2] * k + p.x
+            val dx = if (l > a.l + sideL) a.l + sideL - l else if (r < a.r - sideR) a.r - sideR - r else 0f
+            Placement(k, p.x + dx, p.y + PageStrip.rest(own[1] * k + p.y, own[3] * k + p.y, a.t, a.b, m))
+        }
+    }
+
+    /** Letak halaman [i] dengan zoom [scale]; null = zoom awal untuk halaman itu. */
+    private fun spot(i: Int, scale: Float? = null): Placement? {
+        val s = around.strip ?: return null
+        val a = area()
+        if (!a.usable) return null
+        val b = if (pageFlow.vertical) s.box(i, around.open) else s.unitBox(i, around.open)
+        val w = b[2] - b[0]; val h = b[3] - b[1]
+        val k = scale ?: if (pageFlow.vertical) columnWidth(a) / w else PageFit.whole(w, h, a, 16f * density)?.scale ?: return null
+        val x = (a.l + a.r) / 2f - (b[0] + b[2]) / 2f * k
+        val y = if (h * k <= a.h - 2 * STRIP_EDGE_DP * density && !pageFlow.vertical) (a.t + a.b) / 2f - (b[1] + b[3]) / 2f * k else a.t + STRIP_EDGE_DP * density - b[1] * k
+        return tidy(Placement(k, x, y))
+    }
+
+    /** Meluncur ke halaman [i] bila letaknya dekat, lalu membukanya. False = pemanggil membukanya sendiri. */
+    fun glideTo(i: Int): Boolean {
+        val s = strip() ?: return false
+        if (i !in s.pages.indices || i == around.open || abs(i - around.open) > 2 || turning != null || mode != Mode.IDLE || held != null || isTransforming) return false
+        place(spot(i, if (byHand) currentScale() else null), smooth = true, fitted = !byHand) { turnTo(i) }
+        return true
+    }
+
+    private fun dragStrip(dx: Float, dy: Float, factor: Float) {
+        if (factor != 1f) {
+            byHand = true
+            val s = currentScale()
+            val f = (s * factor).coerceIn((whole()?.scale ?: MIN_SCALE) * 0.5f, MAX_SCALE) / s
+            viewMatrix.postScale(f, f, gx, gy)
+        }
+        val p = here()!!
+        val t = tidy(p)
+        // Melewati ujung buku terasa berat, supaya jelas halamannya sudah habis.
+        fun drag(d: Float, back: Float) = when {
+            back == 0f -> d
+            d * back < 0f || abs(d) * RUBBER <= abs(back) -> d * RUBBER
+            // Kembali melewati ujungnya: sisanya mengikuti jari lagi.
+            else -> back + d - back / RUBBER
+        }
+        val moved = if (pageFlow.vertical) Placement(p.scale, p.x + dx, p.y + drag(dy, t.y - p.y)) else Placement(p.scale, p.x + drag(dx, t.x - p.x), p.y + dy)
+        val neat = tidy(moved)
+        val to = if (pageFlow.vertical) moved.copy(x = neat.x) else moved.copy(y = neat.y)
+        val past = if (pageFlow.vertical) neat.y - to.y else neat.x - to.x
+        pulled = if (tail > 0f && fromEnd) (past / (PULL_DP * density)).coerceIn(0f, 1f) else 0f
+        viewMatrix.setValues(floatArrayOf(to.scale, 0f, to.x, 0f, to.scale, to.y, 0f, 0f, 1f))
+        publishView()
+    }
+
+    /** Jari diangkat setelah menggulir dengan kecepatan [vx],[vy] px per detik. */
+    private fun release(vx: Float, vy: Float) {
+        val s = strip() ?: return
+        val p = here()!!; val t = tidy(p)
+        val over = if (pageFlow.vertical) t.y - p.y else t.x - p.x
+        val ready = pulled >= 1f
+        pulled = 0f
+        // Ditarik lalu dilepas pelan, bukan ikut terdorong saat menggulir cepat sampai ujung buku.
+        if (ready && abs(if (pageFlow.vertical) vy else vx) < PULL_MAX_SPEED_DP * density) listener.onPulledPastEnd()
+        val a = area()
+        val now = s.unitBox(s.center(inView(), around.open), around.open)
+        val paged = !pageFlow.vertical && (now[2] - now[0]) * p.scale <= a.w && (now[3] - now[1]) * p.scale <= a.h
+        if (paged) {
+            val unit = s.unit(s.center(inView(), around.open))
+            val go = when {
+                gestureUnit < 0 || abs(vx) < SWIPE_DP * density -> unit.first
+                vx < 0 -> min(s.unit(gestureUnit).last + 1, s.pages.lastIndex)
+                else -> max(gestureUnit - 1, 0)
+            }
+            place(spot(go, p.scale), smooth = true, fitted = false)
+            return
+        }
+        if (abs(over) > 0.5f || t.x != p.x && t.y != p.y) { place(t, smooth = true, fitted = false); return }
+        if (hypot(vx, vy) < MIN_FLING_DP * density) { settleSoon(); return }
+        roller.fling(0, 0, vx.toInt(), vy.toInt(), -FAR, FAR, -FAR, FAR)
+        rollX = 0; rollY = 0; rolling = true
+        view.postOnAnimation(roll)
+    }
+
+    private val roll = object : Runnable {
+        override fun run() {
+            if (!rolling) return
+            if (strip() == null || !roller.computeScrollOffset()) { rolling = false; settleSoon(); return }
+            val dx = roller.currX - rollX; val dy = roller.currY - rollY
+            rollX = roller.currX; rollY = roller.currY
+            val p = here()!!
+            val to = Placement(p.scale, p.x + dx, p.y + dy)
+            val t = tidy(to)
+            viewMatrix.setValues(floatArrayOf(t.scale, 0f, t.x, 0f, t.scale, t.y, 0f, 0f, 1f))
+            if (if (pageFlow.vertical) t.y != to.y else t.x != to.x) { rolling = false; roller.forceFinished(true); publishView(); settleSoon(); return }
+            publishView()
+            view.postOnAnimation(this)
+        }
+    }
+
+    /** Hentikan luncuran dan guliran di tempatnya. True = memang ada yang sedang bergerak. */
+    private fun halt(): Boolean {
+        val moving = rolling || gliding?.isRunning == true && strip() != null
+        if (rolling) { rolling = false; roller.forceFinished(true) }
+        gliding?.cancel()
+        gliding = null
+        main.removeCallbacks(settle)
+        return moving
+    }
+
+    /** Halaman ini akan ditinggalkan: goresan baru ditahan sampai halaman tujuannya terbuka, lihat [stay]. */
+    fun leaving(id: String) { turning = turning ?: id; main.removeCallbacks(giveUp); main.postDelayed(giveUp, TURN_MS) }
+
+    private var mayTurn = false
+    private val settle = Runnable { settled() }
+    /** Setelah halaman diam: siapkan gambar tajam di sekitarnya, dan [turn] = buka halaman yang sekarang di tengah layar. */
+    private fun settleSoon(turn: Boolean = true) {
+        if (turn) mayTurn = true
+        main.removeCallbacks(settle)
+        main.postDelayed(settle, SETTLE_MS)
+    }
+
+    private fun settled() {
+        val s = strip()
+        if (s == null || rolling || gliding?.isRunning == true || mode == Mode.GESTURE) return
+        val turn = mayTurn
+        mayTurn = false
+        announce(-1)
+        around.ask(screenRect(), currentScale(), calm = true)
+        if (!turn || stayPut || held != null || transforming || placing || mode != Mode.IDLE || turning != null) return
+        val c = s.center(inView(), around.open)
+        if (c != around.open) turnTo(c)
+    }
+
+    private fun announce(i: Int) { if (i != announced) { announced = i; listener.onPageSeen(i) } }
+
+    private fun turnTo(i: Int) {
+        val id = around.strip?.pages?.getOrNull(i)?.id ?: return
+        if (turning == id || i == around.open) return
+        turning = id; turned = true
+        main.removeCallbacks(giveUp)
+        main.postDelayed(giveUp, TURN_MS)
+        listener.onPageTurn(id)
+    }
+
+    /** Buka halaman lain yang disentuh di titik layar ini. False = itu halaman terbuka, atau bukan halaman. */
+    private fun turnUnder(x: Float, y: Float): Boolean {
+        val i = pageUnder(x, y)
+        if (i < 0 || i == around.open) return false
+        turnTo(i)
+        return true
+    }
+
+    private fun pageUnder(x: Float, y: Float): Int {
+        val s = strip() ?: return -1
+        val d = toDoc(x, y)
+        return s.at(d[0], d[1], around.open)
+    }
+
+    /** Pena mendarat di halaman yang belum terbuka: goresannya ditahan dulu. */
+    private fun waits(e: MotionEvent, idx: Int): Boolean {
+        if (replaying || tool == Tool.LASER || strip() == null && turning == null) return false
+        val i = pageUnder(e.getX(idx), e.getY(idx))
+        if (turning == null && waiting.isEmpty()) { if (i < 0 || i == around.open) return false; turnTo(i) }
+        return true
+    }
+
+    /** Dipanggil setelah halaman baru terbuka dan layernya dipilih: goresan yang ditahan ditulis sekarang. */
+    fun pageReady() = post(Command.Mark { main.post(::catchUp) })
+
+    private fun catchUp() {
+        if (turning != null) return
+        afterOpen?.let { afterOpen = null; it() }
+        if (waiting.isEmpty()) { settleSoon(turn = false); return }
+        val queue = waiting.toList()
+        waiting.clear()
+        if (mode == Mode.WAIT) mode = Mode.IDLE
+        for ((n, e) in queue.withIndex()) {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                val i = pageUnder(e.getX(e.actionIndex), e.getY(e.actionIndex))
+                if (i >= 0 && i != around.open) {
+                    // Goresan berikutnya untuk halaman lain lagi.
+                    val rest = queue.subList(n, queue.size)
+                    waiting.addAll(rest)
+                    if (rest.none { it.actionMasked == MotionEvent.ACTION_UP || it.actionMasked == MotionEvent.ACTION_CANCEL }) mode = Mode.WAIT
+                    turnTo(i)
+                    return
+                }
+            }
+            replaying = true
+            try { onTouchEvent(e) } finally { replaying = false; e.recycle() }
+        }
+    }
+
+    private fun dropLastWaiting() {
+        val from = waiting.indexOfLast { it.actionMasked == MotionEvent.ACTION_DOWN || it.actionMasked == MotionEvent.ACTION_POINTER_DOWN }
+        if (from >= 0) while (waiting.size > from) waiting.removeAt(waiting.lastIndex).recycle()
+    }
+
+    /** Halaman yang diminta tidak jadi dibuka (gagal menyimpan atau memuat). */
+    fun stay() {
+        turning = null
+        main.removeCallbacks(giveUp)
+        afterOpen = null
+        waiting.forEach { it.recycle() }
+        waiting.clear()
+        if (mode == Mode.WAIT) mode = Mode.BLOCKED
+    }
+
+    /** Titik layar di bawah (atau di samping) halaman terakhir, tempat tombol tambah halaman; null = tidak terlihat. */
+    fun stripEnd(): FloatArray? {
+        val s = strip() ?: return null
+        val p = here()!!
+        val b = s.box(s.pages.lastIndex, around.open)
+        val x = if (pageFlow.vertical) (b[0] + b[2]) / 2f * p.scale + p.x else b[2] * p.scale + p.x + tail / 2f
+        val y = if (pageFlow.vertical) b[3] * p.scale + p.y + tail / 2f else (b[1] + b[3]) / 2f * p.scale + p.y
+        return if (x < 0f || y < 0f || x > view.width || y > view.height) null else floatArrayOf(x, y)
+    }
+
     private var tapX = 0f
     private var tapY = 0f
     private var tapValid = false
@@ -754,53 +2146,99 @@ class PaintEngine(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { tapX = e.x; tapY = e.y; tapValid = true }
             MotionEvent.ACTION_MOVE -> if (hypot(e.x - tapX, e.y - tapY) > 24f * view.resources.displayMetrics.density) tapValid = false
-            MotionEvent.ACTION_UP -> if (tapValid) { val d = toDoc(e.x, e.y); h(d[0], d[1]) }
+            MotionEvent.ACTION_UP -> if (tapValid) {
+                val x = e.x; val y = e.y
+                if (turnUnder(x, y)) afterOpen = { tapHandler?.let { go -> toDoc(x, y).let { d -> go(d[0], d[1]) } } }
+                else toDoc(x, y).let { d -> h(d[0], d[1]) }
+            }
         }
     }
 
-    /** NT-10: jendela zoom. Selama diisi, area ini selalu dipertahankan memenuhi canvas (juga saat ukuran berubah). */
+    /** Zoom tulis: selama diisi, bagian halaman [kiri, atas, kanan, bawah] ini selalu memenuhi bidang kerja. */
     var zoomRect: FloatArray? = null
         set(v) {
+            val was = field
             field = v
-            if (v != null) showDocRect(v[0], v[1], v[2], v[3]) else fitPage()
+            if (v != null) { showDocRect(v); return }
+            if (was == null || pageFlow != PageFlow.DOWN) { fitPage(); return }
+            byHand = false
+            // Bidang kerjanya baru kembali luas sesaat setelah ini, jadi barisnya diletakkan lagi di sana.
+            writtenRow = (was[1] + was[3]) / 2f
+            view.postDelayed({ writtenRow = null }, 400)
+            showWrittenRow()
         }
 
-    /** Tampilkan area dokumen [l, t, r, b] memenuhi layar (jendela zoom catatan). */
-    fun showDocRect(l: Float, t: Float, r: Float, b: Float) {
-        val vw = view.width.toFloat(); val vh = view.height.toFloat()
-        if (vw <= 0f || vh <= 0f || r <= l || b <= t) return
-        val s = min(vw / (r - l), vh / (b - t))
-        viewMatrix.reset()
+    private var writtenRow: Float? = null
+
+    /** Halaman kembali ke ukuran biasa dengan baris yang tadi ditulis di sepertiga atas layar. False = tidak ada baris itu. */
+    private fun showWrittenRow(): Boolean {
+        val usual = writtenRow?.let { column(0f) } ?: return false
+        val top = writtenRow!! - area().h / usual.scale / 3f
+        place(tidy(if (top <= 0f) usual else column(top) ?: usual), smooth = false, fitted = false)
+        return true
+    }
+
+    /** Halaman yang tampil di atas bidang zoom tulis. */
+    var lens: Lens? = null
+        set(v) { field = v; if (state.value.ready) publishView() }
+
+    /** Bagian halaman terbuka yang sedang terlihat di bidang kerja; null saat tampilannya diputar atau dicerminkan. */
+    fun visiblePage(): FloatArray? = matrixValues(viewMatrix).let { v -> if (docW > 0 && v[0] > 0f && v[1] == 0f && v[3] == 0f) inView() else null }
+
+    /** Pena sedang menggores. */
+    val penDown get() = mode == Mode.DRAW
+
+    /** Bagian halaman terbuka yang terlihat ([seen]) dan yang sebaiknya digambar ulang ([box]), dalam piksel halaman, pada [scale]. */
+    class PaperView(internal val epoch: Int, val seen: FloatArray, val box: FloatArray, val scale: Float, /** Ukuran [box] di layar (px). */ val width: Int, val height: Int)
+
+    /** Null kalau tidak ada bagian halaman yang terlihat. */
+    fun paperView(): PaperView? {
+        if (docW == 0 || !state.value.ready || view.width == 0) return null
+        // Selama zoom tulis, di luar bidang kerjanya ada halaman pengingat dan bilahnya.
+        val a = if (zoomRect != null) area() else PageFit.Area(0f, 0f, view.width.toFloat(), view.height.toFloat())
+        val c = floatArrayOf(a.l, a.t, a.r, a.t, a.r, a.b, a.l, a.b)
+        inverse.mapPoints(c)
+        val seen = floatArrayOf(
+            minOf(c[0], c[2], min(c[4], c[6])).coerceAtLeast(0f), minOf(c[1], c[3], min(c[5], c[7])).coerceAtLeast(0f),
+            maxOf(c[0], c[2], max(c[4], c[6])).coerceAtMost(docW.toFloat()), maxOf(c[1], c[3], max(c[5], c[7])).coerceAtMost(docH.toFloat()),
+        )
+        if (seen[2] - seen[0] < 1f || seen[3] - seen[1] < 1f) return null
+        val s = currentScale()
+        val box = SharpZoom.spread(seen, docW.toFloat(), docH.toFloat(), s, view.width * paperSpare * view.height, PAPER_MAX_SIDE)
+        val w = ((box[2] - box[0]) * s).roundToInt().coerceAtLeast(1); val h = ((box[3] - box[1]) * s).roundToInt().coerceAtLeast(1)
+        box[2] = box[0] + w / s; box[3] = box[1] + h / s
+        return PaperView(epoch, seen, box, s, w, h)
+    }
+
+    /**
+     * Pasang kertas yang digambar ulang untuk [at], dipakai mulai dari zoom [from]; [bitmap] null = kembali ke gambar biasa.
+     * [paper] = [DocState.paper] yang digambar; kalau kertasnya sudah diganti lagi, gambar ini diabaikan.
+     */
+    fun putPaper(at: PaperView, paper: Int, bitmap: Bitmap?, from: Float = 0f) = post(Command.SharpPaper(at.epoch, paper, at.box, at.scale, from, bitmap))
+
+    /** Bagian halaman [r] memenuhi bidang kerja. */
+    private fun showDocRect(r: FloatArray) {
+        val a = area()
+        val w = r[2] - r[0]; val h = r[3] - r[1]
+        if (!a.usable || w <= 0f || h <= 0f) return
+        val s = min(a.w / w, a.h / h)
         viewMatrix.setScale(s, s)
-        viewMatrix.postTranslate(-l * s + (vw - (r - l) * s) / 2f, -t * s + (vh - (b - t) * s) / 2f)
+        viewMatrix.postTranslate(a.l + (a.w - w * s) / 2f - r[0] * s, a.t + (a.h - h * s) / 2f - r[1] * s)
         publishView()
     }
 
     fun onTouchEvent(e: MotionEvent): Boolean {
         if (!state.value.ready) return true
         tapHandler?.let { h ->
-            if (mode == Mode.IDLE && e.pointerCount == 1 && !placing && !transforming) { handleTap(e, h); return true }
+            if (mode == Mode.IDLE && e.pointerCount == 1 && !placing && !isTransforming) { handleTap(e, h); return true }
         }
-        if (placing) return handlePlace(e, isImage = true)
-        if (transforming) return handleTransform(e)
+        if (placing || transforming && !carrying) return handleTransform(e)
         if (guideEdit && (symmetry != null || perspective != null)) return handleGuideEdit(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> onPointerDown(e)
-            MotionEvent.ACTION_MOVE -> when (mode) {
-                Mode.DRAW -> moveDraw(e)
-                Mode.DRAG -> moveDrag(e)
-                Mode.GESTURE -> moveGesture(e)
-                Mode.SAMPLE -> e.findPointerIndex(drawPointer).takeIf { it >= 0 }?.let { sampleAtView(e.getX(it), e.getY(it)) }
-                    ?: sampleAtView(e.getX(0), e.getY(0))
-                else -> Unit
-            }
+            MotionEvent.ACTION_MOVE -> onPointerMove(e)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> onPointerUp(e)
-            MotionEvent.ACTION_CANCEL -> {
-                if (mode == Mode.DRAW) cancelStroke()
-                if (mode == Mode.DRAG) cancelDrag()
-                endGesture(allowTap = false)
-                mode = Mode.IDLE
-            }
+            MotionEvent.ACTION_CANCEL -> onStreamCanceled(e)
         }
         return true
     }
@@ -808,49 +2246,84 @@ class PaintEngine(
     private fun isPen(tool: Int) = tool == MotionEvent.TOOL_TYPE_STYLUS ||
         tool == MotionEvent.TOOL_TYPE_ERASER || tool == MotionEvent.TOOL_TYPE_MOUSE
 
-    private fun canDraw(e: MotionEvent, idx: Int): Boolean {
-        val type = e.getToolType(idx)
-        if (tapHandler != null || readOnly) return false
-        return isPen(type) || (type == MotionEvent.TOOL_TYPE_FINGER && fingerDraws && e.pointerCount == 1)
+    private fun keyOf(e: MotionEvent, i: Int) = TouchArbiter.key(e.deviceId, e.getPointerId(i))
+
+    /** Pointer ini yang sedang menulis atau menyeret. */
+    private fun mine(e: MotionEvent, i: Int) = drawPointer != INVALID && e.deviceId == drawDevice && e.getPointerId(i) == drawPointer
+
+    private fun register(e: MotionEvent, i: Int): TouchArbiter.Role {
+        val type = e.getToolType(i)
+        if ((type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER) && !penSeen) { penSeen = true; listener.onPenUsed() }
+        return touches.down(keyOf(e, i), isPen(type), e.getX(i), e.getY(i), e.getTouchMajor(i) / touches.pxPerMm, e.eventTime)
     }
 
     private fun onPointerDown(e: MotionEvent) {
         val idx = e.actionIndex
-        val type = e.getToolType(idx)
-        when (mode) {
-            Mode.IDLE -> {
-                if (canDraw(e, idx)) {
-                    drawPointer = e.getPointerId(idx)
-                    drawToolType = type
-                    toolDown(e, idx)
-                } else if (type == MotionEvent.TOOL_TYPE_FINGER) {
-                    startGesture(e)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) touches.drop { TouchArbiter.deviceOf(it) == e.deviceId }
+        val stopped = halt()
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) halted = stopped
+        touches.navigateOnly = tapHandler != null || (readOnly && tool != Tool.LASER) || tool == Tool.HAND || tool == Tool.TEXT
+        // Ketukan undo yang menunggu: pen yang mendarat berarti itu telapak; jari lain berarti ketukan berikutnya.
+        settleTap(run = !isPen(e.getToolType(idx)))
+        // Sentuhan yang mulai saat alat lain memegang kendali (menaruh gambar, putar rekaman) belum dikenal.
+        for (i in 0 until e.pointerCount) if (i != idx && touches.contact(keyOf(e, i)) == null) register(e, i)
+        when (register(e, idx)) {
+            TouchArbiter.Role.DRAW -> {
+                when (mode) {
+                    Mode.DRAW -> cancelStroke()
+                    Mode.DRAG -> cancelDrag()
+                    Mode.GESTURE -> abortGesture(e.eventTime)
+                    else -> Unit
                 }
-            }
-            Mode.DRAW, Mode.DRAG -> {
-                // Jari kedua saat memakai jari: berubah jadi gestur canvas.
-                if (drawToolType == MotionEvent.TOOL_TYPE_FINGER && type == MotionEvent.TOOL_TYPE_FINGER) {
-                    if (mode == Mode.DRAW) cancelStroke() else cancelDrag()
-                    startGesture(e)
-                }
-                else if (drawToolType == MotionEvent.TOOL_TYPE_FINGER && isPen(type)) {
-                    // Telapak menyentuh lebih dulu daripada pen: coretannya dibatalkan, pen yang menang.
-                    if (mode == Mode.DRAW) cancelStroke() else cancelDrag()
-                    drawPointer = e.getPointerId(idx)
-                    drawToolType = type
-                    toolDown(e, idx)
-                }
-                // Saat pen aktif, sentuhan lain (telapak) diabaikan (IN-02).
-            }
-            Mode.GESTURE -> if (type == MotionEvent.TOOL_TYPE_FINGER) {
-                main.removeCallbacks(longPress)
-                resetGestureBaseline(e)
-            } else if (isPen(type)) {
-                // Pen datang saat jari menyentuh: pen yang menang.
-                endGesture(allowTap = false)
                 drawPointer = e.getPointerId(idx)
-                drawToolType = type
+                drawDevice = e.deviceId
+                drawToolType = e.getToolType(idx)
+                if (waits(e, idx)) {
+                    mode = Mode.WAIT
+                    waiting.add(MotionEvent.obtain(e))
+                    if (isPen(drawToolType) && drawToolType != MotionEvent.TOOL_TYPE_MOUSE) PenRouter.claim(view, this, e.deviceId, drawPointer)
+                    return
+                }
                 toolDown(e, idx)
+                if (!replaying && drawToolType != MotionEvent.TOOL_TYPE_FINGER && drawToolType != MotionEvent.TOOL_TYPE_MOUSE &&
+                    (mode == Mode.DRAW || mode == Mode.DRAG || mode == Mode.SAMPLE || mode == Mode.LASER)) PenRouter.claim(view, this, e.deviceId, drawPointer)
+            }
+            TouchArbiter.Role.NAVIGATE -> {
+                if (waiting.isNotEmpty() && !replaying || carriesByFinger(e, idx)) return
+                if (mode == Mode.DRAW) cancelStroke()
+                if (mode == Mode.DRAG) cancelDrag()
+                if (mode == Mode.GESTURE) { gestureContacts.add(touches.contact(keyOf(e, idx))!!); main.removeCallbacks(longPress); resetGestureBaseline(e) }
+                else startGesture(e)
+            }
+            TouchArbiter.Role.IGNORED -> Unit
+        }
+    }
+
+    /** Satu jari di atas bingkai yang terpilih menggesernya, bukan menggeser halaman. Jari kedua mengubahnya jadi cubitan biasa. */
+    private fun carriesByFinger(e: MotionEvent, idx: Int): Boolean {
+        val c = touches.contact(keyOf(e, idx)) ?: return false
+        if (c.pen || c.guarded || mode != Mode.IDLE || (tool != Tool.SELECT && tool != Tool.TRANSFORM) || touches.navigators.size != 1) return false
+        val d = toDoc(e.getX(idx), e.getY(idx))
+        if (gripAt(d[0], d[1]) == FrameMath.NONE) return false
+        drawPointer = e.getPointerId(idx)
+        drawDevice = e.deviceId
+        drawToolType = e.getToolType(idx)
+        tapX = e.getX(idx); tapY = e.getY(idx); tapAt = e.eventTime
+        startDrag(e, idx, tool)
+        return true
+    }
+
+    private fun onPointerMove(e: MotionEvent) {
+        for (i in 0 until e.pointerCount) touches.move(keyOf(e, i), e.getX(i), e.getY(i), e.eventTime)
+        when (mode) {
+            Mode.DRAW -> if (e.deviceId == drawDevice) moveDraw(e)
+            Mode.DRAG -> if (e.deviceId == drawDevice) moveDrag(e)
+            Mode.GESTURE -> moveGesture(e)
+            Mode.WAIT -> if (e.deviceId == drawDevice) waiting.add(MotionEvent.obtain(e))
+            Mode.SAMPLE -> (0 until e.pointerCount).firstOrNull { mine(e, it) }?.let { sampleAtView(e.getX(it), e.getY(it)) }
+            Mode.LASER -> (0 until e.pointerCount).firstOrNull { mine(e, it) }?.let { i ->
+                for (h in 0 until e.historySize) listener.onLaser(e.getHistoricalX(i, h), e.getHistoricalY(i, h))
+                listener.onLaser(e.getX(i), e.getY(i))
             }
             else -> Unit
         }
@@ -858,26 +2331,77 @@ class PaintEngine(
 
     private fun onPointerUp(e: MotionEvent) {
         val idx = e.actionIndex
-        val id = e.getPointerId(idx)
-        val last = e.actionMasked == MotionEvent.ACTION_UP
+        val key = keyOf(e, idx)
+        val mine = mine(e, idx)
+        val canceled = isCanceled(e)
         when (mode) {
-            Mode.DRAW -> if (id == drawPointer) {
-                if (isCanceled(e) || fingerTapped(e, idx)) cancelStroke() else endStroke(e, idx)
-                mode = if (last) Mode.IDLE else Mode.BLOCKED
+            Mode.DRAW -> if (mine) {
+                if (canceled || fingerTapped(e, idx) || loopTapped(e, idx)) cancelStroke() else endStroke(e, idx)
+                mode = Mode.IDLE
             }
-            Mode.DRAG -> if (id == drawPointer) {
-                if (isCanceled(e) || fingerTapped(e, idx)) cancelDrag() else endDrag()
-                mode = if (last) Mode.IDLE else Mode.BLOCKED
+            Mode.DRAG -> if (mine) {
+                if (canceled || fingerTapped(e, idx)) cancelDrag() else endDrag()
+                mode = Mode.IDLE
             }
-            Mode.GESTURE -> if (last) { endGesture(allowTap = true); mode = Mode.IDLE } else resetGestureBaseline(e, excludeIndex = idx)
-            Mode.SAMPLE -> if (last || id == drawPointer) {
+            Mode.GESTURE -> if (touches.roleOf(key) == TouchArbiter.Role.NAVIGATE) {
+                if (canceled) { abortGesture(e.eventTime); mode = Mode.IDLE }
+                else if (touches.navigators.size > 1) resetGestureBaseline(e, excludeIndex = idx)
+                else { endGesture(e.eventTime); mode = Mode.IDLE }
+            }
+            Mode.SAMPLE -> if (mine) {
                 if (tool == Tool.EYEDROPPER) { tool = Tool.BRUSH; listener.onToolChanged(Tool.BRUSH) }
-                mode = if (last) Mode.IDLE else Mode.BLOCKED
+                mode = Mode.IDLE
                 drawPointer = INVALID
             }
-            Mode.BLOCKED -> if (last) mode = Mode.IDLE
-            else -> if (last) mode = Mode.IDLE
+            Mode.WAIT -> if (mine) { waiting.add(MotionEvent.obtain(e)); mode = Mode.IDLE }
+            Mode.LASER, Mode.BLOCKED -> if (mine || e.actionMasked == MotionEvent.ACTION_UP) mode = Mode.IDLE
+            Mode.IDLE -> Unit
         }
+        touches.up(key, e.eventTime)
+        if (e.actionMasked == MotionEvent.ACTION_UP) touches.drop { TouchArbiter.deviceOf(it) == e.deviceId }
+    }
+
+    /**
+     * Sistem mengambil alih sentuhan (telapak terdeteksi, gestur sistem). Goresan dari perangkat masukan lain tidak ikut batal.
+     * Pembatalan yang diteruskan Compose tidak menyebut perangkatnya (0); goresan pen tidak menerimanya, lihat [PenRouter].
+     */
+    private fun onStreamCanceled(e: MotionEvent) {
+        val mine = e.deviceId == drawDevice || e.deviceId == 0
+        when (mode) {
+            Mode.DRAW -> if (mine) { cancelStroke(); mode = Mode.IDLE }
+            Mode.DRAG -> if (mine) { cancelDrag(); mode = Mode.IDLE }
+            Mode.GESTURE -> { abortGesture(e.eventTime); mode = Mode.IDLE }
+            Mode.WAIT -> if (mine) { dropLastWaiting(); mode = Mode.IDLE }
+            else -> mode = Mode.IDLE
+        }
+        touches.drop { mode == Mode.IDLE || TouchArbiter.deviceOf(it) == e.deviceId }
+    }
+
+    /** Pen menyentuh sesuatu di luar kanvas (tombol, panel): telapaknya tetap dicurigai, dan ketukan undo yang menunggu batal. */
+    fun onPenElsewhere(x: Float, y: Float, now: Long) {
+        settleTap(run = false)
+        touches.hover(x, y, now, inside = false)
+    }
+
+    private var hoverShown = 0L
+
+    /** Pen melayang di atas kanvas; sentuhan jari di dekatnya mulai dicurigai sebagai telapak. */
+    fun onHover(x: Float, y: Float, now: Long, inside: Boolean, eraserTip: Boolean) {
+        touches.hover(x, y, now, inside)
+        if (mode != Mode.IDLE || !state.value.ready) return
+        if (inside && tool == Tool.LASER) { listener.onLaser(x, y); return }
+        val b = when {
+            !inside || !hoverCursor || readOnly || tapHandler != null || placing || transforming -> null
+            eraserTip || tool == Tool.ERASER -> eraser
+            tool == Tool.BRUSH -> brush
+            else -> null
+        }
+        if (b == null) { if (eraseRing.isNotEmpty()) { setEraseRing(null); requestRedraw() }; return }
+        if (now - hoverShown < HOVER_FRAME_MS) return
+        hoverShown = now
+        val d = toDoc(x, y)
+        setEraseRing(floatArrayOf(d[0], d[1]), max(b.size * 0.5f, 3f * docPerPx()))
+        requestRedraw()
     }
 
     /** Jari yang menggambar mengetuk selotip, tautan, atau komentar: itu ketukan, bukan titik tinta. */
@@ -889,37 +2413,111 @@ class PaintEngine(
         return fingerTapHandler?.invoke(d[0], d[1]) == true
     }
 
+    /** Pen mengetuk di dalam lingkaran yang baru digambar: itu memilih isinya, bukan titik tinta. */
+    private fun loopTapped(e: MotionEvent, idx: Int): Boolean {
+        val loop = pendingLoop ?: return false
+        pendingLoop = null
+        if (strokeTool != Tool.BRUSH || e.eventTime - tapAt > TAP_MS || hypot(e.getX(idx) - tapX, e.getY(idx) - tapY) > SLOP) return false
+        return selectLoop(loop, tapX, tapY)
+    }
+
+    private fun selectLoop(loop: Loop, viewX: Float, viewY: Float): Boolean {
+        val d = toDoc(viewX, viewY)
+        if (SystemClock.uptimeMillis() - loop.at > LOOP_MS || !PenGestures.contains(loop.poly, d[0], d[1])) return false
+        strokeLog.removeAll { it.seed == loop.key.seed && it.layerId == loop.layerId }
+        post(Command.VectorTakeBack(loop.layerId, loop.key, listener.inkChanges()))
+        setSelection(SelectionOps.pathMask(docW, docH, pathOf(loop.poly), 0f), loop.poly)
+        listener.onLoopSelected()
+        return true
+    }
+
     /** IN-02: Android menandai sentuhan telapak yang dibatalkan dengan FLAG_CANCELED. */
     private fun isCanceled(e: MotionEvent) =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (e.flags and MotionEvent.FLAG_CANCELED) != 0
 
-    /** IN-07: tombol samping pen. */
-    private fun penButtonPressed(e: MotionEvent) =
-        isPen(drawToolType) && (e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
+    /** Tombol pena yang ditahan lewat tombol keyboard (sebagian pena Bluetooth); 0 = tidak ada. */
+    private var heldKey = 0
+    /** Tugas sekali tekan sudah dijalankan untuk tekanan tombol yang sedang berlangsung. */
+    private var buttonSpent = false
+
+    private fun buttonAction(which: Int) = when (which) { 1 -> penButton; 2 -> penButton2; else -> PenButtonAction.NONE }
+
+    /** IN-07: tombol samping pena yang sedang ditekan: 1 = dekat ujung, 2 = di belakangnya, 0 = tidak ada. */
+    private fun heldButton(e: MotionEvent) = when {
+        !isPen(drawToolType) -> 0
+        e.buttonState and MotionEvent.BUTTON_STYLUS_SECONDARY != 0 -> 2
+        e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY) != 0 -> 1
+        else -> heldKey
+    }
+
+    /** Tombol pena [which] ditekan atau dilepas, saat melayang maupun menempel. True = ada tugasnya. */
+    fun onPenButton(which: Int, down: Boolean, asKey: Boolean): Boolean {
+        val a = buttonAction(which)
+        if (asKey) heldKey = if (down) which else 0
+        if (!down) { buttonSpent = false; return a != PenButtonAction.NONE }
+        if (a == PenButtonAction.NONE || readOnly) return false
+        // Tombol yang tertekan di tengah goresan tidak boleh merusak goresannya.
+        if (!a.hold && !buttonSpent && mode != Mode.DRAW && mode != Mode.DRAG) runButton(a)
+        return true
+    }
+
+    private fun runButton(a: PenButtonAction) {
+        buttonSpent = true
+        when (a) {
+            PenButtonAction.UNDO -> undo()
+            PenButtonAction.REDO -> redo()
+            else -> listener.onPenAction(a)
+        }
+    }
 
     private fun toolDown(e: MotionEvent, idx: Int) {
         tapX = e.getX(idx); tapY = e.getY(idx); tapAt = e.eventTime
-        if (fingerDraws && drawToolType == MotionEvent.TOOL_TYPE_STYLUS) listener.onPenUsed()
+        if (eraseRing.isNotEmpty()) setEraseRing(null)
         var t = tool
-        if (penButtonPressed(e)) when (penButton) {
+        selectByButton = false
+        when (val a = buttonAction(heldButton(e))) {
             PenButtonAction.NONE -> Unit
             PenButtonAction.EYEDROPPER -> t = Tool.EYEDROPPER
             PenButtonAction.ERASER -> t = Tool.ERASER
-            PenButtonAction.UNDO -> { undo(); mode = Mode.BLOCKED; return }
+            PenButtonAction.SELECT -> {
+                t = Tool.SELECT
+                selectShape = SelectShape.LASSO; selectMode = SelectMode.NEW
+                selectByButton = true
+            }
+            // Pena yang tidak melaporkan tombolnya saat melayang: tugasnya dijalankan saat menyentuh.
+            else -> { if (!buttonSpent) runButton(a); mode = Mode.BLOCKED; return }
         }
         if (drawToolType == MotionEvent.TOOL_TYPE_ERASER) t = Tool.ERASER
         when (t) {
             Tool.EYEDROPPER -> { mode = Mode.SAMPLE; sampleAtView(e.getX(idx), e.getY(idx)) }
-            Tool.BRUSH, Tool.ERASER, Tool.SMUDGE, Tool.BLUR -> startStroke(e, idx, t)
-            Tool.TRANSFORM -> mode = Mode.BLOCKED
+            Tool.BRUSH, Tool.ERASER, Tool.SMUDGE, Tool.BLUR -> if (t == Tool.BRUSH && straightStroke) {
+                if (held != null) deselect()
+                startDrag(e, idx, Tool.SHAPE, asLine = true)
+            } else startStroke(e, idx, t)
+            Tool.LASER -> { mode = Mode.LASER; listener.onLaser(tapX, tapY) }
             else -> startDrag(e, idx, t)
         }
     }
 
     // ---------------------------------------------------------------- menggambar
 
-    private fun pressureOf(raw: Float) =
-        if (drawToolType == MotionEvent.TOOL_TYPE_FINGER) 0.6f else pressureProfile.map(raw)
+    private fun pressureOf(raw: Float) = if (fixedPressure) PressureSense.FIXED else pressureProfile.map(raw)
+
+    private fun senseOf(e: MotionEvent) = senses.getOrPut(e.deviceId) {
+        val d = e.device
+        val none = d != null && (d.getMotionRange(MotionEvent.AXIS_PRESSURE, e.source) == null || d.descriptor in fixedPens)
+        PressureSense(known = if (none) false else null)
+    }
+
+    /** Pantau tekanan mentah pena; kesimpulannya berlaku mulai goresan berikutnya, supaya tebalnya tidak berubah di tengah. */
+    private fun watchPressure(e: MotionEvent, idx: Int) {
+        if (drawToolType == MotionEvent.TOOL_TYPE_FINGER) return
+        val sense = senseOf(e)
+        if (sense.observe(e.getPressure(idx))) e.device?.let { listener.onPressureKnown(it.descriptor, sense.live) }
+    }
+
+    /** Titik goresan ini disaring [inkFilter]: hanya untuk menulis dan menggambar, dan bukan bersama stabilizer melukis. */
+    private val filtered get() = strokeTool == Tool.BRUSH && stabilizer.mode == StabilizerMode.OFF
 
     private fun pointBounds(points: FloatArray, size: Float): FloatArray {
         val st = Stroke.POINT_STRIDE
@@ -947,22 +2545,51 @@ class PaintEngine(
         if (layer.locked) { listener.onMessage(tr("Layer aktif terkunci")); return false }
         val maskEdit = state.value.editingMask && layer.hasMask
         if (layer.type == LayerType.ADJUST && !maskEdit) { listener.onMessage(tr("Adjustment layer: pilih mask-nya untuk melukis")); return false }
+        if (layer.type == LayerType.OBJECT && !maskEdit) { listener.onMessage(tr("Layer ini berisi foto atau teks. Pilih layer lain untuk menggambar.")); return false }
         if (!allowVector && layer.type == LayerType.VECTOR) { listener.onMessage(tr("Alat ini tidak bisa dipakai di layer vektor")); return false }
         return true
     }
 
+    /** Layer yang disapu penghapus; kosong bila tidak ada yang boleh dihapus (pesannya sudah ditampilkan). */
+    private fun eraseTargets(): List<LayerInfo> {
+        val named = state.value.layers.filter { it.name in eraseNames && it.type != LayerType.ADJUST && it.type != LayerType.OBJECT }
+        if (named.isEmpty()) return listOfNotNull(state.value.activeLayer?.takeIf { checkLayer(it) })
+        return named.filter { it.visible && !it.locked }.ifEmpty { checkLayer(named.first()); emptyList() }
+    }
+
+    /**
+     * Di buku catatan: nama layer untuk pena yang sedang dipakai. Tulisan selalu masuk ke sana, juga saat layer foto yang
+     * sedang aktif. Null = selalu layer aktif.
+     */
+    var inkLayer: String? = null
+
+    private fun targetLayer(t: Tool): LayerInfo? {
+        val active = state.value.activeLayer
+        val name = inkLayer ?: return active
+        if (t != Tool.BRUSH && t != Tool.SHAPE || active?.name == name) return active
+        return state.value.layers.firstOrNull { it.name == name }?.also { setActiveLayer(it.id) } ?: active
+    }
+
     private fun startStroke(e: MotionEvent, idx: Int, t: Tool) {
-        val layer = state.value.activeLayer
+        // Menulis atau menghapus (juga lewat tombol pena) mengakhiri pilihan; kalau tidak, tulisannya terpotong di tepi area.
+        if (held != null) deselect()
+        val layer = targetLayer(t)
         val maskEdit = state.value.editingMask && layer?.hasMask == true
         val vector = layer?.type == LayerType.VECTOR && !maskEdit
-        if (!checkLayer(layer, allowVector = t == Tool.BRUSH || t == Tool.ERASER)) { mode = Mode.BLOCKED; return }
+        // Penghapus di tinta vektor atau di buku catatan: hasilnya langsung terlihat, dan bisa mengenai beberapa layer.
+        val erase = if (t == Tool.ERASER && !maskEdit && (vector || eraseNames.isNotEmpty())) eraseTargets() else null
+        if (erase?.isEmpty() == true) { mode = Mode.BLOCKED; return }
+        if (erase == null && !checkLayer(layer, allowVector = t == Tool.BRUSH || t == Tool.ERASER)) { mode = Mode.BLOCKED; return }
         layer!!
 
         view.requestUnbufferedDispatch(e)
         predictor.record(e)
         strokeTool = t
+        eraseLayers = erase
+        eraseSent = 0
         drawLayerId = layer.id
-        drawLayerVector = vector
+        drawOpacity = layer.opacity
+        drawLayerVector = if (erase != null) erase.all { it.type == LayerType.VECTOR } else vector
         strokeBrush = when (t) {
             Tool.ERASER -> eraser.copy(color = 0xFF000000.toInt())
             Tool.SMUDGE -> smudgeBrush
@@ -970,7 +2597,7 @@ class PaintEngine(
             else -> brush
         }
         direct = when {
-            vector -> null
+            erase != null || vector -> null
             t == Tool.ERASER -> DirectKind.ERASE
             t == Tool.SMUDGE -> DirectKind.SMUDGE
             t == Tool.BLUR -> DirectKind.BLUR
@@ -982,6 +2609,7 @@ class PaintEngine(
             layer.blend != BlendMode.NORMAL || layer.clip -> DirectKind.PAINT
             else -> null
         }
+        if (t == Tool.BRUSH) strokeBrush = strokeBrush.copy(curve = true)
         if (maskEdit && t == Tool.BRUSH) strokeBrush = strokeBrush.copy(color = 0xFFFFFFFF.toInt())
         drawMask = maskEdit
         strokeSeed = SystemClock.uptimeMillis()
@@ -993,9 +2621,17 @@ class PaintEngine(
         shaped = false
         mode = Mode.DRAW
         direct?.let { renderer.commands.add(Command.DirectBegin(layer.id, it)) }
+        erase?.let { l ->
+            val shapes = if (eraseShapes) state.value.layers.filter { it.type == LayerType.OBJECT && it.visible && !it.locked } else emptyList()
+            renderer.commands.add(Command.EraseBegin((l + shapes).map { it.id }, erasePartial))
+        }
 
+        fixedPressure = drawToolType == MotionEvent.TOOL_TYPE_FINGER || pressureProfile.fixed || !senseOf(e).live
+        watchPressure(e, idx)
         val d = toDoc(e.getX(idx), e.getY(idx))
         val p = pressureOf(e.getPressure(idx))
+        inkFilter.reset(e.getX(idx), e.getY(idx), p, e.eventTime)
+        stillX = e.getX(idx); stillY = e.getY(idx)
         stabilizer.reset(d[0], d[1], p)
         perspDir = null
         perspWaiting = perspective != null
@@ -1013,6 +2649,7 @@ class PaintEngine(
         predictor.record(e)
         if (shaped) return
         val b = builder ?: return
+        watchPressure(e, idx)
         val fresh = StampList(64)
         var moved = false
         for (h in 0 until e.historySize) {
@@ -1022,22 +2659,24 @@ class PaintEngine(
         }
         moved = feed(b, fresh, e.getX(idx), e.getY(idx), pressureOf(e.getPressure(idx)),
             e.getAxisValue(MotionEvent.AXIS_TILT, idx), e.eventTime) || moved
-        val usePrediction = direct == null && stabilizer.mode == StabilizerMode.OFF && perspective == null
-        send(start = false, fresh = fresh, predicted = if (usePrediction) predictTail(b) else null, eventTime = e.eventTime)
+        val tail = if (direct == null && eraseLayers == null) tailOf(b, e, idx) else null
+        send(start = false, fresh = fresh, predicted = tail, eventTime = e.eventTime)
         if (moved) { lastMoveTime = SystemClock.uptimeMillis(); scheduleQuickShape() }
     }
 
-    /** Titik view -> stabilizer -> perspektif -> builder. True bila titik bergerak cukup jauh. */
+    /** Titik view -> penghalus -> stabilizer -> perspektif -> builder. True bila pena bergerak cukup jauh sejak terakhir diam. */
     private fun feed(b: StrokeBuilder, fresh: StampList, vx: Float, vy: Float, p: Float, tilt: Float, time: Long): Boolean {
-        val d = toDoc(vx, vy)
-        val prevX = stab[0]; val prevY = stab[1]
-        if (!stabilizer.feed(d[0], d[1], p, docPerPx(), stab)) return false
+        val moved = hypot(vx - stillX, vy - stillY) > STILL_MM * inkFilter.pxPerMm
+        if (moved) { stillX = vx; stillY = vy }
+        if (filtered) inkFilter.feed(vx, vy, p, time)
+        val d = if (filtered) toDoc(inkFilter.x, inkFilter.y) else toDoc(vx, vy)
+        if (!stabilizer.feed(d[0], d[1], if (filtered) inkFilter.p else p, docPerPx(), stab)) return moved
         var x = stab[0]; var y = stab[1]
         val persp = perspective
         if (persp != null) {
             if (perspWaiting) {
                 val dx = x - perspOrigin[0]; val dy = y - perspOrigin[1]
-                if (hypot(dx, dy) < 10f * docPerPx()) return false
+                if (hypot(dx, dy) < 10f * docPerPx()) return moved
                 perspDir = persp.direction(perspOrigin[0], perspOrigin[1], dx, dy)
                 perspWaiting = false
             }
@@ -1047,25 +2686,55 @@ class PaintEngine(
             }
         }
         emitPoint(b, fresh, x, y, stab[2], tilt, time)
-        return hypot(x - prevX, y - prevY) > 3f * docPerPx()
+        return moved
     }
 
     private fun emitPoint(b: StrokeBuilder, fresh: StampList, x: Float, y: Float, p: Float, tilt: Float, time: Long) {
-        b.addPoint(x, y, p, fresh)
+        b.addPoint(x, y, p, fresh, tilt)
         strokePoints.add(x, y, p, tilt, (time - strokeStartTime).toFloat())
     }
 
     private fun endStroke(e: MotionEvent, idx: Int) {
-        main.removeCallbacks(quickShapeCheck)
         val b = builder
-        if (b != null) {
+        val fresh = StampList(64)
+        if (b != null && !shaped) {
+            val tilt = e.getAxisValue(MotionEvent.AXIS_TILT, idx)
+            feed(b, fresh, e.getX(idx), e.getY(idx), pressureOf(e.getPressure(idx)), tilt, e.eventTime)
+            // Titik yang dihaluskan sedikit tertinggal; goresannya tetap berakhir di tempat pena diangkat.
+            if (filtered && perspective == null) {
+                val d = toDoc(e.getX(idx), e.getY(idx))
+                if (hypot(d[0] - stab[0], d[1] - stab[1]) > 0.3f) emitPoint(b, fresh, d[0], d[1], inkFilter.p, tilt, e.eventTime)
+            }
+        }
+        finishStroke(fresh, e.eventTime)
+    }
+
+    /**
+     * Sistem memindahkan sentuhan dari pen ke telapak di tengah goresan. Perangkat seperti itu hanya melayani satu masukan pada
+     * satu waktu. Yang sudah tertulis disimpan; sisanya tidak pernah sampai ke aplikasi.
+     */
+    fun interrupted() {
+        when (mode) {
+            Mode.DRAW -> finishStroke()
+            Mode.DRAG -> cancelDrag()
+            else -> Unit
+        }
+        mode = Mode.IDLE
+        touches.drop { true }
+    }
+
+    /** [fresh] = stamp terakhir yang belum dikirim ke layar. */
+    private fun finishStroke(fresh: StampList = StampList(64), time: Long = SystemClock.uptimeMillis()) {
+        main.removeCallbacks(quickShapeCheck)
+        builder?.let { b ->
             if (!shaped) {
-                val fresh = StampList(8)
-                feed(b, fresh, e.getX(idx), e.getY(idx), pressureOf(e.getPressure(idx)),
-                    e.getAxisValue(MotionEvent.AXIS_TILT, idx), e.eventTime)
-                send(start = false, fresh = fresh, predicted = null, eventTime = e.eventTime)
+                b.finish(fresh)
+                send(start = false, fresh = fresh, predicted = null, eventTime = time)
             }
             var points = strokePoints.toArray()
+            val ink = gestureInk()
+            if (eraseLayers != null) { endErase(points); return }
+            if (ink != null && scribbleErase && !shaped && eraseScribbled(points, ink)) { front.cancel(); builder = null; drawPointer = INVALID; return }
             if (!shaped && postCorrection > 0f && direct == null) {
                 val smooth = PostCorrection.smooth(points, postCorrection)
                 if (smooth !== points) {
@@ -1085,8 +2754,9 @@ class PaintEngine(
                 post(Command.DirectEnd)
             } else {
                 renderer.commands.add(Command.Commit(stroke))
-                if (drawLayerVector && erase) requestRedraw() else front.commit()
+                front.commit()
             }
+            if (ink != null && loopSelect) offerLoop(points, ink)
         }
         builder = null
         drawPointer = INVALID
@@ -1094,9 +2764,60 @@ class PaintEngine(
 
     private fun cancelStroke() {
         main.removeCallbacks(quickShapeCheck)
-        if (direct != null) post(Command.DirectEnd) else front.cancel()
+        when {
+            eraseLayers != null -> { eraseLayers = null; setEraseRing(null); post(Command.EraseEnd(keep = false)) }
+            direct != null -> post(Command.DirectCancel)
+            else -> front.cancel()
+        }
         builder = null
         drawPointer = INVALID
+    }
+
+    private fun endErase(points: FloatArray) {
+        // Layer piksel: usapannya dikirim sebagai goresan hapus. Tinta vektor: goresan mana yang hilang baru diketahui thread GL.
+        for (l in eraseLayers.orEmpty()) if (l.type != LayerType.VECTOR) {
+            val stroke = Stroke(l.id, strokeBrush, strokeStamps, points, true, strokeSeed)
+            strokeLog.add(stroke)
+            listener.onStrokeFinished(stroke, rebuild(points).size == strokeStamps.size)
+        }
+        eraseLayers = null
+        setEraseRing(null)
+        post(Command.EraseEnd(keep = true, listener.inkChanges()))
+        builder = null
+        drawPointer = INVALID
+        listener.onEraseFinished(byButton = tool != Tool.ERASER)
+    }
+
+    /**
+     * Layer tinta bila goresan ini bisa jadi gestur (coret untuk menghapus, lingkari untuk memilih): hanya pen di buku
+     * catatan, bukan stabilo, dan bukan saat simetri, pola, atau perspektif membelokkan garisnya.
+     */
+    private fun gestureInk(): LayerInfo? {
+        if (pageMm <= 0f || strokeTool != Tool.BRUSH || !drawLayerVector || drawMask || symmetry != null || pattern || perspective != null) return null
+        return state.value.layers.firstOrNull { it.id == drawLayerId && it.name == linkedNames.firstOrNull() }
+    }
+
+    /** Coretan bolak-balik di atas tulisan: tulisannya dihapus, coretannya tidak jadi digambar. */
+    private fun eraseScribbled(points: FloatArray, ink: LayerInfo): Boolean {
+        // Tinta dulu; stabilo hanya bila tidak ada tulisan di bawah coretan.
+        for (l in listOf(ink) + linkedLayers().filter { it.id != ink.id }) {
+            val hit = PenGestures.scribbled(points, inkOf(l.id), pageMm)
+            if (hit.isEmpty()) continue
+            replaceInk(mapOf(l.id to hit.associateWith { emptyList() }))
+            listener.onScribbleErased(hit.size)
+            return true
+        }
+        return false
+    }
+
+    /** Goresan yang baru selesai mungkin lingkaran di sekitar tulisan: ketukan berikutnya di dalamnya memilih isinya. */
+    private fun offerLoop(points: FloatArray, ink: LayerInfo) {
+        val poly = PenGestures.loop(points, pageMm) ?: return
+        val written = linkedLayers().any { l -> PenGestures.enclosed(poly, inkOf(l.id), pageMm) { it.seed == strokeSeed }.isNotEmpty() }
+        if (!written) return
+        val key = StrokeKey(strokeSeed, points[0], points[1], points.size / Stroke.POINT_STRIDE)
+        pendingLoop = Loop(poly, ink.id, key, SystemClock.uptimeMillis())
+        listener.onLoopDrawn()
     }
 
     /** Stamp baru dari titik (x, y, p, ...) dengan seed yang sama. */
@@ -1104,7 +2825,8 @@ class PaintEngine(
         val b = StrokeBuilder(strokeBrush, strokeSeed)
         val out = StampList(points.size / Stroke.POINT_STRIDE * 2 + 8)
         var i = 0
-        while (i < points.size) { b.addPoint(points[i], points[i + 1], points[i + 2], out); i += Stroke.POINT_STRIDE }
+        while (i < points.size) { b.addPoint(points[i], points[i + 1], points[i + 2], out, points[i + 3]); i += Stroke.POINT_STRIDE }
+        b.finish(out)
         return out
     }
 
@@ -1132,11 +2854,13 @@ class PaintEngine(
         for (i in 0 until n) avgP += raw[i * Stroke.POINT_STRIDE + 2]
         avgP /= n.coerceAtLeast(1)
         applyShape(outline, avgP)
-        listener.onMessage("QuickShape")
+        listener.onShaped()
     }
 
     private fun applyShape(outline: FloatArray, p: Float) {
         shaped = true
+        // Sudut kotak dan panah tetap tajam.
+        strokeBrush = strokeBrush.copy(curve = false)
         val pl = PointList()
         var i = 0
         while (i + 1 < outline.size) { pl.add(outline[i], outline[i + 1], p, 0f, 0f); i += 2 }
@@ -1144,29 +2868,34 @@ class PaintEngine(
         val stamps = expand(rebuild(pl.toArray()))
         strokeStamps = stamps
         front.renderFrontBufferedLayer(
-            FrontEvent(false, stamps, null, strokeBrush, state.value.activeLayer?.opacity ?: 1f, renderer.viewGl,
+            FrontEvent(false, stamps, null, strokeBrush, drawOpacity, viewGl,
                 SystemClock.uptimeMillis(), replace = true)
         )
     }
 
-    private fun predictTail(b: StrokeBuilder): StampList? {
-        if (!predictionEnabled) return null
-        val predicted = predictor.predict() ?: return null
-        try {
-            if (predicted.pointerCount == 0) return null
-            val idx = predicted.findPointerIndex(drawPointer).let { if (it < 0) 0 else it }
-            val ghost = b.copy()
-            val out = StampList(32)
-            for (h in 0 until predicted.historySize) {
-                val d = toDoc(predicted.getHistoricalX(idx, h), predicted.getHistoricalY(idx, h))
-                ghost.addPoint(d[0], d[1], pressureOf(predicted.getHistoricalPressure(idx, h)), out)
+    /**
+     * Ekor goresan yang hanya tampil sampai gerakan berikutnya: ruas kurva yang masih menunggu titik sesudahnya, posisi pena
+     * sebelum dihaluskan, dan ramalan geraknya. Dibuat dari salinan [b], jadi tidak pernah ikut tersimpan.
+     */
+    private fun tailOf(b: StrokeBuilder, e: MotionEvent, idx: Int): StampList? {
+        val ghost = b.copy()
+        val out = StampList(64)
+        if (filtered && perspective == null) {
+            val tilt = e.getAxisValue(MotionEvent.AXIS_TILT, idx)
+            fun point(x: Float, y: Float) = toDoc(x, y).let { ghost.addPoint(it[0], it[1], inkFilter.p, out, tilt) }
+            point(e.getX(idx), e.getY(idx))
+            val ahead = if (predictionEnabled) predictor.predict() else null
+            if (ahead != null) {
+                if (ahead.pointerCount > 0) {
+                    val i = max(0, ahead.findPointerIndex(drawPointer))
+                    for (h in 0 until ahead.historySize) point(ahead.getHistoricalX(i, h), ahead.getHistoricalY(i, h))
+                    point(ahead.getX(i), ahead.getY(i))
+                }
+                ahead.recycle()
             }
-            val d = toDoc(predicted.getX(idx), predicted.getY(idx))
-            ghost.addPoint(d[0], d[1], pressureOf(predicted.getPressure(idx)), out)
-            return expand(out)
-        } finally {
-            predicted.recycle()
         }
+        ghost.finish(out)
+        return if (out.size == 0) null else expand(out)
     }
 
     private fun send(start: Boolean, fresh: StampList, predicted: StampList?, eventTime: Long) {
@@ -1176,16 +2905,27 @@ class PaintEngine(
             if (expanded.size > 0) post(Command.DirectStamps(expanded, strokeBrush))
             return
         }
-        if (drawLayerVector && strokeTool == Tool.ERASER) return
-        val alpha = state.value.activeLayer?.opacity ?: 1f
-        front.renderFrontBufferedLayer(FrontEvent(start, expanded, predicted, strokeBrush, alpha, renderer.viewGl, eventTime))
+        if (eraseLayers != null) {
+            val path = strokePoints.xy(eraseSent)
+            eraseSent = strokePoints.count
+            if (path.isEmpty()) return
+            renderer.commands.add(Command.EraseMove(path, strokeBrush.size * 0.5f, expanded, strokeBrush))
+            setEraseRing(floatArrayOf(path[path.size - 2], path[path.size - 1]))
+            requestRedraw()
+            return
+        }
+        front.renderFrontBufferedLayer(FrontEvent(start, expanded, predicted, strokeBrush, drawOpacity, viewGl, eventTime))
     }
 
     // ---------------------------------------------------------------- alat seret
 
-    private fun startDrag(e: MotionEvent, idx: Int, t: Tool) {
-        val layer = state.value.activeLayer
-        val needsLayer = t == Tool.FILL || t == Tool.GRADIENT || t == Tool.SHAPE || t == Tool.LIQUIFY || t == Tool.VECTOR_EDIT
+    private fun startDrag(e: MotionEvent, idx: Int, t: Tool, asLine: Boolean = false) {
+        val asThing = t == Tool.SHAPE && shapeStyle != null && !asLine
+        thingDrag = asThing
+        lineDrag = asLine
+        val layer = if (asThing) state.value.activeLayer else targetLayer(t)
+        drawOpacity = layer?.opacity ?: 1f
+        val needsLayer = t == Tool.FILL || t == Tool.GRADIENT || t == Tool.SHAPE && !asThing || t == Tool.LIQUIFY || t == Tool.VECTOR_EDIT
         if (needsLayer && !checkLayer(layer, allowVector = t == Tool.SHAPE || t == Tool.VECTOR_EDIT)) { mode = Mode.BLOCKED; return }
         if (t == Tool.VECTOR_EDIT && layer?.type != LayerType.VECTOR) { listener.onMessage(tr("Pilih layer vektor dulu")); mode = Mode.BLOCKED; return }
         dragTool = t
@@ -1193,14 +2933,21 @@ class PaintEngine(
         dragStart = floatArrayOf(d[0], d[1])
         dragEnd = floatArrayOf(d[0], d[1])
         dragMoved = 0f
+        grip = if (t == Tool.SELECT || t == Tool.TRANSFORM || asThing) gripAt(d[0], d[1], asThing) else FrameMath.NONE
         lasso.clear(); lasso.add(d[0]); lasso.add(d[1])
         mode = Mode.DRAG
+        textDragging = grip == FrameMath.NONE && t == Tool.SELECT && pickText && textPicker != null
+        if (textDragging) { if (held != null || selection != null) deselect(); textPicker?.invoke(TextDrag.START, d[0], d[1]) }
+        if (grip != FrameMath.NONE || textDragging) return
         when (t) {
             Tool.SELECT -> if (selectShape == SelectShape.BRUSH) {
                 brushSel = (selection ?: ByteArray(docW * docH)).copyOf()
                 paintSelection(d[0], d[1])
             }
-            Tool.SHAPE -> {
+            Tool.SHAPE -> if (asThing) {
+                strokeSeed = newSeed()
+                if (shapeStyle!!.straight) portAt(d[0], d[1], 0L)?.let { dragStart = it }
+            } else {
                 strokeBrush = brush
                 strokeSeed = SystemClock.uptimeMillis()
                 drawLayerId = layer!!.id
@@ -1228,16 +2975,14 @@ class PaintEngine(
         val px = dragEnd[0]; val py = dragEnd[1]
         dragMoved += hypot(d[0] - px, d[1] - py) / docPerPx()
         dragEnd = floatArrayOf(d[0], d[1])
+        if (grip != FrameMath.NONE) { if (carrying || dragMoved > GRIP_SLOP_DP * density) carry(d[0], d[1]); return }
+        if (textDragging) { if (dragMoved > TAP_SLOP) textPicker?.invoke(TextDrag.MOVE, d[0], d[1]); return }
         when (dragTool) {
             Tool.SELECT -> when (selectShape) {
-                SelectShape.RECT, SelectShape.ELLIPSE -> {
-                    val o = Shapes.outline(if (selectShape == SelectShape.RECT) ShapeKind.RECT else ShapeKind.ELLIPSE,
-                        dragStart[0], dragStart[1], d[0], d[1])
-                    tempLines = polyline(o, closed = false); updateGuides()
-                }
+                SelectShape.RECT, SelectShape.ELLIPSE -> { dragOutline = selectOutline(); showFrame() }
                 SelectShape.LASSO -> {
                     lasso.add(d[0]); lasso.add(d[1])
-                    tempLines = polyline(lasso.toFloatArray(), closed = false); updateGuides()
+                    dragOutline = lasso.toFloatArray(); showFrame()
                 }
                 SelectShape.BRUSH -> paintSelection(d[0], d[1])
                 SelectShape.WAND -> Unit
@@ -1247,23 +2992,72 @@ class PaintEngine(
                 tempLines = floatArrayOf(dragStart[0], dragStart[1], d[0], d[1]); updateGuides()
             }
             Tool.SHAPE -> {
-                var ex = d[0]; var ey = d[1]
-                // Garis mengunci ke kelipatan 15 derajat bila mendekati.
-                if (shapeKind == ShapeKind.LINE || shapeKind == ShapeKind.ARROW) {
-                    val ang = atan2(ey - dragStart[1], ex - dragStart[0])
-                    val snap = Math.toRadians(Math.round(Math.toDegrees(ang.toDouble()) / 15.0) * 15.0).toFloat()
-                    if (abs(snap - ang) < 0.05f) {
-                        val len = hypot(ex - dragStart[0], ey - dragStart[1])
-                        ex = dragStart[0] + cos(snap) * len; ey = dragStart[1] + sin(snap) * len
-                    }
+                val style = shapeStyle
+                if (thingDrag && style != null) {
+                    if (bent == null && dragMoved < TAP_SLOP / 2) return
+                    if (held != null) deselect()
+                    sketch(ObjectLayer.BACK.id to drawnShape(style, d[0], d[1]))
+                    return
                 }
-                val o = Shapes.outline(shapeKind, dragStart[0], dragStart[1], ex, ey)
-                applyShapeDrag(o)
+                // Garis mengunci ke kelipatan 15 derajat bila mendekati.
+                val kind = if (lineDrag) ShapeKind.LINE else shapeKind
+                val e = if (kind == ShapeKind.LINE || kind == ShapeKind.ARROW) snapped15(dragStart[0], dragStart[1], d[0], d[1]) else d
+                if (lineDrag) {
+                    val box = lineSnap?.invoke(dragStart[0], dragStart[1], d[0], d[1])
+                    strokeBrush = if (box == null) brush else brush.copy(size = box[3] - box[1])
+                    if (box != null) { applyShapeDrag(barAlong(box, strokeBrush)); return }
+                }
+                applyShapeDrag(Shapes.outline(kind, dragStart[0], dragStart[1], e[0], e[1]))
             }
             Tool.LIQUIFY -> liquify(px, py, d[0], d[1])
             else -> Unit
         }
     }
+
+    /** Garis tengah stabilo yang ujung-ujungnya pas menutup [box]. */
+    private fun barAlong(box: FloatArray, b: BrushSettings): FloatArray {
+        val inset = min((box[2] - box[0]) / 2f, b.size * b.aspect / 2f); val y = (box[1] + box[3]) / 2f
+        return floatArrayOf(box[0] + inset, y, max(box[2] - inset, box[0] + inset + 0.5f), y)
+    }
+
+    /**
+     * Tandai baris-baris [boxes] dengan stabilo [marker] di layer [layerName]; satu langkah undo. False = layernya tidak ada
+     * atau tidak bisa ditulisi. [standing] = barisnya ditulis ke atas atau ke bawah.
+     */
+    fun markBoxes(boxes: List<FloatArray>, marker: BrushSettings, layerName: String, standing: Boolean = false): Boolean = addLines(layerName, boxes.map { b ->
+        fun swap(v: FloatArray) = if (standing) floatArrayOf(v[1], v[0], v[3], v[2]) else v
+        val lying = swap(b)
+        marker.copy(size = lying[3] - lying[1], curve = false, angle = if (standing) marker.angle - 90f else marker.angle).let { it to swap(barAlong(lying, it)) }
+    })
+
+    /** Garis lurus (x0, y0, x1, y1) dengan kuasnya masing-masing. */
+    fun addLines(layerName: String, lines: List<Pair<BrushSettings, FloatArray>>): Boolean {
+        val layer = state.value.layers.firstOrNull { it.name == layerName } ?: return false
+        if (lines.isEmpty() || !layer.visible) return false
+        val made = lines.map { (b, l) ->
+            val pts = PointList().apply { add(l[0], l[1], 1f, 0f, 0f); add(l[2], l[3], 1f, 0f, 0f) }.toArray()
+            Triple(b, pts, newSeed())
+        }
+        if (layer.type == LayerType.VECTOR) {
+            made.forEach { (b, p, s) -> strokeLog.add(Stroke(layer.id, b, StampList(0), p, false, s)) }
+            post(Command.VectorAdd(layer.id, made.map { (b, p, s) -> VectorStroke(b, p, s) }, listener.inkChanges()))
+            return true
+        }
+        if (layer.type != LayerType.RASTER) return false
+        for ((b, p, s) in made) {
+            val builder = StrokeBuilder(b, s); val stamps = StampList(64)
+            for (i in p.indices step Stroke.POINT_STRIDE) builder.addPoint(p[i], p[i + 1], p[i + 2], stamps, 0f)
+            builder.finish(stamps)
+            val stroke = Stroke(layer.id, b, stamps, p, false, s)
+            strokeLog.add(stroke)
+            listener.onStrokeFinished(stroke, true)
+            post(Command.Commit(stroke))
+        }
+        return true
+    }
+
+    private fun selectOutline() = Shapes.outline(if (selectShape == SelectShape.ELLIPSE) ShapeKind.ELLIPSE else ShapeKind.RECT,
+        dragStart[0], dragStart[1], dragEnd[0], dragEnd[1])
 
     private fun applyShapeDrag(outline: FloatArray) {
         val pl = PointList()
@@ -1272,7 +3066,7 @@ class PaintEngine(
         strokePoints = pl
         strokeStamps = expand(rebuild(pl.toArray()))
         front.renderFrontBufferedLayer(
-            FrontEvent(false, strokeStamps, null, strokeBrush, state.value.activeLayer?.opacity ?: 1f, renderer.viewGl,
+            FrontEvent(false, strokeStamps, null, strokeBrush, drawOpacity, viewGl,
                 SystemClock.uptimeMillis(), replace = true)
         )
     }
@@ -1280,8 +3074,22 @@ class PaintEngine(
     private fun endDrag() {
         val tap = dragMoved < TAP_SLOP / 2
         val layerId = state.value.activeLayerId
+        if (grip != FrameMath.NONE) {
+            grip = FrameMath.NONE
+            drawPointer = INVALID
+            if (carrying) settle()
+            return
+        }
+        dragOutline = null
+        if (textDragging) {
+            textDragging = false
+            drawPointer = INVALID
+            textPicker?.invoke(if (tap && dragTool == Tool.SELECT && dragMoved <= TAP_SLOP) TextDrag.TAP else TextDrag.END, dragEnd[0], dragEnd[1])
+            return
+        }
         when (dragTool) {
             Tool.SELECT -> finishSelection(tap)
+            Tool.TRANSFORM -> if (tap) transformAt(dragEnd[0], dragEnd[1])
             Tool.FILL -> if (layerId != null) requestFill(layerId, dragEnd[0], dragEnd[1])
             Tool.GRADIENT -> {
                 renderer.gradientPreview = null
@@ -1289,11 +3097,15 @@ class PaintEngine(
                     GradientPreview(dragStart[0], dragStart[1], dragEnd[0], dragEnd[1], gradientRadial, brush.color)))
                 else requestRedraw()
             }
-            Tool.SHAPE -> if (!tap && strokeStamps.size > 0) {
+            Tool.SHAPE -> if (thingDrag) {
+                val now = bent
+                if (now != null) { settleShape(now); listener.onPicked(PickKind.OBJECT) } else tapSelect(dragEnd[0], dragEnd[1])
+            } else if (!tap && strokeStamps.size > 0) {
                 val points = strokePoints.toArray()
                 val mirrors = if (drawLayerVector) symmetry?.mapPoints(points) ?: emptyList() else emptyList()
                 val stroke = Stroke(drawLayerId, strokeBrush, strokeStamps, points, false, strokeSeed, mirrors)
                 strokeLog.add(stroke)
+                if (lineDrag) listener.onStrokeFinished(stroke, mirrors.isEmpty() && (drawLayerVector || !pattern && symmetry == null && rebuild(points).size == strokeStamps.size))
                 listener.onStrokeCommitted(pointBounds(points, strokeBrush.size))
                 renderer.commands.add(Command.Commit(stroke))
                 front.commit()
@@ -1305,11 +3117,21 @@ class PaintEngine(
         }
         tempLines = FloatArray(0)
         updateGuides()
+        showFrame()
         drawPointer = INVALID
     }
 
     private fun cancelDrag() {
-        if (dragTool == Tool.SHAPE) front.cancel()
+        if (grip != FrameMath.NONE) {
+            grip = FrameMath.NONE
+            drawPointer = INVALID
+            if (carrying) cancelTransform()
+            return
+        }
+        dragOutline = null
+        if (textDragging) { textDragging = false; drawPointer = INVALID; textPicker?.invoke(TextDrag.END, dragEnd[0], dragEnd[1]); return }
+        if (bent != null) { bent = null; ports = null; post(Command.Sketch(emptyList())) } else if (dragTool == Tool.SHAPE && !thingDrag) front.cancel()
+        showFrame()
         if (dragTool == Tool.GRADIENT) renderer.gradientPreview = null
         brushSel = null
         tempLines = FloatArray(0)
@@ -1318,22 +3140,9 @@ class PaintEngine(
     }
 
     private fun finishSelection(tap: Boolean) {
-        val shape: ByteArray? = when (selectShape) {
-            SelectShape.RECT, SelectShape.ELLIPSE -> if (tap) null else {
-                val path = Path()
-                val r = RectF(min(dragStart[0], dragEnd[0]), min(dragStart[1], dragEnd[1]),
-                    max(dragStart[0], dragEnd[0]), max(dragStart[1], dragEnd[1]))
-                if (selectShape == SelectShape.RECT) path.addRect(r, Path.Direction.CW) else path.addOval(r, Path.Direction.CW)
-                SelectionOps.pathMask(docW, docH, path, selectFeather)
-            }
-            SelectShape.LASSO -> if (lasso.size < 6) null else {
-                val path = Path()
-                path.moveTo(lasso[0], lasso[1])
-                var i = 2
-                while (i + 1 < lasso.size) { path.lineTo(lasso[i], lasso[i + 1]); i += 2 }
-                path.close()
-                SelectionOps.pathMask(docW, docH, path, selectFeather)
-            }
+        val area: FloatArray? = when (selectShape) {
+            SelectShape.RECT, SelectShape.ELLIPSE -> if (tap) null else selectOutline()
+            SelectShape.LASSO -> lasso.toFloatArray().takeIf { it.size >= 6 && !(tap && linkedNames.isNotEmpty()) }
             SelectShape.BRUSH -> {
                 val b = brushSel
                 brushSel = null
@@ -1345,11 +3154,26 @@ class PaintEngine(
                 return
             }
         }
-        if (shape == null) {
-            if (tap && selectMode == SelectMode.NEW) setSelection(null)
+        areaHandler?.let { take ->
+            if (area != null) FrameMath.boundsOf(area).let { if (max(it[2] - it[0], it[3] - it[1]) >= SMALL_AREA_MM * max(1f, pageMm)) take(area) }
+            else if (tap) post(Command.PickAt(linkedLayers().map { it.id }, dragEnd[0], dragEnd[1], PICK_DP * density * docPerPx()) { p ->
+                if (p != null) main.post { areaHandler?.invoke(p.quad) }
+            })
             return
         }
-        setSelection(SelectionOps.combine(selection, shape, selectMode))
+        if (area == null) {
+            if (tap && selectMode == SelectMode.NEW) tapSelect(dragEnd[0], dragEnd[1])
+            return
+        }
+        val shape = SelectionOps.pathMask(docW, docH, pathOf(area), selectFeather)
+        if (selectMode == SelectMode.NEW) setSelection(shape, area) else setSelection(SelectionOps.combine(selection, shape, selectMode))
+        if (selectByButton) listener.onLoopSelected()
+    }
+
+    /** Ketukan memilih benda di titik itu; di tempat kosong, pilihannya dilepas. */
+    fun tapSelect(x: Float, y: Float) {
+        if (selection != null || held != null) setSelection(null)
+        if (linkedNames.isNotEmpty()) pickAt(x, y)
     }
 
     private fun paintSelection(x: Float, y: Float) {
@@ -1440,71 +3264,105 @@ class PaintEngine(
 
     // ---------------------------------------------------------------- gestur canvas (CV-01, CV-02)
 
+    /** Pointer jari yang boleh menggeser; telapak tidak termasuk. */
+    private fun navigating(e: MotionEvent, excludeIndex: Int = -1) =
+        (0 until e.pointerCount).filter { it != excludeIndex && touches.roleOf(keyOf(e, it)) == TouchArbiter.Role.NAVIGATE }
+
     private fun startGesture(e: MotionEvent) {
         mode = Mode.GESTURE
-        gestureStart = SystemClock.uptimeMillis()
-        gestureMaxPointers = 0
+        gestureStart = e.eventTime
         gestureMoved = 0f
+        gestureLive = false
+        gestureFrom.set(viewMatrix)
+        gestureUnit = strip()?.let { it.unit(it.center(inView(), around.open)).first } ?: -1
+        fromEnd = stripEnd() != null
+        pulled = 0f
+        speed?.recycle(); speed = VelocityTracker.obtain()
+        gestureContacts.clear()
+        gestureContacts.addAll(touches.navigators)
         resetGestureBaseline(e)
-        if (prevCount == 1 && !fingerDraws) {
-            longPressX = prevCx; longPressY = prevCy
+        longPressX = prevCx; longPressY = prevCy
+        if (prevCount == 1 && (!touches.fingerDraws && !touches.navigateOnly || picksTextByHold())) {
             main.postDelayed(longPress, LONG_PRESS_MS)
         }
     }
 
     /** Titik acuan baru setiap jumlah jari berubah supaya canvas tidak melompat. */
     private fun resetGestureBaseline(e: MotionEvent, excludeIndex: Int = -1) {
-        var count = 0
-        var sx = 0f; var sy = 0f
-        val ix = IntArray(2)
-        for (i in 0 until e.pointerCount) {
-            if (i == excludeIndex || e.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
-            if (count < 2) ix[count] = i
-            sx += e.getX(i); sy += e.getY(i)
-            count++
-        }
-        gestureMaxPointers = maxOf(gestureMaxPointers, count)
-        prevCount = minOf(count, 2)
-        if (count == 0) return
-        if (prevCount >= 2) {
-            val x0 = e.getX(ix[0]); val y0 = e.getY(ix[0]); val x1 = e.getX(ix[1]); val y1 = e.getY(ix[1])
-            prevCx = (x0 + x1) / 2f; prevCy = (y0 + y1) / 2f
-            prevDist = hypot(x1 - x0, y1 - y0)
-            prevAngle = Math.toDegrees(atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())).toFloat()
-        } else {
-            prevCx = sx / count; prevCy = sy / count
-        }
+        val ix = navigating(e, excludeIndex)
+        prevCount = min(ix.size, 2)
+        if (ix.isEmpty()) return
+        measure(e, ix)
+        prevCx = gx; prevCy = gy; prevDist = gDist; prevAngle = gAngle
+    }
+
+    private var gx = 0f
+    private var gy = 0f
+    private var gDist = 0f
+    private var gAngle = 0f
+
+    /** Titik tengah, jarak, dan sudut dua jari pertama. */
+    private fun measure(e: MotionEvent, ix: List<Int>) {
+        val x0 = e.getX(ix[0]); val y0 = e.getY(ix[0])
+        if (ix.size < 2) { gx = x0; gy = y0; gDist = 0f; gAngle = 0f; return }
+        val x1 = e.getX(ix[1]); val y1 = e.getY(ix[1])
+        gx = (x0 + x1) / 2f; gy = (y0 + y1) / 2f
+        gDist = hypot(x1 - x0, y1 - y0)
+        gAngle = Math.toDegrees(atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())).toFloat()
+    }
+
+    /** Halaman boleh diputar dua jari. */
+    private val turnable get() = rotateCanvas && pageFlow == PageFlow.SINGLE
+
+    /** Jarak yang ditempuh jari sejak acuan terakhir: geseran, cubitan, dan putaran di tempat. */
+    private fun travelled(): Float {
+        val turn = if (prevCount == 2 && turnable) Math.IEEEremainder((gAngle - prevAngle).toDouble(), 360.0) else 0.0
+        return hypot(gx - prevCx, gy - prevCy) + abs(gDist - prevDist) + abs(Math.toRadians(turn)).toFloat() * gDist / 2f
     }
 
     private fun moveGesture(e: MotionEvent) {
-        val ix = IntArray(2)
-        var count = 0
-        for (i in 0 until e.pointerCount) {
-            if (e.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
-            if (count < 2) ix[count] = i
-            count++
-        }
-        if (count == 0) return
-        if (minOf(count, 2) != prevCount) { resetGestureBaseline(e); return }
-        if (count >= 2) {
-            val x0 = e.getX(ix[0]); val y0 = e.getY(ix[0]); val x1 = e.getX(ix[1]); val y1 = e.getY(ix[1])
-            val cx = (x0 + x1) / 2f; val cy = (y0 + y1) / 2f
-            val dist = hypot(x1 - x0, y1 - y0)
-            val angle = Math.toDegrees(atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())).toFloat()
-            gestureMoved += hypot(cx - prevCx, cy - prevCy) + abs(dist - prevDist)
-            viewMatrix.postTranslate(cx - prevCx, cy - prevCy)
-            if (prevDist > 1f) viewMatrix.postScale(clampScale(dist / prevDist), clampScale(dist / prevDist), cx, cy)
-            if (rotateCanvas) viewMatrix.postRotate(angle - prevAngle, cx, cy)
-            prevCx = cx; prevCy = cy; prevDist = dist; prevAngle = angle
-        } else {
-            val x = e.getX(ix[0]); val y = e.getY(ix[0])
-            gestureMoved += hypot(x - prevCx, y - prevCy)
+        val ix = navigating(e)
+        if (ix.isEmpty()) return
+        speed?.addMovement(e)
+        if (min(ix.size, 2) != prevCount) { resetGestureBaseline(e); return }
+        measure(e, ix)
+        if (!gestureLive) {
+            // Jari atau telapak yang hanya bergetar tidak menggeser halaman.
+            val moved = travelled()
+            gestureMoved = max(gestureMoved, moved)
             if (gestureMoved > SLOP) main.removeCallbacks(longPress)
-            viewMatrix.postTranslate(x - prevCx, y - prevCy)
-            prevCx = x; prevCy = y
+            if (moved <= touches.slopDp(gestureContacts, gestureStart, e.eventTime) * density) return
+            gestureLive = true
+            gestureLiveAt = e.eventTime
+            gestureTravel = moved
+            // Halaman mulai bergerak dari sini, bukan melompat sejauh ambangnya.
+            prevCx = gx; prevCy = gy; prevDist = gDist; prevAngle = gAngle
+            return
         }
+        gestureTravel += travelled()
+        if (strip() != null) { dragStrip(gx - prevCx, gy - prevCy, if (prevCount == 2 && prevDist > 1f && !zoomLocked) gDist / prevDist else 1f); prevCx = gx; prevCy = gy; prevDist = gDist; prevAngle = gAngle; return }
+        viewMatrix.postTranslate(gx - prevCx, gy - prevCy)
+        if (prevCount == 2) {
+            if (prevDist > 1f && !zoomLocked) viewMatrix.postScale(clampScale(gDist / prevDist), clampScale(gDist / prevDist), gx, gy)
+            if (turnable) viewMatrix.postRotate(gAngle - prevAngle, gx, gy)
+        }
+        prevCx = gx; prevCy = gy; prevDist = gDist; prevAngle = gAngle
+        leash()
         publishView()
     }
+
+    private val docBox = RectF()
+
+    /** Halaman tidak bisa hilang dari layar: sebagian tepinya selalu tertinggal supaya bisa ditarik kembali. */
+    private fun leash() {
+        docBox.set(0f, 0f, docW.toFloat(), docH.toFloat())
+        viewMatrix.mapRect(docBox)
+        val a = area(); val keep = LEASH_DP * density
+        if (a.usable) viewMatrix.postTranslate(PageFit.leash(docBox.left, docBox.right, a.l, a.r, keep), PageFit.leash(docBox.top, docBox.bottom, a.t, a.b, keep))
+    }
+
+    /** Cubitan tidak mengubah ukuran; menggeser tetap bisa. */
+    var zoomLocked = false
 
     private fun clampScale(factor: Float): Float {
         val s = currentScale()
@@ -1517,16 +3375,39 @@ class PaintEngine(
         return sqrt(v[0] * v[0] + v[3] * v[3])
     }
 
-    private fun endGesture(allowTap: Boolean) {
+    /** Pen mengambil alih, atau sistem membatalkan sentuhannya. Geseran ulah telapak dikembalikan ke posisi semula. */
+    private fun abortGesture(now: Long) {
         main.removeCallbacks(longPress)
-        if (mode != Mode.GESTURE) return
-        val duration = SystemClock.uptimeMillis() - gestureStart
-        if (allowTap && duration < TAP_MS && gestureMoved < TAP_SLOP) {
-            when (gestureMaxPointers) {
-                1 -> fingerTapHandler?.let { h -> val d = toDoc(longPressX, longPressY); h(d[0], d[1]) }
-                2 -> if (gestureUndo) undo()
-                3 -> if (gestureRedo) redo()
+        pulled = 0f
+        if (gestureLive && touches.undoesGesture(gestureContacts, gestureStart, gestureLiveAt, gestureTravel / touches.pxPerMm, now)) {
+            viewMatrix.set(gestureFrom)
+            publishView()
+        }
+        gestureLive = false
+    }
+
+    private fun endGesture(now: Long) {
+        main.removeCallbacks(longPress)
+        // Jari yang menghentikan guliran bukan ketukan.
+        if (halted && !gestureLive) { halted = false; release(0f, 0f); return }
+        halted = false
+        if (now - gestureStart < TAP_MS && !gestureLive && gestureMoved < TAP_SLOP && touches.tapAllowed(gestureContacts)) {
+            when (gestureContacts.size) {
+                1 -> {
+                    val tapX = longPressX; val tapY = longPressY
+                    if (turnUnder(tapX, tapY)) { afterOpen = { fingerTapped(tapX, tapY) }; return }
+                    if (!fingerTapped(tapX, tapY)) fingerTap(tapX, tapY, now)
+                }
+                2 -> if (gestureUndo) tapLater { undo() }
+                3 -> if (gestureRedo) tapLater { redo() }
             }
+        }
+        if (!gestureLive) return
+        if (strip() != null) {
+            val id = gestureContacts.lastOrNull()?.let { TouchArbiter.pointerOf(it.key) } ?: 0
+            speed?.computeCurrentVelocity(1000, view.resources.displayMetrics.density * MAX_FLING_DP)
+            release(speed?.getXVelocity(id) ?: 0f, speed?.getYVelocity(id) ?: 0f)
+            return
         }
         // Snap rotasi ke 0 derajat bila mendekati (CV-01).
         val v = FloatArray(9)
@@ -1538,22 +3419,52 @@ class PaintEngine(
         }
     }
 
+    /** Satu jari mengetuk halaman terbuka; true = ketukannya sudah dipakai. */
+    private fun fingerTapped(x: Float, y: Float): Boolean {
+        val loop = pendingLoop
+        pendingLoop = null
+        val typed = if (tool == Tool.TEXT) textTap else null
+        typed?.let { t -> toDoc(x, y).let { d -> t(d[0], d[1]) } }
+        if (typed != null || loop != null && selectLoop(loop, x, y) || toDoc(x, y).let { d -> fingerTapHandler?.invoke(d[0], d[1]) == true }) return true
+        // Jari juga bisa memilih benda, walaupun menulisnya hanya dengan pena.
+        val d = toDoc(x, y).copyOf()
+        when (tool) {
+            Tool.TRANSFORM -> transformAt(d[0], d[1])
+            Tool.SELECT -> if (pickText && textPicker != null) textPicker?.invoke(TextDrag.TAP, d[0], d[1]) else if (linkedNames.isNotEmpty()) tapSelect(d[0], d[1])
+            else -> Unit
+        }
+        return false
+    }
+
+    /** Ketukan beberapa jari menunggu sebentar: bila pen segera mendarat, itu telapak yang sedang mengatur posisi. */
+    private fun tapLater(action: () -> Unit) {
+        settleTap(run = true)
+        pendingTap = Runnable { pendingTap = null; action() }.also { main.postDelayed(it, TAP_CONFIRM_MS) }
+    }
+
+    private fun settleTap(run: Boolean) {
+        val r = pendingTap ?: return
+        main.removeCallbacks(r)
+        pendingTap = null
+        if (run) r.run()
+    }
+
     // ---------------------------------------------------------------- penempatan gambar & transform
 
     private var placeCount = 0
     private val placePrev = FloatArray(4) // cx, cy, dist, angle di koordinat dokumen
 
-    private fun handlePlace(e: MotionEvent, isImage: Boolean): Boolean {
-        val m = if (isImage) placeMatrix else tMatrix
+    private fun handlePlace(e: MotionEvent): Boolean {
+        val m = moving
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> placeBaseline(e, -1)
             MotionEvent.ACTION_POINTER_UP -> placeBaseline(e, e.actionIndex)
             MotionEvent.ACTION_MOVE -> {
-                val n = minOf(e.pointerCount, 2)
-                if (n != placeCount) { placeBaseline(e, -1); return true }
-                val p0 = toDoc(e.getX(0), e.getY(0)).copyOf()
-                if (n == 2) {
-                    val p1 = toDoc(e.getX(1), e.getY(1)).copyOf()
+                val idx = placePointers(e)
+                if (idx.size != placeCount) { placeBaseline(e, -1); return true }
+                val p0 = toDoc(e.getX(idx[0]), e.getY(idx[0])).copyOf()
+                if (idx.size == 2) {
+                    val p1 = toDoc(e.getX(idx[1]), e.getY(idx[1])).copyOf()
                     val cx = (p0[0] + p1[0]) / 2f; val cy = (p0[1] + p1[1]) / 2f
                     val dist = hypot(p1[0] - p0[0], p1[1] - p0[1])
                     val angle = Math.toDegrees(atan2((p1[1] - p0[1]).toDouble(), (p1[0] - p0[0]).toDouble())).toFloat()
@@ -1565,15 +3476,21 @@ class PaintEngine(
                     m.postTranslate(p0[0] - placePrev[0], p0[1] - placePrev[1])
                     placePrev[0] = p0[0]; placePrev[1] = p0[1]
                 }
-                if (isImage) post(Command.PlaceUpdate(matrixValues(placeMatrix), placeOpacity)) else sendTransform()
+                sendTransform()
             }
             else -> Unit
         }
         return true
     }
 
+    /** Sentuhan yang memindahkan: pen saja bila ada (telapak diabaikan), selain itu paling banyak dua jari. */
+    private fun placePointers(e: MotionEvent, exclude: Int = -1): List<Int> {
+        val all = (0 until e.pointerCount).filter { it != exclude }
+        return all.filter { isPen(e.getToolType(it)) }.take(1).ifEmpty { all.take(2) }
+    }
+
     private fun placeBaseline(e: MotionEvent, exclude: Int) {
-        val idx = (0 until e.pointerCount).filter { it != exclude }.take(2)
+        val idx = placePointers(e, exclude)
         placeCount = idx.size
         if (idx.isEmpty()) return
         val p0 = toDoc(e.getX(idx[0]), e.getY(idx[0])).copyOf()
@@ -1587,53 +3504,46 @@ class PaintEngine(
         }
     }
 
-    /** Transform: seret pegangan sudut (distort/skala), seret isi = geser, dua jari = skala & putar. */
+    /** Pindahkan dan foto yang baru disisipkan: seret sudut (distort/skala), seret isi = geser, dua jari = skala & putar. */
     private fun handleTransform(e: MotionEvent): Boolean {
+        val used = placePointers(e)
+        val distort = transformDistort && !placing
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                val d = toDoc(e.getX(0), e.getY(0))
-                dragHandle = nearestHandle(d[0], d[1], currentCorners())
-                if (dragHandle < 0) return handlePlace(e, isImage = false)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (used.size > 1) { dragHandle = -1; return if (distort) true else handlePlace(e) }
+                // Telapak menyusul saat pen sudah memegang: diabaikan.
+                if (e.actionIndex != used[0]) return true
+                val d = toDoc(e.getX(used[0]), e.getY(used[0]))
+                val reach = GRIP_DP * density * docPerPx()
+                dragHandle = if (distort) FrameMath.nearest(d[0], d[1], currentCorners(), reach)
+                else FrameMath.grip(d[0], d[1], currentCorners(), renderer.frame?.knob, reach).let { if (it == FrameMath.INSIDE) FrameMath.NONE else it }
+                if (dragHandle < 0) return handlePlace(e)
                 dragStart = floatArrayOf(d[0], d[1])
+                dragFrom.set(moving)
             }
             MotionEvent.ACTION_MOVE -> {
-                if (dragHandle >= 0 && e.pointerCount == 1) {
-                    val d = toDoc(e.getX(0), e.getY(0))
-                    if (transformDistort) {
+                if (dragHandle >= 0 && used.size == 1) {
+                    val d = toDoc(e.getX(used[0]), e.getY(used[0]))
+                    if (distort) {
                         tCorners[dragHandle * 2] = d[0]; tCorners[dragHandle * 2 + 1] = d[1]
                     } else {
-                        // Skala seragam terhadap sudut seberang.
-                        val c = boundsCorners(tMatrix)
-                        val opp = (dragHandle + 2) % 4
-                        val ox = c[opp * 2]; val oy = c[opp * 2 + 1]
-                        val before = hypot(dragStart[0] - ox, dragStart[1] - oy)
-                        val after = hypot(d[0] - ox, d[1] - oy)
-                        if (before > 1f) tMatrix.postScale(after / before, after / before, ox, oy)
+                        moving.set(dragFrom)
+                        moving.postConcat(pulled(boundsCorners(dragFrom), dragHandle, dragStart, d[0], d[1]))
                     }
-                    dragStart = floatArrayOf(d[0], d[1])
                     sendTransform()
-                } else if (!transformDistort) {
+                } else if (!distort) {
                     dragHandle = -1
-                    return handlePlace(e, isImage = false)
+                    return handlePlace(e)
                 }
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (e.actionIndex != used[0] && used.size == 1) return true // telapak diangkat, pen masih memegang
                 dragHandle = -1
-                if (!transformDistort) return handlePlace(e, isImage = false)
+                if (!distort) return handlePlace(e)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragHandle = -1
         }
         return true
-    }
-
-    private fun nearestHandle(x: Float, y: Float, c: FloatArray): Int {
-        val reach = 36f * docPerPx()
-        var best = -1; var bestD = reach
-        for (i in 0 until 4) {
-            val d = hypot(c[i * 2] - x, c[i * 2 + 1] - y)
-            if (d < bestD) { bestD = d; best = i }
-        }
-        return best
     }
 
     /** Seret titik pusat simetri atau titik hilang perspektif. */
@@ -1641,7 +3551,7 @@ class PaintEngine(
         if (e.pointerCount > 1) return true
         val d = toDoc(e.getX(0), e.getY(0))
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> dragHandle = nearestHandle(d[0], d[1], guideHandleList()).let { if (it < 0) -2 else it }
+            MotionEvent.ACTION_DOWN -> dragHandle = FrameMath.nearest(d[0], d[1], guideHandleList(), GRIP_DP * density * docPerPx()).let { if (it < 0) -2 else it }
             MotionEvent.ACTION_MOVE -> if (dragHandle >= 0) {
                 val persp = perspective
                 val sym = symmetry
@@ -1667,8 +3577,6 @@ class PaintEngine(
         val list = ArrayList<Float>()
         perspective?.let { p -> p.handles().forEach { list.add(it) } }
         symmetry?.let { list.add(it.cx); list.add(it.cy) }
-        // nearestHandle memeriksa 4 pegangan; isi sisa dengan titik jauh.
-        while (list.size < 8) list.add(-1e9f)
         return list.toFloatArray()
     }
 
@@ -1689,30 +3597,73 @@ class PaintEngine(
 
     private fun updateGuides() {
         val lines = ArrayList<Float>()
+        val pale = ArrayList<Float>()
         val handles = ArrayList<Float>()
         symmetry?.let { s ->
-            s.guideLines(docW, docH).forEach { lines.add(it) }
+            s.guideLines(docW, docH).forEach { pale.add(it) }
             if (guideEdit) { handles.add(s.cx); handles.add(s.cy) }
         }
         perspective?.let { p ->
-            if (tool == Tool.BRUSH || tool == Tool.ERASER || guideEdit) p.guideLines(docW, docH).forEach { lines.add(it) }
+            if (tool == Tool.BRUSH || tool == Tool.ERASER || guideEdit) p.guideLines(docW, docH).forEach { pale.add(it) }
             if (guideEdit) p.handles().forEach { handles.add(it) }
         }
         tempLines.forEach { lines.add(it) }
-        highlight.forEach { lines.add(it) }
-        playbackBoxes.forEach { lines.add(it) }
+        renderer.softBoxes = highlight + playbackBoxes
+        markBoxes.forEach { lines.add(it) }
         linkLines.forEach { lines.add(it) }
-        commentLines.forEach { lines.add(it) }
         tapeLines.forEach { lines.add(it) }
-        tempHandles.forEach { handles.add(it) }
-        renderer.guideLines = lines.toFloatArray()
+        baseLines = lines.toFloatArray()
+        renderer.guideLines = if (eraseRing.isEmpty()) baseLines else baseLines + eraseRing
+        renderer.paleLines = pale.toFloatArray()
         renderer.guideHandles = handles.toFloatArray()
         requestRedraw()
     }
+    /** Garis bantu tanpa lingkaran penghapus: lingkaran itu bergerak tiap sentuhan, sisanya jarang berubah. */
+    private var baseLines = FloatArray(0)
+    private var eraseRing = FloatArray(0)
 
-    /** Warna kanvas di sekitar kertas. */
-    fun setSurround(argb: Int) {
-        if (renderer.surround == argb) return
+    /** Lingkaran seukuran ujung penghapus di titik dokumen [at]; null = sembunyikan. Pemanggil yang meminta gambar ulang. */
+    private fun setEraseRing(at: FloatArray?, r: Float = strokeBrush.size * 0.5f) {
+        eraseRing = if (at == null) FloatArray(0) else {
+            polyline(FloatArray(RING * 2) { i ->
+                val a = (i / 2) * 2f * Math.PI.toFloat() / RING
+                if (i % 2 == 0) at[0] + cos(a) * r else at[1] + sin(a) * r
+            }, closed = true)
+        }
+        renderer.guideLines = if (eraseRing.isEmpty()) baseLines else baseLines + eraseRing
+    }
+
+    private var lastTapAt = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+
+    /** Jari mengetuk dua kali: dari halaman penuh ke selebar layar di titik itu, dan sebaliknya. */
+    private fun fingerTap(x: Float, y: Float, now: Long) {
+        val twice = now - lastTapAt < DOUBLE_TAP_MS && hypot(x - lastTapX, y - lastTapY) < DOUBLE_TAP_DP * density
+        lastTapAt = if (twice) 0L else now; lastTapX = x; lastTapY = y
+        if (!twice || !doubleTapZoom || zoomLocked || docW == 0) return
+        val a = area(); val full = whole() ?: return
+        if (currentScale() > full.scale * 1.05f || moved() && pageFlow == PageFlow.SINGLE) { fitToView(); return }
+        if (pageFlow == PageFlow.DOWN) {
+            byHand = false
+            val s = columnWidth(a) / docW
+            place(tidy(Placement(s, 0f, y - toDoc(x, y)[1] * s)), smooth = true, fitted = false)
+            return
+        }
+        byHand = pageFlow != PageFlow.SINGLE
+        val wide = PageFit.width(docW.toFloat(), docH.toFloat(), a, 12f * density) ?: return
+        // Titik yang diketuk tetap di bawah jari; halaman yang sudah selebar layar diperbesar dua kali.
+        val s = if (wide.scale > full.scale * 1.15f) wide.scale else full.scale * 2f
+        val d = toDoc(x, y)
+        val left = if (docW * s <= a.w) a.l + (a.w - docW * s) / 2f else (x - d[0] * s).coerceIn(a.r - docW * s - 12f * density, a.l + 12f * density)
+        val top = if (docH * s <= a.h) a.t + (a.h - docH * s) / 2f else (y - d[1] * s).coerceIn(a.b - docH * s - 12f * density, a.t + 12f * density)
+        place(tidy(Placement(s, left, top)), smooth = true)
+    }
+
+    /** Warna kanvas di sekitar kertas, dan warna garis bantu di atas kertas ([guide]). */
+    fun setSurround(argb: Int, guide: Int) {
+        renderer.shadowSize = SHADOW_DP * density
+        renderer.guideColor = floatArrayOf((guide shr 16 and 255) / 255f, (guide shr 8 and 255) / 255f, (guide and 255) / 255f)
         renderer.surround = argb
         if (state.value.ready) publishView()
     }
@@ -1721,13 +3672,21 @@ class PaintEngine(
         viewMatrix.invert(inverse)
         val v = FloatArray(9)
         viewMatrix.getValues(v)
-        renderer.viewGl = floatArrayOf(
+        viewGl = floatArrayOf(
             v[0], v[3], 0f, 0f,
             v[1], v[4], 0f, 0f,
             0f, 0f, 1f, 0f,
             v[2], v[5], 0f, 1f,
         )
-        requestRedraw()
+        val s = strip()
+        renderer.look = Look(viewGl, epoch, if (s == null) emptyList() else around.boxes(screenRect()), lens)
+        if (s != null) {
+            around.ask(screenRect(), v[0], calm = false)
+            if (rolling || gliding != null || mode == Mode.GESTURE && gestureLive) announce(s.center(inView(), around.open))
+        }
+        // Pegangan berjarak tetap di layar, jadi tempatnya di kertas berubah bersama zoom.
+        if (held != null || transforming) showFrame() else requestRedraw()
+        viewWatchers.toList().forEach { it() }
     }
 
     private fun matrixValues(m: android.graphics.Matrix) = FloatArray(9).also { m.getValues(it) }
@@ -1745,13 +3704,68 @@ class PaintEngine(
 
     companion object {
         private const val INVALID = -1
+        private val NO_POINTS = FloatArray(0)
+        /** Laso kosong yang lebih kecil dari ini (mm) hanya ketukan yang meleset. */
+        private const val SMALL_AREA_MM = 5f
+        /** Jarak salinan dari aslinya. */
+        private const val COPY_MM = 8f
+        private const val FRAME_PAD_DP = 6f
+        private const val KNOB_DP = 30f
+        private const val MIN_FRAME_DP = 16f
+        /** Jangkauan pegangan bingkai, dan geseran sebelum isinya ikut bergerak. */
+        private const val GRIP_DP = 24f
+        /** Sisi yang lebih pendek dari ini tidak diberi pegangan di tengahnya. */
+        private const val SIDE_ROOM_DP = 84f
+        private const val END_GAP_DP = 13f
+        /** Ujung garis sedekat ini melekat ke titik sambungan bentuk lain. */
+        private const val PORT_REACH_DP = 16f
+        private const val TIE_DP = 2f
+        /** Benda yang digeser menempel ke patokan sedekat ini. */
+        private const val ALIGN_DP = 5f
+        private const val SQUARE_SNAP = 0.045f
+        private const val GRIP_SLOP_DP = 5f
+        private const val PICK_DP = 10f
         private const val LONG_PRESS_MS = 450L
         private const val QUICKSHAPE_MS = 550L
+        /** Gerakan di bawah ini selama [QUICKSHAPE_MS] dianggap pena yang ditahan diam. */
+        private const val STILL_MM = 0.8f
         private const val TAP_MS = 280L
         /** Tinggi kanvas (dp) di bawah ini dianggap layar pendek. */
         private const val SHORT_VIEW_DP = 420f
+        private const val GLIDE_MS = 240L
+        private const val SHIFT_MS = 180L
+        private const val DOUBLE_TAP_MS = 320L
+        private const val DOUBLE_TAP_DP = 32f
+        /** Bagian halaman (dp) yang selalu tertinggal di layar. */
+        private const val LEASH_DP = 120f
+        private const val SHADOW_DP = 18f
+        /** Di layar mendatar yang lebih lebar dari ini, halaman menurun hanya memakai [WIDE_SHARE] lebarnya. */
+        private const val WIDE_VIEW_DP = 700f
+        private const val WIDE_SHARE = 0.78f
+        private const val STRIP_EDGE_DP = 12f
+        /** Hambatan menarik halaman melewati ujung buku, dan jarak tarikannya untuk menambah halaman. */
+        private const val RUBBER = 0.4f
+        private const val PULL_DP = 64f
+        private const val PULL_MAX_SPEED_DP = 500f
+        private const val MIN_FLING_DP = 60f
+        private const val MAX_FLING_DP = 6000f
+        private const val SWIPE_DP = 320f
+        private const val SETTLE_MS = 140L
+        private const val TURN_MS = 8000L
+        private const val FAR = 10_000_000
+        /** Gambar halaman tetangga di perangkat bermemori kecil. */
+        private const val SMALL_SIDE_PX = 1000
+        private const val SMALL_MEMORY = 3_600_000_000L
+        /** Sisi terpanjang gambar ulang kertas (px); batas tekstur yang ada di semua perangkat. */
+        private const val PAPER_MAX_SIDE = 4096f
+        private const val MAX_PARKS = 2
         private const val SLOP = 18f
         private const val TAP_SLOP = 40f
+        private const val TAP_CONFIRM_MS = 90L
+        private const val HOVER_FRAME_MS = 12L
+        /** Lingkaran bisa diketuk selama ini setelah digambar. */
+        private const val LOOP_MS = 3000L
+        private const val RING = 32
         private const val SNAP_DEG = 6f
         private const val MIN_SCALE = 0.05f
         private const val MAX_SCALE = 32f
@@ -1763,6 +3777,7 @@ class PaintEngine(
 class PointList {
     private var data = FloatArray(Stroke.POINT_STRIDE * 128)
     private var size = 0
+    val count get() = size
 
     fun add(x: Float, y: Float, p: Float, tilt: Float, t: Float) {
         if ((size + 1) * Stroke.POINT_STRIDE > data.size) data = data.copyOf(data.size * 2)
@@ -1772,4 +3787,7 @@ class PointList {
     }
 
     fun toArray(): FloatArray = data.copyOf(size * Stroke.POINT_STRIDE)
+
+    /** Titik mulai urutan [from] sebagai x-y saja. */
+    fun xy(from: Int) = FloatArray((size - from) * 2) { data[(from + it / 2) * Stroke.POINT_STRIDE + it % 2] }
 }

@@ -17,7 +17,7 @@ data class Tape(val id: String, val pageId: String, val l: Float, val t: Float, 
 data class TapeState(val tapes: List<Tape>, val updatedAt: Long, val sentAt: Long)
 
 object Tapes {
-    val COLORS = listOf(0xFFFFB74D.toInt(), 0xFF81C784.toInt(), 0xFF64B5F6.toInt(), 0xFFF06292.toInt(), 0xFF9E9E9E.toInt())
+    val COLORS = listOf(0xFFF3BE6B.toInt(), 0xFF9CCBA1.toInt(), 0xFF93BAEA.toInt(), 0xFFE9A0B8.toInt(), 0xFFB3B6C1.toInt())
     const val MAX_PER_NOTEBOOK = 2000
 
     fun create(pageId: String, b: FloatArray, color: Int) =

@@ -38,7 +38,6 @@ class TodayAndPlaybackTest {
         assertEquals(listOf("b" to 2, "a" to 1), t.decks.map { it.book.id to it.due.size })
         assertEquals(listOf("b1", "a1", "b2"), Today.queue(t.decks).map { it.id })
         assertEquals("b", t.last?.id); assertNull(t.nextClass)
-        assertEquals("2 kuliah, mulai 08.30 · Kuis besok · 3 kartu perlu diulang", Today.summary(t, now.toLocalDate()))
     }
 
     @Test fun lockedBookKeepsItsCardsPrivateButShowsItsSchedule() {
@@ -58,10 +57,7 @@ class TodayAndPlaybackTest {
         assertEquals(LocalDate.of(2027, 1, 11), only.nextClass!!.third)
     }
 
-    @Test fun nothingToShowGivesNoSummary() {
-        val far = nb("a").copy(exams = listOf(Exam("UAS", LocalDate.of(2027, 1, 19))))
-        assertNull(Today.summary(Today.build(listOf(far), now) { emptyList() }, now.toLocalDate()))
-        assertNull(Today.summary(Today.build(emptyList(), now) { emptyList() }, now.toLocalDate()))
+    @Test fun tellsHowSoonItStarts() {
         assertEquals("Sudah mulai", Today.startsIn(ClassSlot(1, 530), now))
         assertEquals("45 menit lagi", Today.startsIn(ClassSlot(1, 585), now))
         assertEquals("1 jam 5 menit lagi", Today.startsIn(ClassSlot(1, 605), now))

@@ -1,68 +1,43 @@
 package com.drawpaint.app.ui
 
-import com.drawpaint.app.tr
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.Tapes
+import com.drawpaint.app.tr
 
-/** Selotip penutup: pasang di area terpilih, buka/tutup semua, hapus yang sedang terbuka. */
+/** Selotip penutup di halaman ini: warnanya, memasangnya, dan membuka atau menutup semuanya sekaligus. */
 @Composable
-fun TapeDialog(
-    color: Int,
-    onColor: (Int) -> Unit,
-    count: Int,
-    revealedCount: Int,
-    onCover: () -> Unit,
-    onRevealAll: () -> Unit,
-    onCoverAll: () -> Unit,
-    onDeleteRevealed: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(tr("Selotip penutup")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("Tutupi jawaban atau istilah untuk latihan mengingat. Ketuk selotip dengan jari untuk membuka atau menutupnya. ") +
-                    tr("Selotip tidak mengubah tulisan dan tidak ikut diekspor."), color = TextSecondary, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Tapes.COLORS.forEach { c ->
-                        Box(
-                            Modifier.size(32.dp).clip(CircleShape).background(Color(c))
-                                .border(if (c == color) 3.dp else 0.dp, TextPrimary, CircleShape)
-                                .clickable { onColor(c) },
-                        )
-                    }
-                }
-                ToolButton(tr("▬ Tutup area terpilih"), Modifier.fillMaxWidth(), onClick = onCover)
-                Text(tr("Pilih dulu tulisan dengan alat Seleksi (kotak atau laso), lalu ketuk tombol di atas."), color = TextSecondary, fontSize = 11.sp)
-                if (count > 0) {
-                    Text(tr("Di halaman ini: %1\$s selotip, %2\$s terbuka", count, revealedCount), color = TextPrimary, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ToolButton(tr("Buka semua"), Modifier.weight(1f), onClick = onRevealAll)
-                        ToolButton(tr("Tutup semua"), Modifier.weight(1f), onClick = onCoverAll)
-                    }
-                    if (revealedCount > 0) ToolButton(tr("Hapus selotip yang terbuka (%1\$s)", revealedCount), Modifier.fillMaxWidth(), onClick = onDeleteRevealed)
+internal fun TapePanel(color: Int, onColor: (Int) -> Unit, count: Int, open: Int, canCover: Boolean, onCover: () -> Unit, onOpenAll: () -> Unit, onCloseAll: () -> Unit, onDeleteOpen: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        PanelNote(tr("Tutupi jawaban atau istilah untuk latihan mengingat. Ketuk selotip dengan jari untuk membuka atau menutupnya."))
+        if (canCover) {
+            Column {
+                PartTitle(tr("Warna"))
+                TapeColors(color, onColor)
+            }
+            AppButton(tr("Pasang selotip"), onCover, Modifier.fillMaxWidth(), icon = "tape")
+        }
+        if (count > 0) {
+            SettingGroup(tr("Di halaman ini"), note = if (open == 0) tr("%1\$s selotip, semuanya tertutup.", count) else tr("%1\$s selotip, %2\$s terbuka.", count, open)) {
+                LinkRow(tr("Buka semua"), onOpenAll, icon = "eye", enabled = open < count, trailing = null)
+                RowDivider()
+                LinkRow(tr("Tutup semua"), onCloseAll, icon = "eye_off", enabled = open > 0, trailing = null)
+                if (canCover) {
+                    RowDivider()
+                    LinkRow(tr("Hapus selotip yang terbuka"), onDeleteOpen, icon = "delete", danger = true, enabled = open > 0, trailing = null)
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Tutup")) } },
-    )
+        }
+        PanelNote(tr("Selotip tidak mengubah tulisan dan tidak ikut diekspor."))
+    }
+}
+
+@Composable
+internal fun TapeColors(color: Int, onColor: (Int) -> Unit) {
+    Row { Tapes.COLORS.forEach { c -> ColorDot(c, c == color, size = 28.dp, footprint = 44.dp) { onColor(c) } } }
 }

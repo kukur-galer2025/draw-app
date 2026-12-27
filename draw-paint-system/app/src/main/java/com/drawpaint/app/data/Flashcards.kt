@@ -9,15 +9,18 @@ import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.drawpaint.app.data.cloud.StudySync
 
-/** Satu sisi kartu: area di halaman buku (piksel halaman). */
-data class CardSide(val pageId: String, val l: Float, val t: Float, val r: Float, val b: Float) {
+/** Satu sisi kartu: area di halaman buku (piksel halaman), atau [text] yang diketik. Kartu bertulisan tetap menempel di halaman asalnya. */
+data class CardSide(val pageId: String, val l: Float, val t: Float, val r: Float, val b: Float, val text: String? = null) {
     val width get() = r - l
     val height get() = b - t
+
+    companion object { fun written(pageId: String, text: String) = CardSide(pageId, 0f, 0f, 0f, 0f, text.trim().take(Flashcards.MAX_TEXT)) }
 }
 
 /**
- * Kartu hafalan dari tulisan sendiri: area pertanyaan dan area jawaban (boleh di halaman berbeda), dengan jadwal
+ * Kartu hafalan: pertanyaan dan jawabannya (boleh di halaman berbeda) dari tulisan sendiri atau diketik, dengan jadwal
  * ulang ala SM-2. [intervalDays] 0 = masih tahap belajar (diulang dalam hitungan menit).
  */
 data class Flashcard(
@@ -32,6 +35,7 @@ data class Flashcard(
     val lapses: Int = 0,
 ) {
     val isNew get() = reps == 0 && lapses == 0
+    val written get() = front.text != null || back.text != null
 }
 
 enum class Grade { AGAIN, HARD, GOOD, EASY }
@@ -41,6 +45,8 @@ object Flashcards {
     const val MIN_EASE = 1.3f
     const val MAX_INTERVAL_DAYS = 365
     const val MAX_PER_NOTEBOOK = 5000
+    /** Huruf terbanyak di satu sisi kartu bertulisan (sama dengan server). */
+    const val MAX_TEXT = 2000
     const val DAY_MS = 24L * 60 * 60 * 1000
     /** Kartu yang lupa muncul lagi setelah ini di sesi yang sama. */
     const val RELEARN_MS = 10L * 60 * 1000
@@ -51,7 +57,13 @@ object Flashcards {
     fun create(front: CardSide, back: CardSide, now: Long = System.currentTimeMillis()) =
         Flashcard(UUID.randomUUID().toString(), front.normalized(), back.normalized(), created = now, due = now)
 
-    private fun CardSide.normalized() = CardSide(pageId, min(l, r), min(t, b), max(l, r), max(t, b))
+    /** Kartu bertulisan (halaman, pertanyaan, jawaban) sesuai urutannya; yang salah satu sisinya kosong dilewati. */
+    fun write(list: List<Triple<String, String, String>>, now: Long = System.currentTimeMillis()): List<Flashcard> =
+        list.filter { it.second.isNotBlank() && it.third.isNotBlank() }.mapIndexed { i, (page, front, back) ->
+            create(CardSide.written(page, front), CardSide.written(page, back), now + i).copy(due = now)
+        }
+
+    private fun CardSide.normalized() = copy(l = min(l, r), t = min(t, b), r = max(l, r), b = max(t, b))
 
     /** Jadwal berikutnya setelah dinilai [grade] pada waktu [now]. */
     fun review(card: Flashcard, grade: Grade, now: Long = System.currentTimeMillis()): Flashcard = when (grade) {
@@ -114,11 +126,13 @@ object Flashcards {
 
     // ---------------------------------------------------------------- penyimpanan
 
-    private fun sideJson(s: CardSide) = JSONObject().put("page", s.pageId)
+    private fun sideJson(s: CardSide) = if (s.text != null) JSONObject().put("page", s.pageId).put("text", s.text) else JSONObject().put("page", s.pageId)
         .put("l", s.l.toDouble()).put("t", s.t.toDouble()).put("r", s.r.toDouble()).put("b", s.b.toDouble())
 
     private fun sideFrom(o: JSONObject?): CardSide? {
         o ?: return null
+        val text = o.opt("text") as? String
+        if (text != null) return CardSide.written(o.optString("page"), text).takeIf { it.pageId.isNotEmpty() && !it.text.isNullOrEmpty() }
         val s = CardSide(o.optString("page"), o.optDouble("l").toFloat(), o.optDouble("t").toFloat(),
             o.optDouble("r").toFloat(), o.optDouble("b").toFloat())
         return s.takeIf { it.pageId.isNotEmpty() && it.r > it.l && it.b > it.t && listOf(it.l, it.t, it.r, it.b).none(Float::isNaN) }
@@ -155,7 +169,7 @@ object Flashcards {
     @Synchronized
     fun commit(file: File, before: List<Flashcard>, after: List<Flashcard>): List<Flashcard> {
         val disk = load(file)
-        val out = if (disk == before) after else com.drawpaint.app.data.cloud.StudySync.mergeCards(before, after, disk)
+        val out = if (disk == before) after else StudySync.mergeCards(before, after, disk)
         save(file, out)
         return out
     }

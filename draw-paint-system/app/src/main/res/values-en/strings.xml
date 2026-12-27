@@ -1,5 +1,6 @@
 <resources>
-    <string name="widget_description">Your last notebook and today\'s classes</string>
+    <string name="widget_label">Today in Prima-Notes</string>
+    <string name="widget_description">Your last notebook, schedule and important dates today</string>
 
     <string name="onb_skip">Skip</string>
     <string name="onb_next">Next</string>
@@ -7,51 +8,24 @@
     <string name="onb_first_book">Open the sample notebook</string>
     <string name="onb_preparing">Preparing notebook…</string>
     <string name="sample_book_name">Sample notebook</string>
-    <string name="onb_t1">Notes and painting in one app</string>
-    <string name="onb_b1">Take lecture notes on A3–A5 lined, dotted or blank paper. In the Art tab, paint with layers like a professional drawing app.</string>
+    <string name="onb_t1">Notes and drawings in one notebook</string>
+    <string name="onb_b1">Pick the paper and the cover, then write, draw, add photos or mark up a PDF on the same page.</string>
     <string name="onb_t2">Writes like real paper</string>
-    <string name="onb_b2">Fountain pen, pencil, ballpoint and brush pen from 0.1 to 10 mm. Ink can be erased stroke by stroke and recolored. Two-finger tap to undo, three-finger tap to redo.</string>
-    <string name="onb_t3">Record lectures, replay from your writing</string>
-    <string name="onb_b3">Record the lecturer while you take notes. Tap your writing to hear the moment it was written, then turn the recording into a searchable transcript.</string>
-    <string name="onb_t4">Study together</string>
-    <string name="onb_b4">Share a notebook with a link, write together live and leave comments. Friends without Android can open it in a browser.</string>
+    <string name="onb_b2">Pens, pencils and highlighters follow the pressure of your hand, and your palm can rest on the screen. Tap with two fingers to undo, three to redo.</string>
+    <string name="onb_t3">Record, then replay from your writing</string>
+    <string name="onb_b3">Record meetings, classes or ideas while you write. Tap your writing to hear the moment it was written, or turn the recording into searchable text.</string>
+    <string name="onb_t4">Write together</string>
+    <string name="onb_b4">Share a notebook with a link, write together live and leave comments. Friends without the app can view it in a browser.</string>
     <string name="onb_page">Page %1$d of %2$d</string>
-
-    <string name="tab_art">Art</string>
-    <string name="tab_notes">Notes</string>
-    <string name="more">More</string>
-    <string name="account_of">Account: %1$s</string>
-    <string name="sign_in_cloud">Sign in to cloud</string>
-    <string name="cloud_books">Cloud notebooks</string>
-    <string name="join_invite">Join with an invite link</string>
-    <string name="open_layered">Open PSD / ORA</string>
-    <string name="search_ink">Search inside notes</string>
-    <string name="from_image">From image</string>
-    <string name="new_notebook">New</string>
-    <string name="new_artwork">New artwork</string>
-    <string name="no_notebooks">Create a blank notebook for class, or open PDF slides and handouts to write on them right away.</string>
-    <string name="no_match">No notebook has that title, folder or tag.</string>
-    <string name="no_artworks">Paint on a blank canvas with brushes and layers, or start from a photo.</string>
-    <string name="fav_remove">Remove from favorites</string>
-    <string name="fav_add">Add to favorites</string>
-    <string name="move_folder">Move to folder</string>
-    <string name="unlock_book">Unlock notebook</string>
-    <string name="lock_book">Lock notebook</string>
-    <string name="class_schedule">Class schedule</string>
-    <string name="rename">Rename</string>
-    <string name="duplicate">Duplicate</string>
-    <string name="delete">Delete</string>
-    <string name="cancel">Cancel</string>
-    <string name="create">Create</string>
-    <string name="name">Name</string>
 
     <string name="language">App language</string>
     <string name="language_system">Follow system</string>
     <string name="language_note">The app restarts briefly after the language changes. Font names and built-in layer names aren\'t translated.</string>
 
-    <string name="w_continue">✎ Continue: %1$s</string>
-    <string name="w_first">✎ Create your first notebook</string>
-    <string name="w_no_class">⏰ No more classes today</string>
-    <string name="w_today">⏰ Today</string>
+    <string name="w_continue">Continue: %1$s</string>
+    <string name="w_first">Create your first notebook</string>
+    <string name="w_no_class">Nothing else scheduled today</string>
+    <string name="w_sample_last">Continue: Meeting notes</string>
+    <string name="w_sample_day">09:00  Meeting notes\nDeadline in 3 days · Learn guitar</string>
     <string name="quick_note">Quick note</string>
 </resources>

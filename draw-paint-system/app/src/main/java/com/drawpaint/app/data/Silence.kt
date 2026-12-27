@@ -11,7 +11,7 @@ object Silence {
 
     /**
      * Bagian yang boleh dilewati dari kekerasan suara [rms] per [TranscriptChunker.FRAME_MS]. Batas hening dihitung dari
-     * rekamannya sendiri, karena ruang kuliah punya dengung AC dan jarak dosen ke HP berbeda-beda.
+     * rekamannya sendiri, karena tiap ruangan punya dengung sendiri dan jarak pembicara ke HP berbeda-beda.
      */
     fun ranges(rms: FloatArray): List<LongRange> {
         if (rms.isEmpty()) return emptyList()

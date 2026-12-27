@@ -125,8 +125,11 @@ object InkLines {
 
 // ================================================================ teks halaman & pencarian
 
-/** Teks hasil pengenalan satu baris: kandidat terbaik dulu, plus kotak di halaman. */
-class TextLine(val candidates: List<String>, val bounds: FloatArray) {
+/**
+ * Teks satu baris: kandidat terbaik dulu, plus kotak di halaman. [edges] = posisi mendatar batas tiap huruf (satu lebih banyak
+ * dari hurufnya), hanya ada di teks PDF. [turn] = arah bacanya di halaman: 0 mendatar, 90 ke atas, 180 terbalik, 270 ke bawah.
+ */
+class TextLine(val candidates: List<String>, val bounds: FloatArray, val edges: FloatArray? = null, val turn: Int = 0) {
     val text get() = candidates.firstOrNull().orEmpty()
 }
 
@@ -205,15 +208,11 @@ object TextMatch {
         return false
     }
 
-    /** Baris yang cocok: indeks baris, atau null. Semua kandidat pengenalan ikut diperiksa. */
-    fun firstMatch(page: PageText, query: String): Int? {
-        val q = normalize(query)
-        if (q.isEmpty()) return null
-        page.lines.forEachIndexed { i, line ->
-            if (line.candidates.any { contains(normalize(it), q) }) return i
-        }
-        return null
-    }
+    /** [query] (sudah dinormalisasi) ada di baris ini. Semua kandidat pengenalan ikut diperiksa. */
+    fun matches(line: TextLine, query: String) = line.candidates.any { contains(normalize(it), query) }
+
+    /** Seperti [matches], tapi setiap hurufnya sama. */
+    fun exact(line: TextLine, query: String) = line.candidates.any { c -> normalize(c).let { t -> query.split(' ').all { it in t } } }
 
     /** Potongan teks untuk daftar hasil. */
     fun snippet(text: String, max: Int = 80) = if (text.length <= max) text else text.take(max - 1) + "…"

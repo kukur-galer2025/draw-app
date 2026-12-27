@@ -1,5 +1,7 @@
 package com.drawpaint.app.data
 
+import com.drawpaint.app.engine.THUMB_SIDE
+import com.drawpaint.app.engine.shrunkTo
 import com.drawpaint.app.tr
 import android.content.Context
 import android.graphics.Bitmap
@@ -8,6 +10,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -20,7 +23,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-class PdfImportException(message: String) : IOException(message)
+open class PdfImportException(message: String) : IOException(message)
+/** PDF butuh kata sandi untuk dibuka; [wrong] = kata sandi yang dicoba salah. */
+class PdfLockedException(val wrong: Boolean) : PdfImportException(tr("PDF ini dikunci kata sandi"))
 
 /**
  * Impor PDF ke buku catatan: tiap halaman PDF menjadi halaman catatan dengan isi PDF di layer Kertas (terkunci),
@@ -32,7 +37,6 @@ object PdfImport {
     /** Sisi terpanjang halaman (A4 300 dpi). Halaman PDF yang sangat besar diturunkan resolusinya. */
     const val MAX_SIDE = 3508
     const val MAX_PAGES = 500
-    private const val THUMB = 400
 
     class Info(val name: String, val pages: Int)
 
@@ -48,13 +52,41 @@ object PdfImport {
             val renderer = try {
                 PdfRenderer(fd)
             } catch (e: SecurityException) {
-                fd.close(); throw PdfImportException(tr("PDF ini dikunci kata sandi. Buka kuncinya dulu lalu impor lagi."))
+                fd.close(); throw PdfLockedException(false)
             } catch (e: IOException) {
                 fd.close(); throw PdfImportException(tr("PDF rusak atau formatnya tidak didukung"))
             }
             return renderer.use { block(it, tmp) }
         } finally {
             tmp.delete()
+        }
+    }
+
+    /**
+     * Jalankan [block] dengan PDF yang bisa dibaca. PDF terkunci dibuka dulu dengan kata sandi dari [password] ke salinan
+     * sementara; salinannya dihapus begitu selesai.
+     */
+    suspend fun <T> unlocked(context: Context, uri: Uri, password: suspend (wrong: Boolean) -> String, block: suspend (Uri) -> T): T {
+        val locked = try { info(context, uri); false } catch (e: PdfLockedException) { true }
+        if (!locked) return block(uri)
+        val src = File(context.cacheDir, "locked_${UUID.randomUUID()}.pdf"); val out = File(context.cacheDir, "unlocked_${UUID.randomUUID()}.pdf")
+        try {
+            (context.contentResolver.openInputStream(uri) ?: throw PdfImportException(tr("File PDF tidak bisa dibuka"))).use { i -> FileOutputStream(src).use { i.copyTo(it) } }
+            var wrong = false
+            while (true) {
+                val word = password(wrong)
+                try {
+                    PdfFile.open(context, src, word).use { it.doc.isAllSecurityToBeRemoved = true; it.doc.save(out) }
+                    break
+                } catch (e: InvalidPasswordException) {
+                    wrong = true
+                } catch (e: IOException) {
+                    throw PdfImportException(tr("PDF ini memakai kunci yang belum didukung"))
+                }
+            }
+            return block(Uri.fromFile(out))
+        } finally {
+            src.delete(); out.delete()
         }
     }
 
@@ -78,7 +110,7 @@ object PdfImport {
     fun paperFor(wPt: Int, hPt: Int, dpi: Int): PaperSpec {
         val wMm = wPt / 72f * 25.4f; val hMm = hPt / 72f * 25.4f
         val short = min(wMm, hMm); val long = max(wMm, hMm)
-        val size = PaperSize.entries.filter { !it.board }.minBy { abs(it.wMm - short) + abs(it.hMm - long) }
+        val size = listOf(PaperSize.A5, PaperSize.A4, PaperSize.A3).minBy { abs(it.wMm - short) + abs(it.hMm - long) }
         return PaperSpec(size, landscape = wMm > hMm, pattern = PaperPattern.BLANK, color = PaperColor.WHITE, dpi = dpi)
     }
 
@@ -103,10 +135,10 @@ object PdfImport {
                 if (pdf.pageCount == 0) throw PdfImportException(tr("PDF tidak berisi halaman"))
                 val first = pdf.openPage(0).use { paperFor(it.width, it.height, dpiFor(it.width, it.height)) }
                 val shell = Notebook("nb_" + UUID.randomUUID(), name, first, emptyList(), now, now)
-                renderPages(store, pdf, shell, 0, created, onProgress)
+                renderPages(context, store, pdf, file, shell, 0, created, onProgress)
                 // Bookmark PDF jadi daftar isi buku.
                 val outline = PdfOutline.toOutline(outlineOf(file), created)
-                shell.copy(pages = created.toList(), outline = outline, outlineUpdatedAt = if (outline.isEmpty()) 0 else now).also(notebooks::save)
+                shell.copy(pages = created.toList(), outline = outline, outlineUpdatedAt = if (outline.isEmpty()) 0 else now, source = Notebook.SOURCE_DOC).also(notebooks::save)
             }
         } catch (e: Throwable) {
             created.forEach { runCatching { store.delete(it) }.onFailure { /* sisa file dibersihkan nanti */ } }
@@ -124,14 +156,14 @@ object PdfImport {
             return open(context, uri) { pdf, file ->
                 if (pdf.pageCount == 0) throw PdfImportException(tr("PDF tidak berisi halaman"))
                 if (nb.pages.size + min(pdf.pageCount, MAX_PAGES) > 1000) throw PdfImportException(tr("Buku catatan maksimal 1.000 halaman"))
-                renderPages(store, pdf, nb, nb.pages.size, created, onProgress)
+                renderPages(context, store, pdf, file, nb, nb.pages.size, created, onProgress)
                 val at = (afterIndex + 1).coerceIn(0, nb.pages.size)
                 val pages = nb.pages.toMutableList().apply { addAll(at, created) }
                 // Bookmark PDF ditambahkan ke daftar isi, tanpa mengganti judul halaman yang sudah ada.
                 val added = PdfOutline.toOutline(outlineOf(file), created).filter { e -> nb.outline.none { it.pageId == e.pageId } }
                 val outline = nb.outline + added
-                nb.copy(pages = pages, outline = outline, outlineUpdatedAt = if (added.isEmpty()) nb.outlineUpdatedAt else System.currentTimeMillis())
-                    .also(notebooks::save) to at
+                val next = notebooks.commit(nb, nb.copy(pages = pages, outline = outline, outlineUpdatedAt = if (added.isEmpty()) nb.outlineUpdatedAt else System.currentTimeMillis()))
+                next to next.pages.indexOf(created.first())
             }
         } catch (e: Throwable) {
             created.forEach { runCatching { store.delete(it) }.onFailure { /* sisa file dibersihkan nanti */ } }
@@ -140,7 +172,16 @@ object PdfImport {
     }
 
     private suspend fun renderPages(
-        store: ArtworkStore, pdf: PdfRenderer, nb: Notebook, numberOffset: Int, created: MutableList<String>,
+        context: Context, store: ArtworkStore, pdf: PdfRenderer, file: File, nb: Notebook, numberOffset: Int, created: MutableList<String>,
+        onProgress: (Int, Int) -> Unit,
+    ) {
+        // PDF yang tidak terbaca PDFBox tetap diimpor: teksnya dari sistem kalau bisa, ekspornya memakai gambar halaman.
+        val source = runCatching { PdfFile.open(context, file) }.getOrNull()
+        try { renderPages(store, pdf, source, source?.let { PdfSource.keep(store, file) }, nb, numberOffset, created, onProgress) } finally { quietly { source?.close() } }
+    }
+
+    private suspend fun renderPages(
+        store: ArtworkStore, pdf: PdfRenderer, source: PdfFile?, key: String?, nb: Notebook, numberOffset: Int, created: MutableList<String>,
         onProgress: (Int, Int) -> Unit,
     ) {
         val total = min(pdf.pageCount, MAX_PAGES)
@@ -154,13 +195,18 @@ object PdfImport {
                 val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 b.eraseColor(Color.WHITE) // halaman PDF bisa transparan
                 page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                text = PdfText.extract(page, w / page.width.toFloat())
+                val scale = w / page.width.toFloat()
+                text = source?.let { s -> runCatching { s.lines(i, scale) }.getOrNull() } ?: PdfText.extract(page, scale)
                 b
             }
             try {
                 val pageId = pageFromBitmap(store, nb, bmp, numberOffset + i + 1)
                 created.add(pageId)
                 runCatching { PdfText.save(store.dir(pageId), text) }.onFailure { /* halaman tetap ada, hanya tidak bisa dicari */ }
+                if (key != null) runCatching {
+                    val paper = store.meta(pageId).layers.first { it.name == NotebookStore.PAPER_LAYER }.id
+                    PdfSource(key, i, bmp.width, bmp.height, PdfSource.print(store, pageId, paper)).save(store.dir(pageId))
+                }.onFailure { /* halaman ini diekspor sebagai gambar */ }
             } finally {
                 bmp.recycle()
             }
@@ -172,14 +218,12 @@ object PdfImport {
     fun pageFromBitmap(store: ArtworkStore, nb: Notebook, bmp: Bitmap, number: Int, color: PaperColor = PaperColor.WHITE): String {
         val w = bmp.width; val h = bmp.height
         val layers = listOf(ImportedLayer(NotebookStore.PAPER_LAYER, NotebookStore.bitmapBytes(bmp), locked = true)) +
-            NotebookStore.writingLayers(w, h, blackPaper = color == PaperColor.BLACK)
+            NotebookStore.writingLayers(w, h, blackPaper = color.dark)
         val pageId = store.createFromLayers(tr("%1\$s – hal. %2\$s", nb.name, number), w, h, layers, background = color.argb)
         File(store.dir(pageId), ArtworkStore.PAGE_MARK).writeText(nb.id)
         // Thumbnail langsung, supaya galeri dan daftar halaman tidak kosong sebelum halaman dibuka.
-        val s = THUMB.toFloat() / max(w, h)
-        val thumb = Bitmap.createScaledBitmap(bmp, max(1, (w * s).roundToInt()), max(1, (h * s).roundToInt()), true)
-        runCatching { FileOutputStream(File(store.dir(pageId), "thumb.png")).use { thumb.compress(Bitmap.CompressFormat.PNG, 90, it) } }.onFailure { /* thumbnail dibuat ulang saat halaman disimpan */ }
-        if (thumb !== bmp) thumb.recycle()
+        val thumb = bmp.shrunkTo(THUMB_SIDE).let { if (it === bmp) it.copy(Bitmap.Config.ARGB_8888, false) else it }
+        runCatching { store.writeThumb(pageId, thumb) }.onFailure { /* thumbnail dibuat ulang saat halaman disimpan */ }
         return pageId
     }
 
@@ -187,6 +231,6 @@ object PdfImport {
         is PdfImportException -> e.message ?: tr("Gagal mengimpor PDF")
         is OutOfMemoryError -> tr("Memori tidak cukup untuk halaman PDF ini")
         is CancellationException -> tr("Impor dibatalkan")
-        else -> tr("Gagal mengimpor PDF: %1\$s", e.message)
+        else -> tr("Gagal mengimpor PDF: %1\$s", reasonOf(e))
     }
 }

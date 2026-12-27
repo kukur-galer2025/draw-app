@@ -1,11 +1,17 @@
 package com.drawpaint.app.data.cloud
 
+import com.drawpaint.app.data.text
 import com.drawpaint.app.tr
 import android.content.Context
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -13,16 +19,23 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.io.RandomAccessFile
+import java.net.URLEncoder
+import java.security.MessageDigest
 
 /** Pengguna yang sedang masuk ke server kolaborasi. */
 data class CloudUser(val id: Long, val name: String, val email: String, val color: String)
 
-class ApiException(val status: Int, message: String, val code: String? = null, val body: JSONObject? = null) : IOException(message)
+class ApiException(val status: Int, message: String, val code: String? = null, val body: JSONObject? = null) : IOException(message) {
+    /** Sudah tidak ada, atau bukan (lagi) untuk akun ini. */
+    val noAccess get() = status == 403 || status == 404
+}
 
 /** Akun dan alamat server. Dipisah dari Android supaya klien bisa diuji di JVM melawan server asli. */
 interface AccountStore {
@@ -32,6 +45,7 @@ interface AccountStore {
     val signedIn get() = token != null && user.value != null
     var autoSync: Boolean
     var ignored: Set<String>
+    var localOnly: Set<String>
     fun signIn(token: String, user: CloudUser)
     fun update(user: CloudUser)
     fun signOut()
@@ -58,6 +72,11 @@ class CloudAccount private constructor(context: Context) : AccountStore {
     override var ignored: Set<String>
         get() = prefs.getStringSet("ignored", emptySet()).orEmpty().toSet()
         set(v) = prefs.edit().putStringSet("ignored", v.toSet()).apply()
+
+    /** Buku di perangkat ini (id lokal) yang sengaja dilepas dari cloud: tidak diunggah oleh sinkron otomatis. */
+    override var localOnly: Set<String>
+        get() = prefs.getStringSet("local_only", emptySet()).orEmpty().toSet()
+        set(v) = prefs.edit().putStringSet("local_only", v.toSet()).apply()
 
     override fun signIn(token: String, user: CloudUser) {
         prefs.edit().putString("token", token).putLong("uid", user.id).putString("name", user.name)
@@ -112,6 +131,9 @@ class CloudApi(val account: AccountStore) {
     suspend fun delete(path: String, body: JSONObject? = null, socketId: String? = null): JSONObject =
         call("DELETE", path, body?.toString()?.toRequestBody(JSON), socketId)
 
+    /** Kirim halaman untuk dibaca AI. Jawabannya bisa jauh lebih lama daripada permintaan biasa. */
+    suspend fun askAi(path: String, body: MultipartBody): JSONObject = call("POST", path, body, client = patient)
+
     /** Upload file langsung (≤ 20 MB) sebagai aset buku. */
     suspend fun uploadAsset(notebookId: String, file: File, kind: String, mime: String, socketId: String? = null): JSONObject {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
@@ -131,7 +153,7 @@ class CloudApi(val account: AccountStore) {
     }
 
     /**
-     * Upload file sebesar apa pun (rekaman kuliah berjam-jam): langsung bila kecil,
+     * Upload file sebesar apa pun (rekaman berjam-jam): langsung bila kecil,
      * kalau tidak per potongan 4 MB. Potongan yang sudah diterima server tidak dikirim ulang.
      */
     suspend fun uploadFile(notebookId: String, file: File, kind: String, mime: String, socketId: String? = null): JSONObject {
@@ -146,7 +168,7 @@ class CloudApi(val account: AccountStore) {
         val count = start.getInt("chunk_count")
         val received = start.optJSONArray("received")?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() }.orEmpty()
         withContext(Dispatchers.IO) {
-            java.io.RandomAccessFile(file, "r").use { raf ->
+            RandomAccessFile(file, "r").use { raf ->
                 for (i in 0 until count) {
                     if (i in received) continue
                     val len = minOf(chunkSize, size - i * chunkSize).toInt()
@@ -161,7 +183,7 @@ class CloudApi(val account: AccountStore) {
     }
 
     private fun sha256(file: File): String {
-        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val md = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buf = ByteArray(64 * 1024)
             while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
@@ -171,7 +193,7 @@ class CloudApi(val account: AccountStore) {
 
     suspend fun download(path: String, dest: File) = withContext(Dispatchers.IO) {
         val req = request(path).get().build()
-        http.newCall(req).execute().use { res ->
+        send(req) { res ->
             if (!res.isSuccessful) throw ApiException(res.code, tr("Gagal mengunduh (%1\$s)", res.code))
             val tmp = File(dest.parentFile, dest.name + ".part")
             res.body!!.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
@@ -183,7 +205,7 @@ class CloudApi(val account: AccountStore) {
     suspend fun broadcastAuth(socketId: String, channel: String): JSONObject =
         post("/api/broadcasting/auth", JSONObject().put("socket_id", socketId).put("channel_name", channel))
 
-    private suspend fun call(method: String, path: String, body: RequestBody?, socketId: String? = null): JSONObject =
+    private suspend fun call(method: String, path: String, body: RequestBody?, socketId: String? = null, client: OkHttpClient = http): JSONObject =
         withContext(Dispatchers.IO) {
             val b = request(path)
             if (socketId != null) b.header("X-Socket-ID", socketId)
@@ -192,19 +214,28 @@ class CloudApi(val account: AccountStore) {
                 "DELETE" -> if (body != null) b.delete(body) else b.delete()
                 else -> b.method(method, body ?: ByteArray(0).toRequestBody(JSON))
             }.build()
-            http.newCall(req).execute().use { res ->
+            send(req, client) { res ->
                 val text = res.body?.string().orEmpty()
                 val json = runCatching { if (text.trimStart().startsWith("[")) JSONObject().put("data", JSONArray(text)) else JSONObject(text) }
                     .getOrDefault(JSONObject())
                 if (res.code == 401 && path != "/api/v1/auth/login") account.signOut()
                 if (!res.isSuccessful) {
-                    val msg = json.optString("message").ifEmpty { tr("Server menjawab %1\$s", res.code) }
                     val firstError = json.optJSONObject("errors")?.let { e -> e.keys().asSequence().firstOrNull()?.let { e.optJSONArray(it)?.optString(0) } }
-                    throw ApiException(res.code, firstError ?: msg, json.optString("code").ifEmpty { null }, json)
+                    throw ApiException(res.code, ServerWords.of(res.code, firstError ?: json.text("message")), json.text("code").ifEmpty { null }, json)
                 }
                 json
             }
         }
+
+    /** Kirim [req] lalu [read] jawabannya. Berhenti begitu coroutine-nya dibatalkan, tanpa menunggu server yang tidak menjawab. */
+    private suspend fun <T> send(req: Request, client: OkHttpClient = http, read: (Response) -> T): T = suspendCancellableCoroutine { wait ->
+        val call = client.newCall(req)
+        wait.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = wait.resumeWithException(e)
+            override fun onResponse(call: Call, response: Response) = wait.resumeWith(runCatching { response.use(read) })
+        })
+    }
 
     private fun request(path: String): Request.Builder {
         val b = Request.Builder().url(if (path.startsWith("http")) path else base + path).header("Accept", "application/json")
@@ -213,7 +244,7 @@ class CloudApi(val account: AccountStore) {
     }
 
     private fun queryString(q: Map<String, Any?>): String {
-        val parts = q.filterValues { it != null }.map { (k, v) -> "$k=" + java.net.URLEncoder.encode(v.toString(), "UTF-8") }
+        val parts = q.filterValues { it != null }.map { (k, v) -> "$k=" + URLEncoder.encode(v.toString(), "UTF-8") }
         return if (parts.isEmpty()) "" else "?" + parts.joinToString("&")
     }
 
@@ -224,6 +255,7 @@ class CloudApi(val account: AccountStore) {
         private const val DIRECT_MAX_BYTES = 19L * 1024 * 1024
         private const val CHUNK_BYTES = 4 * 1024 * 1024
         val http: OkHttpClient = OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
@@ -231,6 +263,9 @@ class CloudApi(val account: AccountStore) {
             .retryOnConnectionFailure(true)
             .build()
 
-        fun userFrom(o: JSONObject) = CloudUser(o.getLong("id"), o.optString("name"), o.optString("email"), o.optString("color", "#3949AB"))
+        /** Server mencoba dua model bergantian, masing-masing paling lama 40 detik. */
+        private val patient: OkHttpClient by lazy { http.newBuilder().readTimeout(100, TimeUnit.SECONDS).build() }
+
+        fun userFrom(o: JSONObject) = CloudUser(o.getLong("id"), o.text("name"), o.text("email"), o.text("color", "#3949AB"))
     }
 }

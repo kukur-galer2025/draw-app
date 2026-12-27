@@ -1,37 +1,45 @@
 package com.drawpaint.app.ui
 
-import com.drawpaint.app.tr
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.ArtworkStore
@@ -40,14 +48,18 @@ import com.drawpaint.app.data.HandwritingRecognizer
 import com.drawpaint.app.data.InkLanguage
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.TextMatch
+import com.drawpaint.app.data.reasonOf
+import com.drawpaint.app.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import android.os.Build
+import com.drawpaint.app.data.MathInk
 
-/** Status model pengenalan tulisan: diunduh sekali, lalu dipakai offline. */
-private sealed interface ModelState {
+/** Model bahasa untuk mengenali tulisan tangan: diunduh sekali, lalu dipakai tanpa internet. */
+internal sealed interface ModelState {
     data object Checking : ModelState
     data object Downloading : ModelState
     class Ready(val rec: HandwritingRecognizer) : ModelState
@@ -55,7 +67,7 @@ private sealed interface ModelState {
 }
 
 @Composable
-private fun rememberRecognizer(language: InkLanguage): ModelState {
+internal fun rememberRecognizer(language: InkLanguage): ModelState {
     var state by remember(language) { mutableStateOf<ModelState>(ModelState.Checking) }
     LaunchedEffect(language) {
         state = ModelState.Checking
@@ -68,7 +80,7 @@ private fun rememberRecognizer(language: InkLanguage): ModelState {
             ModelState.Failed(
                 if (e is IOException || e.message?.contains("network", true) == true)
                     tr("Model bahasa belum terunduh. Sambungkan ke internet sekali untuk mengunduhnya (sekitar 20 MB).")
-                else tr("Pengenalan tulisan tidak tersedia: %1\$s", e.message),
+                else tr("Pengenalan tulisan tidak tersedia: %1\$s", reasonOf(e)),
             )
         }
     }
@@ -77,93 +89,133 @@ private fun rememberRecognizer(language: InkLanguage): ModelState {
     return current
 }
 
+/** Pekerjaan yang sedang berjalan, dalam satu baris. */
 @Composable
-private fun ModelStatus(state: ModelState) {
+private fun Working(text: String) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    CircularProgressIndicator(Modifier.size(16.dp), color = Accent, strokeWidth = 2.dp)
+    Text(text, color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+}
+
+@Composable
+internal fun ModelStatus(state: ModelState) {
     when (state) {
-        ModelState.Checking -> Text(tr("Menyiapkan pengenal tulisan…"), color = TextSecondary, fontSize = 13.sp)
-        ModelState.Downloading -> Text(tr("Mengunduh model bahasa (sekitar 20 MB, sekali saja)…"), color = TextSecondary, fontSize = 13.sp)
-        is ModelState.Failed -> Text(state.message, color = Danger, fontSize = 13.sp)
+        ModelState.Checking -> Working(tr("Menyiapkan pengenal tulisan…"))
+        ModelState.Downloading -> Working(tr("Mengunduh model bahasa (sekitar 20 MB, sekali saja)…"))
+        is ModelState.Failed -> StatusLine("info", state.message, Warning)
         is ModelState.Ready -> Unit
     }
 }
 
 @Composable
-private fun LanguageChips(language: InkLanguage, onChange: (InkLanguage) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        InkLanguage.entries.forEach { l -> ToolButton(l.label, Modifier.weight(1f), selected = language == l) { onChange(l) } }
+internal fun LanguagePick(language: InkLanguage, onChange: (InkLanguage) -> Unit) {
+    val context = LocalContext.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(tr("Bahasa tulisan"), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Segmented(InkLanguage.entries.map { it to it.label }, language, { InkLanguage.set(context, it); onChange(it) }, Modifier.weight(1.6f), height = 40.dp)
     }
 }
 
 // ================================================================ cari tulisan tangan
 
 /**
- * Cari kata di tulisan tangan [books]. Halaman yang belum pernah dikenali diproses dulu (sekali; hasilnya disimpan),
- * jadi pencarian pertama bisa makan waktu.
+ * Cari kata di teks PDF, tulisan tangan, dan transkrip [books]. Halaman yang belum pernah dikenali diproses dulu
+ * (sekali; hasilnya disimpan), jadi pencarian pertama bisa makan waktu. [query] disimpan pemanggil, supaya kata dan
+ * hasilnya kembali saat panel dibuka lagi. [showBook]: sebutkan nama bukunya di tiap hasil.
  */
 @Composable
-fun HandwritingSearchDialog(
-    store: ArtworkStore,
-    books: List<Notebook>,
-    title: String,
-    onOpen: (HandwritingIndex.Hit) -> Unit,
-    onDismiss: () -> Unit,
-) {
+internal fun SearchPane(store: ArtworkStore, books: List<Notebook>, query: String, onQuery: (String) -> Unit, showBook: Boolean, modifier: Modifier = Modifier, onOpen: (HandwritingIndex.Hit) -> Unit) {
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     var language by remember { mutableStateOf(InkLanguage.get(context)) }
     val model = rememberRecognizer(language)
-    var query by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<HandwritingIndex.Hit>>(emptyList()) }
     var progress by remember { mutableStateOf<String?>(null) }
-    var searched by remember { mutableStateOf(false) }
+    var searched by remember { mutableStateOf<String?>(null) }
+    var at by remember { mutableIntStateOf(-1) }
+    // Isi buku berubah selama menulis; yang penting halaman mana saja yang dicari.
+    val pages = books.map { it.id to it.pages }
 
-    LaunchedEffect(query, model, books) {
+    LaunchedEffect(query, model, pages) {
         // Tanpa model tulisan tangan, teks asli PDF tetap bisa dicari; pencarian diulang saat model siap.
         val rec = (model as? ModelState.Ready)?.rec
         val q = query.trim()
-        if (q.length < 2) { hits = emptyList(); searched = false; return@LaunchedEffect }
-        delay(350) // tunggu selesai mengetik
+        if (q.length < 2) { hits = emptyList(); searched = null; progress = null; return@LaunchedEffect }
+        delay(300) // tunggu selesai mengetik
         val found = ArrayList<HandwritingIndex.Hit>()
-        withContext(Dispatchers.IO) {
-            HandwritingIndex.search(store, books, q, rec,
-                onProgress = { done, total -> progress = tr("Mengenali tulisan: halaman %1\$s dari %2\$s (sekali saja)", done, total) },
-                onHit = { synchronized(found) { found.add(it) } })
+        try {
+            withContext(Dispatchers.IO) {
+                HandwritingIndex.search(store, books, q, rec,
+                    onProgress = { done, total -> progress = tr("Mengenali tulisan: halaman %1\$s dari %2\$s (sekali saja)", done, total) },
+                    onHit = { h -> synchronized(found) { found.add(h) } })
+            }
+        } finally {
+            progress = null
         }
-        progress = null
-        hits = found
-        searched = true
+        hits = found.sortedWith(compareBy({ !it.exact }, { books.indexOfFirst { b -> b.id == it.notebook.id } }, { it.pageIndex }, { it.line.bounds[1] }))
+        searched = q; at = -1
     }
 
-    AlertDialog(
-        scrollable = false,
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(query, { query = it.take(80) }, singleLine = true, label = { Text(tr("Kata yang dicari")) },
-                    modifier = Modifier.fillMaxWidth())
-                LanguageChips(language) { language = it; InkLanguage.set(context, it) }
-                ModelStatus(model)
-                progress?.let { Text(it, color = TextSecondary, fontSize = 12.sp) }
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (searched && hits.isEmpty() && progress == null) {
-                        Text(tr("Tidak ditemukan. Tulisan yang sangat miring atau bertumpuk bisa terbaca lain; coba kata yang lebih pendek."),
-                            color = TextSecondary, fontSize = 13.sp)
-                    }
-                    hits.forEach { h ->
-                        Column(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(ChromeRaised)
-                                .clickable { onOpen(h) }.padding(10.dp),
-                        ) {
-                            Text(tr("%1\$s · hal. %2\$s", h.notebook.name, h.pageIndex + 1), fontSize = 12.sp, color = TextSecondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(TextMatch.snippet(h.line.text), fontWeight = FontWeight.Medium, color = TextPrimary)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SearchField(query, { onQuery(it.take(80)) }, tr("Cari kata"), Modifier.fillMaxWidth(), focus = remember { query.isEmpty() })
+        // Selama mengetik, tempat yang tersisa di atas papan ketik untuk hasilnya.
+        if (hits.isEmpty() || WindowInsets.ime.getBottom(LocalDensity.current) == 0) LanguagePick(language) { language = it }
+        ModelStatus(model)
+        progress?.let { Working(it) }
+        when {
+            searched == null -> PanelNote(tr("Yang dicari: tulisan tangan, teks ketikan, teks PDF, dan transkrip rekaman."))
+            hits.isEmpty() -> if (progress == null) EmptyState("search", tr("Tidak ditemukan"), tr("Tulisan yang sangat miring atau bertumpuk bisa terbaca lain. Coba kata yang lebih pendek."), Modifier.align(Alignment.CenterHorizontally))
+            else -> {
+                val exact = hits.count { it.exact }
+                ResultTitle(if (exact > 0) tr("%1\$s hasil", exact) else tr("Tidak ada yang persis sama. Ini yang mirip:"))
+                LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    itemsIndexed(hits) { i, h ->
+                        if (i == exact && i > 0) ResultTitle(tr("Mirip"), Modifier.padding(top = 12.dp, bottom = 6.dp))
+                        HitRow(h, searched.orEmpty(), showBook, i == at) {
+                            at = i
+                            focus.clearFocus() // papan ketik menutupi tempat yang dituju
+                            onOpen(h)
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Tutup")) } },
-    )
+        }
+    }
+}
+
+@Composable
+private fun ResultTitle(text: String, modifier: Modifier = Modifier) = Text(text, modifier, color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+
+@Composable
+private fun HitRow(h: HandwritingIndex.Hit, query: String, showBook: Boolean, selected: Boolean, onClick: () -> Unit) {
+    val page = tr("Halaman %1\$s", h.pageIndex + 1)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).choice(selected, onClick, Radii.small, idle = Color.Transparent).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(32.dp).background(AccentSelected, CircleShape), contentAlignment = Alignment.Center) {
+            val icon = when (h.source) { HandwritingIndex.Source.TEXT -> "text"; HandwritingIndex.Source.INK -> "pen"; HandwritingIndex.Source.SPEECH -> "record" }
+            Icon(ToolIcons.of(icon), null, Modifier.size(16.dp), tint = AccentStrong)
+        }
+        Column(Modifier.weight(1f)) {
+            val text = TextMatch.snippet(h.line.text)
+            val from = text.indexOf(query, ignoreCase = true)
+            Text(buildAnnotatedString {
+                if (from < 0) append(text) else {
+                    append(text.substring(0, from))
+                    withStyle(SpanStyle(color = AccentStrong, fontWeight = FontWeight.Bold)) { append(text.substring(from, from + query.length)) }
+                    append(text.substring(from + query.length))
+                }
+            }, color = TextPrimary, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (showBook) h.notebook.name + " · " + page else page, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Pencarian di banyak buku sekaligus, dari rak. */
+@Composable
+internal fun SearchSheet(store: ArtworkStore, books: List<Notebook>, title: String, initial: String, onDismiss: () -> Unit, onOpen: (HandwritingIndex.Hit) -> Unit) {
+    var query by remember { mutableStateOf(initial) }
+    AppSheet(title, onDismiss, width = 560.dp, scroll = false) { SearchPane(store, books, query, { query = it }, showBook = true, Modifier.weight(1f, fill = false), onOpen) }
 }
 
 // ================================================================ ubah tulisan ke teks
@@ -173,12 +225,12 @@ fun HandwritingSearchDialog(
  * [recognize] menjalankan pengenalan (di IO) dan mengembalikan teks + kotak area tulisan.
  */
 @Composable
-fun ToTextDialog(
+internal fun ToTextSheet(
     hasSelection: Boolean,
     recognize: suspend (HandwritingRecognizer) -> Pair<String, FloatArray?>,
+    recognizeMath: suspend (HandwritingRecognizer) -> MathInk.Result,
     onReplace: ((String, FloatArray) -> Unit)?,
     onDismiss: () -> Unit,
-    recognizeMath: (suspend (HandwritingRecognizer) -> com.drawpaint.app.data.MathInk.Result)? = null,
 ) {
     val context = LocalContext.current
     var language by remember { mutableStateOf(InkLanguage.get(context)) }
@@ -194,68 +246,43 @@ fun ToTextDialog(
     LaunchedEffect(model, math) {
         val rec = (model as? ModelState.Ready)?.rec ?: return@LaunchedEffect
         working = true; done = false
-        val mathFn = recognizeMath
         val r = runCatching {
             withContext(Dispatchers.IO) {
-                if (math && mathFn != null) mathFn(rec).let { Triple(it.latex, it.plain, it.bounds) }
-                else recognize(rec).let { Triple(it.first, it.first, it.second) }
+                if (math) recognizeMath(rec).let { Triple(it.latex, it.plain, it.bounds) } else recognize(rec).let { Triple(it.first, it.first, it.second) }
             }
         }
-        working = false
-        done = true
+        working = false; done = true
         r.onSuccess { (t, p, b) -> text = t; plain = p; bounds = b }
-            .onFailure { if (it is CancellationException) throw it; text = ""; toastShort(context, tr("Gagal mengenali: %1\$s", it.message)) }
+            .onFailure { if (it is CancellationException) throw it; text = ""; toastShort(context, tr("Gagal mengenali: %1\$s", reasonOf(it))) }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (hasSelection) tr("Ubah seleksi ke teks") else tr("Ubah halaman ke teks")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LanguageChips(language) { language = it; InkLanguage.set(context, it) }
-                if (recognizeMath != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ToolButton(tr("Teks"), selected = !math) { math = false }
-                    ToolButton(tr("∑ Rumus (LaTeX)"), selected = math) { math = true }
-                }
-                ModelStatus(model)
-                if (working) Text(tr("Mengenali tulisan…"), color = TextSecondary, fontSize = 13.sp)
-                if (done && text.isEmpty() && !working) {
-                    Text(if (hasSelection) tr("Tidak ada tulisan pulpen/pensil di area seleksi.") else tr("Belum ada tulisan pulpen/pensil di halaman ini."),
-                        color = TextSecondary, fontSize = 13.sp)
-                }
-                if (text.isNotEmpty() || (done && !working)) {
-                    OutlinedTextField(text, { text = it; if (!math) plain = it }, minLines = 3, maxLines = 12,
-                        label = { Text(if (math) tr("LaTeX (bisa diperbaiki)") else tr("Hasil (bisa diperbaiki)")) },
-                        modifier = Modifier.fillMaxWidth())
-                }
-                if (math && plain.isNotBlank() && !working) {
-                    Text(tr("Tampilan: %1\$s", plain), color = TextPrimary, fontSize = 15.sp)
-                    Text(tr("Pecahan, pangkat, dan indeks dikenali dari posisi tulisan. Periksa hasilnya sebelum dipakai; ") +
-                        tr("LaTeX bisa ditempel ke Word, Google Docs (Sisipkan → Persamaan), atau Overleaf."), color = TextSecondary, fontSize = 11.sp)
-                }
-                if (!hasSelection && onReplace == null) {
-                    Text(tr("Tip: pakai alat Seleksi dulu untuk mengubah sebagian tulisan dan menggantinya dengan teks ketikan."),
-                        color = TextSecondary, fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            Row {
-                TextButton(enabled = text.isNotBlank(), onClick = { copy(context, text) }) { Text(tr("Salin")) }
-                TextButton(enabled = text.isNotBlank(), onClick = { shareText(context, text, tr("Bagikan teks")) }) { Text(tr("Bagikan")) }
-                val b = bounds
-                if (onReplace != null && b != null) {
-                    TextButton(enabled = text.isNotBlank(), onClick = { onReplace((if (math) plain else text).trim(), b) }) { Text(tr("Ganti jadi ketikan")) }
-                }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Tutup")) } },
-    )
+    val ready = text.isNotBlank() && !working
+    val area = bounds
+    AppSheet(if (hasSelection) tr("Ubah pilihan ke teks") else tr("Ubah halaman ke teks"), onDismiss, note = tr("Tulisan tanganmu tidak berubah sampai kamu menggantinya."), footer = {
+        AppButton(tr("Bagikan"), { shareText(context, text, tr("Bagikan teks")) }, kind = ButtonKind.TEXT, icon = "share", enabled = ready)
+        AppButton(tr("Salin"), { copyPlain(context, text) }, kind = if (onReplace != null) ButtonKind.SOFT else ButtonKind.FILL, icon = "copy", enabled = ready)
+        if (onReplace != null) AppButton(tr("Ganti tulisan"), { area?.let { onReplace((if (math) plain else text).trim(), it) } }, enabled = ready && area != null)
+    }) {
+        Segmented(listOf(false to tr("Teks"), true to tr("Rumus")), math, { math = it }, Modifier.fillMaxWidth())
+        LanguagePick(language) { language = it }
+        ModelStatus(model)
+        if (working) Working(tr("Mengenali tulisan…"))
+        if (done && !working) {
+            if (text.isEmpty()) PanelNote(if (hasSelection) tr("Tidak ada tulisan pena di bagian yang dipilih.") else tr("Belum ada tulisan pena di halaman ini."))
+            AppField(text, { text = it; if (!math) plain = it }, if (math) tr("LaTeX, bisa diperbaiki") else tr("Hasil, bisa diperbaiki"), max = 20_000, lines = 6)
+        }
+        if (math && plain.isNotBlank() && !working) {
+            Text(tr("Tampilan: %1\$s", plain), color = TextPrimary, fontSize = 15.sp)
+            PanelNote(tr("Pecahan, pangkat, dan indeks dikenali dari posisi tulisannya. Periksa dulu sebelum dipakai. LaTeX bisa ditempel ke Word, persamaan di Google Docs, atau Overleaf."))
+        }
+        if (!hasSelection) PanelNote(tr("Mau mengubah sebagian saja? Lingkari dulu tulisannya dengan alat Pilih."))
+    }
 }
 
 private fun toastShort(context: Context, t: String) = Toast.makeText(context, t, Toast.LENGTH_SHORT).show()
 
-private fun copy(context: Context, text: String) {
+internal fun copyPlain(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(tr("Teks"), text))
-    toastShort(context, tr("Teks disalin"))
+    // Android 13 ke atas sudah menampilkan sendiri yang disalin.
+    if (Build.VERSION.SDK_INT < 33) toastShort(context, tr("Teks disalin"))
 }

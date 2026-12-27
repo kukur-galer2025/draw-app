@@ -17,6 +17,18 @@ import kotlin.concurrent.thread
  */
 @SuppressLint("ViewConstructor")
 class CanvasSurfaceView(context: Context) : SurfaceView(context) {
+    init {
+        // Memegang fokus keyboard supaya tombol pertama yang ditekan tidak menyorot tombol "Kembali".
+        isFocusable = true
+        isFocusableInTouchMode = true
+        defaultFocusHighlightEnabled = false
+    }
+
+    /** Ambil fokus keyboard, kecuali sedang ada yang mengetik. */
+    fun takeFocus() {
+        if (!isFocused && rootView.findFocus()?.onCheckIsTextEditor() != true) requestFocus()
+    }
+
     // null hanya selama konstruktor SurfaceView memanggil getHolder().
     private var safe: SurfaceHolder? = null
 

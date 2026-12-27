@@ -20,7 +20,7 @@ ram_mb="$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)"
 
 # Port realtime harus kosong, atau sudah dipakai Reverb kita sendiri.
 if ss -ltnH "sport = :$REVERB_PORT" | grep -q .; then
-  if pgrep -u "$SITE_USER" -f 'artisan reverb:start' >/dev/null; then ok "port $REVERB_PORT dipakai Reverb Draw Paint"; else no "port $REVERB_PORT dipakai program lain"; fi
+  if pgrep -u "$SITE_USER" -f 'artisan reverb:start' >/dev/null; then ok "port $REVERB_PORT dipakai Reverb Prima-Notes"; else no "port $REVERB_PORT dipakai program lain"; fi
 else ok "port $REVERB_PORT kosong"; fi
 
 [ "$bad" = 0 ] && echo "  Semua syarat terpenuhi." || { echo "  Ada yang belum beres; tidak ada yang diubah."; exit 1; }

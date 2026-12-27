@@ -1,5 +1,6 @@
 package com.drawpaint.app.data
 
+import com.drawpaint.app.engine.shrunkBy
 import com.drawpaint.app.tr
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -75,20 +76,16 @@ class PageTemplates(private val root: File) {
 
     private fun saveDeleted(ids: List<String>) { if (ids.isEmpty()) deletedFile.delete() else deletedFile.writeText(JSONArray(ids).toString()) }
 
-    fun preview(id: String, maxSide: Int = 400): Bitmap? {
-        val f = File(dir(id), IMAGE)
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.path, o)
-        if (o.outWidth <= 0) return null
-        var sample = 1
-        while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= maxSide) sample *= 2
-        return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+    /** Gambarnya selebar [width] piksel. Dibaca utuh dulu: pengecilan saat membaca melewati baris, jadi garis tipisnya hilang. */
+    fun preview(id: String, width: Int): Bitmap? {
+        val full = BitmapFactory.decodeFile(imageFile(id).path) ?: return null
+        return full.shrunkBy(width.toFloat() / full.width).also { if (it !== full) full.recycle() }
     }
 
-    /** Gambar kertas untuk halaman baru berukuran [paper]; template pas di tengah tanpa ditarik. */
-    fun render(id: String, paper: PaperSpec): Bitmap? {
+    /** Gambar kertas untuk halaman berukuran [w]×[h] piksel; template pas di tengah tanpa ditarik, sisanya sewarna [paper]. */
+    fun render(id: String, paper: PaperSpec, w: Int = paper.widthPx, h: Int = paper.heightPx): Bitmap? {
+        if (!id.startsWith(PREFIX)) return null
         val src = BitmapFactory.decodeFile(File(dir(id), IMAGE).path) ?: return null
-        val w = paper.widthPx; val h = paper.heightPx
         if (src.width == w && src.height == h) return src
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val r = fit(src.width, src.height, w, h)

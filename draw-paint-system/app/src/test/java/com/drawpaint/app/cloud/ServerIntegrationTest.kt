@@ -30,14 +30,20 @@ import com.drawpaint.app.data.cloud.CloudUser
 import com.drawpaint.app.data.cloud.Comments
 import com.drawpaint.app.data.cloud.DocImport
 import com.drawpaint.app.data.cloud.DocImportException
+import com.drawpaint.app.data.cloud.InkOps
 import com.drawpaint.app.data.cloud.NoteComment
 import com.drawpaint.app.data.cloud.RealtimeClient
 import com.drawpaint.app.data.cloud.StrokeCodec
 import com.drawpaint.app.data.cloud.objects
 import com.drawpaint.app.engine.BrushPresets
+import com.drawpaint.app.engine.InkChange
+import com.drawpaint.app.engine.InkCut
+import com.drawpaint.app.engine.InkHit
 import com.drawpaint.app.engine.StampList
 import com.drawpaint.app.engine.Stroke
 import com.drawpaint.app.engine.StrokeBuilder
+import com.drawpaint.app.engine.StrokeKey
+import com.drawpaint.app.engine.VectorStroke
 import com.drawpaint.app.ui.inviteTokenFrom
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +77,7 @@ class MemoryAccount(override var server: String) : AccountStore {
     override var token: String? = null
     override var autoSync = true
     override var ignored: Set<String> = emptySet()
+    override var localOnly: Set<String> = emptySet()
     override fun signIn(token: String, user: CloudUser) { this.token = token; _user.value = user }
     override fun update(user: CloudUser) { _user.value = user }
     override fun signOut() { token = null; _user.value = null }
@@ -112,6 +119,7 @@ class ServerIntegrationTest {
             pts[i * 5] = x; pts[i * 5 + 1] = y; pts[i * 5 + 2] = p
             b.addPoint(x, y, p, stamps)
         }
+        b.finish(stamps)
         return Stroke("ink", brush, stamps, pts, false, 42L)
     }
 
@@ -266,6 +274,53 @@ class ServerIntegrationTest {
             z.putNextEntry(ZipEntry("meta.json")); z.write("""{"tag":"$tag"}""".toByteArray()); z.closeEntry()
         }
         return f
+    }
+
+    @Test fun erasingPartOfAStrokeReachesTheCollaborator() = runBlocking<Unit> {
+        val a = newUser("Alya"); val b = newUser("Bima")
+        val (nbId, page) = sharedNotebook(a, b)
+        val (_, events) = listen(b, "presence-notebook.$nbId")
+        events.await("pusher_internal:subscription_succeeded")
+
+        /** Yang dilakukan perangkat penerima: tambah atau buang goresan sesuai op-nya. */
+        fun apply(ink: MutableList<VectorStroke>, op: JSONObject) {
+            val payload = op.getJSONObject("payload")
+            when (op.getString("type")) {
+                InkOps.ADD -> StrokeCodec.decode(payload)!!.let { d ->
+                    ink.add(VectorStroke(d.brush, FloatArray(d.points.size / 3 * Stroke.POINT_STRIDE) { i ->
+                        if (i % Stroke.POINT_STRIDE < 3) d.points[i / Stroke.POINT_STRIDE * 3 + i % Stroke.POINT_STRIDE] else 0f
+                    }, d.seed, false))
+                }
+                InkOps.REMOVE -> StrokeCodec.decodeRemoval(payload)!!.let { r -> ink.removeAll { s -> r.keys.any { it.matches(s) } } }
+            }
+        }
+        suspend fun send(change: InkChange) = a.api.post("/api/v1/notebooks/$nbId/ops", JSONObject().put("ops", JSONArray().apply {
+            InkOps.encode(change).forEach { (type, payload) ->
+                put(JSONObject().put("client_op_id", UUID.randomUUID().toString()).put("type", type).put("page_id", page).put("payload", payload))
+            }
+        }))
+        fun row(y: Float, seed: Long) = VectorStroke(BrushPresets.notePen, FloatArray(60 * Stroke.POINT_STRIDE) { i ->
+            when (i % Stroke.POINT_STRIDE) { 0 -> 50f + i / Stroke.POINT_STRIDE * 5f; 1 -> y; 2 -> 0.5f; else -> 0f }
+        }, seed, false)
+
+        val top = row(100f, 1L); val bottom = row(200f, 2L)
+        send(InkChange("tinta-a", "Tinta", emptyList(), listOf(top, bottom)))
+        val parts = InkCut.cut(bottom, 200f, 200f, 200f, 200f, 12f)!!
+        assertEquals(2, parts.size)
+        send(InkChange("tinta-a", "Tinta", listOf(bottom), parts))
+
+        // Lewat realtime: goresan atas utuh, goresan bawah tinggal dua potong.
+        val live = ArrayList<VectorStroke>()
+        withTimeout(10_000) { while (live.size != 3) events.await("ops.appended")!!.getJSONArray("ops").objects().forEach { apply(live, it) } }
+        // Lewat HTTP, untuk perangkat yang tadinya offline.
+        val late = ArrayList<VectorStroke>()
+        CloudSync.forEachOp(b, nbId, 0, 100, page) { apply(late, it) }
+        for (ink in listOf(live, late)) {
+            assertEquals(listOf(1L, 2L, 2L), ink.map { it.seed })
+            assertTrue(StrokeKey.of(top)!!.matches(ink[0]))
+            assertEquals(parts.map { it.points.size }, ink.drop(1).map { it.points.size })
+            assertTrue(ink.drop(1).none { InkHit.touches(it, 200f, 200f, 200f, 200f, 8f) })
+        }
     }
 
     @Test fun longRecordingSyncsToCollaborator() = runBlocking<Unit> {

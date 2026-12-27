@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -33,38 +35,36 @@ internal fun focusTime(minutes: Int): String =
 /** Hari belajar berturut-turut, tujuh hari terakhir, jumlah kartu yang diulang, dan waktu fokus. */
 @Composable
 internal fun StudyStatsCard(s: StudySummary) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ChromeColor).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column {
-            Text(if (s.streak == 0) tr("Mulai lagi hari ini") else tr("%1\$s hari berturut-turut", s.streak), color = TextPrimary, fontSize = 22.sp, fontFamily = DisplayFont)
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(if (s.streak == 0) tr("Mulai lagi hari ini") else tr("%1\$s hari berturut-turut", s.streak), color = TextPrimary, style = MaterialTheme.typography.titleLarge)
             Text(
                 when {
                     s.studiedToday -> listOfNotNull(
                         tr("%1\$s kartu diulang", s.today.reviewed).takeIf { s.today.reviewed > 0 },
                         tr("fokus %1\$s", focusTime(s.today.focus)).takeIf { s.today.focus > 0 },
                     ).joinToString(" · ", prefix = tr("Hari ini: "))
-                    s.streak > 0 -> tr("Ulang satu kartu atau jalankan satu sesi fokus hari ini supaya tidak terputus")
-                    else -> tr("Rekor Anda %1\$s hari berturut-turut", s.best)
-                }, color = TextSecondary, fontSize = 13.sp,
+                    s.streak > 0 -> tr("Ulang satu kartu atau jalankan satu sesi fokus hari ini supaya tidak terputus.")
+                    else -> tr("Rekormu %1\$s hari berturut-turut.", s.best)
+                }, color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp,
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             s.week.forEachIndexed { i, (date, day) ->
-                val name = date.dayOfWeek.getDisplayName(TextStyle.SHORT, I18n.locale)
+                val today = i == s.week.lastIndex
                 val spoken = tr("%1\$s: %2\$s kartu", date.dayOfWeek.getDisplayName(TextStyle.FULL, I18n.locale), day.reviewed) +
                     (if (day.focus > 0) ", " + tr("fokus %1\$s", focusTime(day.focus)) else "")
-                Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = spoken }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val shape = RoundedCornerShape(10.dp)
-                    val studied = day.studied
+                Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = spoken }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
-                        Modifier.fillMaxWidth().height(36.dp).clip(shape)
-                            .then(if (studied) Modifier.background(AccentFill) else Modifier.border(1.dp, ChromeBorder, shape)),
+                        Modifier.fillMaxWidth().height(40.dp).clip(Radii.small).background(if (day.studied) AccentSelected else ChromeRaised)
+                            .then(if (today) Modifier.border(1.5.dp, Accent, Radii.small) else Modifier),
                         contentAlignment = Alignment.Center,
-                    ) { if (studied) Text(if (day.reviewed > 999) "999+" else if (day.reviewed == 0) "✓" else day.reviewed.toString(), color = OnAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
-                    Text(name, color = if (i == s.week.lastIndex) TextPrimary else TextSecondary, fontSize = 11.sp, maxLines = 1,
-                        fontWeight = if (i == s.week.lastIndex) FontWeight.SemiBold else FontWeight.Normal)
+                    ) {
+                        if (day.studied && day.reviewed == 0) Icon(ToolIcons.of("check"), null, Modifier.size(16.dp), tint = AccentStrong)
+                        else if (day.studied) Text(if (day.reviewed > 999) "999+" else day.reviewed.toString(), color = AccentStrong, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Text(date.dayOfWeek.getDisplayName(TextStyle.SHORT, I18n.locale), color = if (today) TextPrimary else TextSecondary, fontSize = 11.sp, maxLines = 1,
+                        fontWeight = if (today) FontWeight.Bold else FontWeight.Medium)
                 }
             }
         }

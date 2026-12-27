@@ -1,7 +1,13 @@
 package com.drawpaint.app.data.cloud
 
 import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.PagePaper
 import com.drawpaint.app.data.PdfText
+import com.drawpaint.app.data.VectorFile
+import com.drawpaint.app.data.text
+import com.drawpaint.app.engine.InkDelta
+import com.drawpaint.app.engine.grownTile
+import com.drawpaint.app.engine.mergeTile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -10,6 +16,7 @@ import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 import java.util.zip.InflaterInputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -23,6 +30,13 @@ object PageBase {
     fun file(store: ArtworkStore, pageId: String) = File(store.dir(pageId), FILE)
 
     fun exists(store: ArtworkStore, pageId: String) = file(store, pageId).exists()
+
+    /** Id layer-layer halaman ini di server. */
+    fun layerIds(store: ArtworkStore, pageId: String): Set<String> = runCatching {
+        ZipFile(file(store, pageId)).use { zip ->
+            ArtworkStore.parseMeta(zip.getInputStream(zip.getEntry(PageMerge.META)).use { String(it.readBytes()) }).layers.mapTo(HashSet()) { it.id }
+        }
+    }.getOrDefault(emptySet())
 
     fun set(store: ArtworkStore, pageId: String, zip: File) {
         val f = file(store, pageId)
@@ -46,9 +60,11 @@ object PageBase {
  * - Log goresan (strokes.bin) = milik mereka + tambahan kita setelah asal bersama.
  */
 object PageMerge {
-    private const val META = "meta.json"
+    internal const val META = "meta.json"
     private const val STROKES = "strokes.bin"
-    private val TILE = Regex("""layers/([^/]+)/(mask/)?(\d+)_(\d+)\.bin""")
+    /** Sama dengan NotebookStore.PAPER_LAYER. */
+    private const val PAPER = "Kertas"
+    internal val TILE = Regex("""layers/([^/]+)/(mask/)?(\d+)_(\d+)\.bin""")
 
     fun readZip(file: File): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
@@ -73,6 +89,27 @@ object PageMerge {
 
     /** Hasil gabungan (isi zip baru). */
     fun merge(base: Map<String, ByteArray>, mine: Map<String, ByteArray>, theirs: Map<String, ByteArray>): Map<String, ByteArray> {
+        // Papan tulis yang diperluas salah satu pihak: tile di tepinya disamakan dulu ukurannya, supaya bisa dibandingkan.
+        val sizes = listOf(mine, theirs).mapNotNull(::size)
+        val w = sizes.maxOfOrNull { it.first } ?: 0; val h = sizes.maxOfOrNull { it.second } ?: 0
+        return mergeSame(grown(base, w, h), grown(mine, w, h), grown(theirs, w, h))
+    }
+
+    private fun size(side: Map<String, ByteArray>): Pair<Int, Int>? =
+        side[META]?.let { runCatching { JSONObject(String(it)).run { getInt("width") to getInt("height") } }.getOrNull() }
+
+    private fun grown(side: Map<String, ByteArray>, w: Int, h: Int): Map<String, ByteArray> {
+        val (ow, oh) = size(side) ?: return side
+        if (ow == w && oh == h) return side
+        return side.mapValues { (name, bytes) ->
+            val m = TILE.matchEntire(name) ?: return@mapValues bytes
+            val px = inflate(bytes) ?: return@mapValues bytes
+            val next = grownTile(px, m.groupValues[3].toInt(), m.groupValues[4].toInt(), ow, oh, w, h, if (m.groupValues[2].isEmpty()) 0 else -1)
+            if (next === px) bytes else deflate(next)
+        }
+    }
+
+    private fun mergeSame(base: Map<String, ByteArray>, mine: Map<String, ByteArray>, theirs: Map<String, ByteArray>): Map<String, ByteArray> {
         val bLayers = layers(base); val mLayers = layers(mine); val tLayers = layers(theirs)
         val bIds = bLayers.keys; val mIds = mLayers.keys; val tIds = tLayers.keys
 
@@ -90,11 +127,16 @@ object PageMerge {
             if (id in order) return@forEachIndexed
             val keep = id !in bIds || changed(mine, mLayers, id)
             if (!keep) return@forEachIndexed
+            // Dua orang memberi kertas polos ini pola pada saat yang sama: satu layer kertas saja.
+            if (mLayers.getValue(id).text("name") == PAPER && order.any { tLayers[it]?.text("name") == PAPER }) return@forEachIndexed
             val prev = (i - 1 downTo 0).map { mOrder[it] }.firstOrNull { it in order }
             order.add(if (prev == null) 0 else order.indexOf(prev) + 1, id)
         }
 
         val out = LinkedHashMap<String, ByteArray>()
+        // Kertas yang diganti diambil utuh dari satu pihak; dua pola yang digabung per piksel akan bertumpuk.
+        val theirPaper = newPaper(theirs, base)
+        val paperMine = !theirPaper && newPaper(mine, base)
 
         // meta.json: data halaman dari mereka, daftar layer hasil gabungan.
         val metaSrc = theirs[META] ?: mine[META]
@@ -113,12 +155,13 @@ object PageMerge {
             }
             meta.put("layers", arr)
             val mineMeta = mine[META]?.let { runCatching { JSONObject(String(it)) }.getOrNull() }
-            val active = mineMeta?.optString("activeLayerId")
+            val active = mineMeta?.text("activeLayerId")
             if (!active.isNullOrEmpty() && active in order) meta.put("activeLayerId", active)
             // Papan tulis hanya diperluas ke kanan/bawah (tile tidak bergeser): pakai ukuran terbesar supaya perluasan tidak hilang.
             if (mineMeta != null) {
                 meta.put("width", maxOf(meta.optInt("width"), mineMeta.optInt("width")))
                 meta.put("height", maxOf(meta.optInt("height"), mineMeta.optInt("height")))
+                if (paperMine) meta.put("background", mineMeta.optInt("background", -1))
             }
             out[META] = meta.toString().toByteArray()
         }
@@ -132,6 +175,7 @@ object PageMerge {
             val merged = when {
                 layerId !in mIds -> inflate(theirs[key])
                 layerId !in tIds -> inflate(mine[key])
+                (paperMine || theirPaper) && tLayers.getValue(layerId).text("name") == PAPER -> inflate((if (paperMine) mine else theirs)[key])
                 else -> mergeTile(inflate(base[key]), inflate(mine[key]), inflate(theirs[key]))
             }
             if (merged != null && hasInk(merged)) out[key] = deflate(merged)
@@ -162,28 +206,19 @@ object PageMerge {
 
         // Indeks teks dan thumbnail dibuat ulang setelah halaman berubah: pakai milik mereka.
         listOf("text.json", "thumb.png", PdfText.FILE).forEach { k -> (theirs[k] ?: mine[k])?.let { out[k] = it } }
+        (if (paperMine) mine[PagePaper.FILE] ?: theirs[PagePaper.FILE] else theirs[PagePaper.FILE] ?: mine[PagePaper.FILE])?.let { out[PagePaper.FILE] = it }
         return out
     }
 
-    /** Gabung satu tile (RGBA). null = tile kosong. */
-    fun mergeTile(base: ByteArray?, mine: ByteArray?, theirs: ByteArray?): ByteArray? {
-        val size = (mine ?: theirs ?: base)?.size ?: return null
-        val b = base ?: ByteArray(size); val m = mine ?: ByteArray(size); val t = theirs ?: ByteArray(size)
-        if (b.size != size || m.size != size || t.size != size) return theirs ?: mine
-        if (m.contentEquals(b)) return theirs
-        if (t.contentEquals(b)) return mine
-        val out = t.copyOf()
-        var i = 0
-        while (i < size) {
-            if (m[i] != b[i] || m[i + 1] != b[i + 1] || m[i + 2] != b[i + 2] || m[i + 3] != b[i + 3]) {
-                out[i] = m[i]; out[i + 1] = m[i + 1]; out[i + 2] = m[i + 2]; out[i + 3] = m[i + 3]
-            }
-            i += 4
-        }
-        return out
+    /** Warna dasar atau pola kertas [side] berbeda dari [base]. Aplikasi lama tidak mencatat polanya: itu bukan perubahan. */
+    internal fun newPaper(side: Map<String, ByteArray>, base: Map<String, ByteArray>): Boolean {
+        fun json(s: Map<String, ByteArray>, name: String) = s[name]?.let { runCatching { JSONObject(String(it)) }.getOrNull() }
+        fun color(s: Map<String, ByteArray>) = json(s, META)?.optInt("background", -1) ?: -1
+        fun pattern(s: Map<String, ByteArray>) = canonical(json(s, PagePaper.FILE)?.optJSONObject("paper"))
+        return color(side) != color(base) || pattern(side).let { it != null && it != pattern(base) }
     }
 
-    private fun layers(entries: Map<String, ByteArray>): LinkedHashMap<String, JSONObject> {
+    internal fun layers(entries: Map<String, ByteArray>): LinkedHashMap<String, JSONObject> {
         val out = LinkedHashMap<String, JSONObject>()
         val meta = entries[META] ?: return out
         val arr = JSONObject(String(meta)).optJSONArray("layers") ?: return out
@@ -199,7 +234,7 @@ object PageMerge {
         }
     }
 
-    private fun sameTile(a: ByteArray?, b: ByteArray?): Boolean = when {
+    internal fun sameTile(a: ByteArray?, b: ByteArray?): Boolean = when {
         a == null && b == null -> true
         a == null -> !hasInk(b!!)
         b == null -> !hasInk(a)
@@ -217,57 +252,25 @@ object PageMerge {
         obj.keys().asSequence().sorted().joinToString(",", "{", "}") { k -> "$k=${obj.opt(k)}" }
     }
 
-    private fun bytesEqual(a: ByteArray?, b: ByteArray?) = (a == null && b == null) || (a != null && b != null && a.contentEquals(b))
+    internal fun bytesEqual(a: ByteArray?, b: ByteArray?) = (a == null && b == null) || (a != null && b != null && a.contentEquals(b))
 
     private fun startsWith(a: ByteArray, prefix: ByteArray): Boolean {
         for (i in prefix.indices) if (a[i] != prefix[i]) return false
         return true
     }
 
-    private const val VECTOR_MAGIC = 0x44505643 // "DPVC", sama dengan ArtworkStore
-
-    /** Isi vector.bin: daftar goresan sebagai potongan byte (isinya dipakai sebagai identitas goresan). */
-    internal fun vectorChunks(file: ByteArray?): List<ByteArray>? {
-        val raw = inflate(file) ?: return null
-        val b = java.nio.ByteBuffer.wrap(raw)
-        return runCatching {
-            if (b.int != VECTOR_MAGIC) return null
-            val n = b.int
-            if (n < 0 || n > 1_000_000) return null
-            (0 until n).map {
-                val start = b.position()
-                val utf = b.short.toInt() and 0xFFFF
-                b.position(b.position() + utf + 8 + 1) // brush JSON, seed, erase
-                val count = b.int
-                if (count < 0) error("rusak")
-                b.position(b.position() + count * 4)
-                raw.copyOfRange(start, b.position())
-            }
-        }.getOrNull()
-    }
-
-    internal fun vectorFile(chunks: List<ByteArray>): ByteArray {
-        val bos = ByteArrayOutputStream()
-        java.io.DataOutputStream(bos).use { o -> o.writeInt(VECTOR_MAGIC); o.writeInt(chunks.size); chunks.forEach { o.write(it) } }
-        return deflate(bos.toByteArray())
-    }
-
     /**
-     * Gabung tiga arah goresan vektor: urutan milik kita, tanpa goresan yang mereka hapus, ditambah goresan baru
-     * mereka. null = tidak bisa dibaca (pakai aturan biasa).
+     * Gabung tiga arah goresan dan benda satu layer: susunan milik kita dengan perubahan mereka sejak asal bersama.
+     * null = tidak bisa dibaca (pakai aturan biasa).
      */
     internal fun mergeVectors(base: ByteArray?, mine: ByteArray?, theirs: ByteArray?): ByteArray? {
-        val b = vectorChunks(base) ?: emptyList()
-        val m = vectorChunks(mine) ?: return null
-        val t = vectorChunks(theirs) ?: return null
-        fun key(c: ByteArray) = String(c, Charsets.ISO_8859_1)
-        val bKeys = b.map(::key).toHashSet(); val tKeys = t.map(::key).toHashSet(); val mKeys = m.map(::key).toHashSet()
-        val removedByThem = bKeys - tKeys
-        val out = m.filter { key(it) !in removedByThem } + t.filter { key(it) !in bKeys && key(it) !in mKeys }
-        return vectorFile(out)
+        val m = VectorFile.items(mine) ?: return null
+        val t = VectorFile.items(theirs) ?: return null
+        val delta = InkDelta(VectorFile.items(base).orEmpty(), t, { it.id }, { x, y -> VectorFile.same(x, y) })
+        return VectorFile.file(delta.on(m).list.distinctBy { it.id })
     }
 
-    private fun inflate(bytes: ByteArray?): ByteArray? =
+    internal fun inflate(bytes: ByteArray?): ByteArray? =
         bytes?.let { runCatching { InflaterInputStream(it.inputStream()).use { s -> s.readBytes() } }.getOrNull() }
 
     private fun deflate(px: ByteArray): ByteArray {

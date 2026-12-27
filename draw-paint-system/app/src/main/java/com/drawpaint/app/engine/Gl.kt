@@ -7,6 +7,7 @@ import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
@@ -75,6 +76,22 @@ object GlUtil {
         GLES20.glBlendFunc(GLES20.GL_ZERO, GLES20.GL_ONE_MINUS_SRC_ALPHA)
     }
 
+    private const val GL_MAX = 0x8008
+    private var hasMax: Boolean? = null
+
+    /**
+     * Stamp yang bertumpuk memakai nilai terbesarnya, jadi goresan tembus pandang tidak menggelap di tempat yang dilewati dua
+     * kali. Kembalikan dengan [addBlend]. GPU tanpa dukungan ini memakai blend biasa.
+     */
+    fun maxBlend() {
+        normalBlend()
+        val ok = hasMax ?: (GLES20.glGetString(GLES20.GL_VERSION).orEmpty().contains("OpenGL ES 3") ||
+            GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty().contains("GL_EXT_blend_minmax")).also { hasMax = it }
+        if (ok) GLES20.glBlendEquation(GL_MAX)
+    }
+
+    fun addBlend() = GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
+
     fun maxTextureSize(): Int {
         val v = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, v, 0)
@@ -106,21 +123,28 @@ object GlUtil {
         return ids[0]
     }
 
-    /** Tekstur butiran kertas 256x256 yang bisa diulang tanpa sambungan (value noise beberapa oktaf). */
-    fun grainTexture(): Int {
-        val n = 256
+    /**
+     * Tekstur butiran kertas 256x256 yang bisa diulang tanpa sambungan (value noise beberapa oktaf).
+     * [cells] = jumlah butir terbesar per sisi: 8 = serat kertas, 32 = grafit.
+     */
+    fun grainTexture(cells: Int = 8): Int = noise(grainPixels(cells), GRAIN_SIDE)
+
+    /** Butirannya saja (256 × 256, 0..255), juga dipakai [StrokeSample]. */
+    fun grainPixels(cells: Int = 8): ByteArray {
+        val n = GRAIN_SIDE
+        val octaves = if (cells > 8) 3 else 4
         val pixels = ByteArray(n * n)
-        val lattice = Array(4) { o -> val cells = 8 shl o; FloatArray(cells * cells) { hash(it * 7919 + o * 104729) } }
+        val lattice = Array(octaves) { o -> val side = cells shl o; FloatArray(side * side) { hash(it * 7919 + o * 104729) } }
         for (y in 0 until n) for (x in 0 until n) {
             var v = 0f; var amp = 0.5f; var total = 0f
-            for (o in 0 until 4) {
-                val cells = 8 shl o
-                val fx = x.toFloat() / n * cells
-                val fy = y.toFloat() / n * cells
+            for (o in 0 until octaves) {
+                val side = cells shl o
+                val fx = x.toFloat() / n * side
+                val fy = y.toFloat() / n * side
                 val x0 = floor(fx).toInt(); val y0 = floor(fy).toInt()
                 val tx = smooth(fx - x0); val ty = smooth(fy - y0)
                 val g = lattice[o]
-                fun at(ix: Int, iy: Int) = g[(iy.mod(cells)) * cells + ix.mod(cells)]
+                fun at(ix: Int, iy: Int) = g[(iy.mod(side)) * side + ix.mod(side)]
                 val a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx
                 val b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx
                 v += (a + (b - a) * ty) * amp
@@ -130,21 +154,14 @@ object GlUtil {
             val c = ((v / total - 0.5f) * 1.8f + 0.5f).coerceIn(0f, 1f)
             pixels[y * n + x] = (c * 255).toInt().toByte()
         }
-        val ids = IntArray(1)
-        GLES20.glGenTextures(1, ids, 0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
-        setTextureParams(repeat = true)
-        val buf = byteBuffer(pixels.size).put(pixels)
-        buf.position(0)
-        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
-        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, n, n, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf)
-        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
-        return ids[0]
+        return pixels
     }
 
     /** Tekstur bulu kuas (garis-garis acak memanjang) untuk dual brush. */
-    fun dualTexture(): Int {
-        val n = 128
+    fun dualTexture(): Int = noise(dualPixels(), DUAL_SIDE)
+
+    fun dualPixels(): ByteArray {
+        val n = DUAL_SIDE
         val pixels = ByteArray(n * n)
         for (y in 0 until n) {
             val row = hash(y * 31 + 7)
@@ -154,6 +171,14 @@ object GlUtil {
                 pixels[y * n + x] = (v.coerceIn(0f, 1f) * 255).toInt().toByte()
             }
         }
+        return pixels
+    }
+
+    const val GRAIN_SIDE = 256
+    const val DUAL_SIDE = 128
+
+    /** Tekstur abu-abu [n] × [n] yang berulang tanpa sambungan. */
+    private fun noise(pixels: ByteArray, n: Int): Int {
         val ids = IntArray(1)
         GLES20.glGenTextures(1, ids, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
@@ -198,7 +223,7 @@ object GlUtil {
  * Tepi lembut dari jarak ke pusat, tekstur butiran dari koordinat dokumen,
  * dibatasi mask seleksi ([selTexture], koordinat dokumen / ukuran dokumen).
  */
-class StampProgram(private val grainTexture: Int, private val dualTexture: Int, private val whiteTexture: Int) {
+class StampProgram(private val grainTexture: Int, private val fineTexture: Int, private val dualTexture: Int, private val whiteTexture: Int) {
     private val program = GlUtil.program(VS, FS)
     private val aPos = GLES20.glGetAttribLocation(program, "a_pos")
     private val aUv = GLES20.glGetAttribLocation(program, "a_uv")
@@ -260,7 +285,7 @@ class StampProgram(private val grainTexture: Int, private val dualTexture: Int, 
         GLES20.glUniform1f(uDualStrength, brush.dual)
         GLES20.glUniform1f(uDualScale, 128f * brush.dualScale.coerceAtLeast(0.05f))
         GLES20.glUniform2f(uDocSize, docW, docH)
-        bind(1, grainTexture, uGrain)
+        bind(1, if (brush.fine) fineTexture else grainTexture, uGrain)
         bind(2, if (useSelection) selTexture else whiteTexture, uSel)
         bind(3, dualTexture, uDual)
         val tip = brush.tipId?.let { tips[it] }
@@ -431,8 +456,8 @@ class QuadStream {
 }
 
 /** Menggambar tekstur premultiplied pada empat titik sudut bebas (bisa diputar). */
-class TextureProgram {
-    private val program = GlUtil.program(VS, FS)
+open class TextureProgram(fragment: String = FS) {
+    protected val program = GlUtil.program(VS, fragment)
     private val aPos = GLES20.glGetAttribLocation(program, "a_pos")
     private val aUv = GLES20.glGetAttribLocation(program, "a_uv")
     private val uMvp = GLES20.glGetUniformLocation(program, "u_mvp")
@@ -494,6 +519,59 @@ class TextureProgram {
 }
 
 /**
+ * Mengecilkan tekstur dengan merata-ratakan semua pikselnya. Pengambilan sampel biasa hanya melihat empat piksel terdekat,
+ * jadi garis tipis hilang dari gambar mini.
+ */
+class ShrinkProgram : TextureProgram(FS) {
+    private val uTaps = GLES20.glGetUniformLocation(program, "u_taps")
+    private val uStep = GLES20.glGetUniformLocation(program, "u_step")
+
+    /** Tekstur [w] × [h] (orientasi layer) digambar memenuhi target yang [ratio] kali lebih kecil. */
+    fun draw(texture: Int, mvp: FloatArray, w: Float, h: Float, ratio: Float) {
+        // Satu sampel sudah merata-ratakan 2 × 2 piksel.
+        val taps = ceil(ratio / 2f).coerceIn(1f, MAX_TAPS.toFloat())
+        GLES20.glUseProgram(program)
+        GLES20.glUniform1f(uTaps, taps)
+        GLES20.glUniform2f(uStep, ratio / taps / w, ratio / taps / h)
+        drawRect(texture, mvp, 0f, 0f, w, h, 1f, flipV = true)
+    }
+
+    private companion object {
+        const val MAX_TAPS = 24
+        const val FS = """
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
+            precision mediump float;
+            #endif
+            uniform sampler2D u_tex;
+            uniform float u_alpha;
+            uniform float u_taps;
+            uniform vec2 u_step;
+            varying vec2 v_uv;
+            void main() {
+                vec4 sum = vec4(0.0);
+                float middle = (u_taps - 1.0) * 0.5;
+                for (int y = 0; y < $MAX_TAPS; y++) {
+                    if (float(y) >= u_taps) break;
+                    for (int x = 0; x < $MAX_TAPS; x++) {
+                        if (float(x) >= u_taps) break;
+                        sum += texture2D(u_tex, v_uv + (vec2(float(x), float(y)) - middle) * u_step);
+                    }
+                }
+                gl_FragColor = sum / (u_taps * u_taps) * u_alpha;
+            }
+        """
+    }
+}
+
+/**
+ * GPU gagal membaca gambar: memorinya habis atau konteksnya hilang. Hasil bacanya nol semua, dan kalau dianggap isi halaman,
+ * simpanan berikutnya akan menghapus lukisan yang sebenarnya masih ada di berkas.
+ */
+class GpuFailure(code: Int) : RuntimeException("GL 0x${Integer.toHexString(code)}")
+
+/**
  * Tekstur + framebuffer seukuran dokumen. Diproyeksikan dengan ortho(0, w, h, 0),
  * sehingga baris atas dokumen ada di baris GL paling atas (y GL = h - 1 - y dokumen).
  */
@@ -532,12 +610,16 @@ class GlLayer(val width: Int, val height: Int) {
         GLES20.glViewport(0, 0, width, height)
     }
 
-    /** Baca area di koordinat GL (origin kiri bawah). */
+    /** Baca area di koordinat GL (origin kiri bawah). Melempar [GpuFailure] kalau hasilnya tidak bisa dipercaya. */
     fun read(x: Int, glY: Int, w: Int, h: Int, out: ByteBuffer) {
+        // Galat lama milik perintah lain dibuang dulu; dibatasi, karena konteks yang hilang melaporkan galat tanpa henti.
+        for (i in 0 until 8) if (GLES20.glGetError() == GLES20.GL_NO_ERROR) break
         bind()
         out.position(0)
         GLES20.glReadPixels(x, glY, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, out)
         out.position(0)
+        val e = GLES20.glGetError()
+        if (e != GLES20.GL_NO_ERROR) throw GpuFailure(e)
     }
 
     fun write(x: Int, glY: Int, w: Int, h: Int, data: ByteBuffer) {

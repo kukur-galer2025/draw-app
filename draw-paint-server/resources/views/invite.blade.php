@@ -3,20 +3,20 @@
 @section('content')
   @if ($problem === null)
     <h1>{{ $invite->notebook->title }}</h1>
-    <p>{{ $invite->notebook->owner?->name ?? 'Seseorang' }} mengajak Anda berkolaborasi di buku catatan ini.</p>
+    <p>{{ $invite->notebook->owner?->name ?? 'Seseorang' }} mengajakmu menulis bersama di buku ini.</p>
     <ul class="facts">
-      <li><span>Izin Anda</span> {{ $invite->role->value === 'editor' ? 'Bisa mengedit' : 'Hanya melihat' }}</li>
+      <li><span>Izinmu</span> {{ $invite->role->value === 'editor' ? 'Bisa mengedit' : 'Hanya melihat' }}</li>
       @if ($invite->expires_at)
         <li><span>Berlaku sampai</span> {{ $invite->expires_at->timezone('Asia/Jakarta')->translatedFormat('d M Y') }}</li>
       @endif
     </ul>
     <div class="actions">
-    <a class="btn primary" id="open" href="{{ $intentUrl }}">Buka di aplikasi Draw Paint</a>
+    <a class="btn primary" id="open" href="{{ $intentUrl }}">Buka di aplikasi Prima-Notes</a>
     <a class="btn" href="{{ $appUrl }}">Tidak terbuka? Coba link ini</a>
     <a class="btn" href="{{ route('viewer') }}#/invite/{{ $token }}">Tidak pakai Android? Lihat di browser</a>
     <a class="btn" href="{{ route('download') }}">Belum punya aplikasinya? Unduh</a>
     </div>
-    <small>Pastikan aplikasi Draw Paint sudah terpasang dan Anda sudah masuk. Di browser, catatan bisa dilihat dan rekamannya didengarkan, tapi belum bisa ditulisi. Link ini bersifat pribadi, jangan dibagikan ke orang yang tidak dikenal.</small>
+    <small>Pastikan aplikasi Prima-Notes sudah terpasang dan kamu sudah masuk. Di browser, catatan bisa dibaca, dikomentari, dan rekamannya didengarkan, tetapi belum bisa ditulisi. Link ini bersifat pribadi, jangan dibagikan ke orang yang tidak dikenal.</small>
     <script>
       // Chrome on Android handles intent:// links; other browsers get the plain scheme.
       if (!/Android/i.test(navigator.userAgent)) document.getElementById('open').href = @json($appUrl);

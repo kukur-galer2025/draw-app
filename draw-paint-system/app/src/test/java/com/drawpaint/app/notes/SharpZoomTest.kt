@@ -78,4 +78,28 @@ class SharpZoomTest {
         assertEquals(-1f, x(0f), 1e-6f)
         assertEquals(1f, x(200f), 1e-6f)
     }
+
+    @Test fun redrawnPaperCoversMoreThanTheScreenWithinItsBudget() {
+        // Terlihat 400×300 px halaman pada zoom 2 = 800×600 px layar; boleh sampai 1,44 juta px.
+        val box = SharpZoom.spread(floatArrayOf(300f, 500f, 700f, 800f), 1000f, 1400f, 2f, 1_440_000f, 4096f)
+        assertEquals("diperlebar sampai selebar halaman dulu", 0f, box[0], 0.01f); assertEquals(1000f, box[2], 0.01f)
+        assertTrue("yang terlihat selalu tercakup", box[1] <= 500f && box[3] >= 800f)
+        assertTrue((box[2] - box[0]) * 2f * (box[3] - box[1]) * 2f <= 1_440_000f + 1f)
+        val corner = SharpZoom.spread(floatArrayOf(0f, 0f, 400f, 300f), 1000f, 1400f, 2f, 960_000f, 4096f)
+        assertEquals("tidak keluar dari halaman", 0f, corner[1], 0.01f)
+        val side = SharpZoom.spread(floatArrayOf(300f, 500f, 700f, 800f), 1000f, 1400f, 2f, 1e9f, 1500f)
+        assertTrue((side[2] - side[0]) * 2f <= 1500.1f && (side[3] - side[1]) * 2f <= 1500.1f)
+    }
+
+    @Test fun redrawnPaperLandsOnWholePixels() {
+        fun view(s: Float, x: Float, y: Float) = FloatArray(16).also { it[0] = s; it[5] = s; it[12] = x; it[13] = y; it[10] = 1f; it[15] = 1f }
+        val m = view(2.5f, 10.3f, -7.8f)
+        val d = SharpZoom.toPixel(m, 4f, 6f)!!
+        val px = 2.5f * (4f + d[0]) + 10.3f; val py = 2.5f * (6f + d[1]) - 7.8f
+        assertEquals(Math.round(px).toFloat(), px, 0.001f); assertEquals(Math.round(py).toFloat(), py, 0.001f)
+        assertTrue("digeser paling banyak setengah piksel", kotlin.math.abs(d[0]) <= 0.2001f && kotlin.math.abs(d[1]) <= 0.2001f)
+        // Diputar 90° tetap bisa; miring tidak.
+        assertTrue(SharpZoom.toPixel(FloatArray(16).also { it[1] = 2f; it[4] = -2f; it[12] = 0.4f; it[13] = 0.4f }, 3f, 3f) != null)
+        assertTrue(SharpZoom.toPixel(FloatArray(16).also { it[0] = 1.8f; it[1] = 0.6f; it[4] = -0.6f; it[5] = 1.8f }, 3f, 3f) == null)
+    }
 }

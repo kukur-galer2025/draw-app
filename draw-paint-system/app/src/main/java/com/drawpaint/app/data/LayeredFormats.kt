@@ -1,174 +1,253 @@
 package com.drawpaint.app.data
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.net.Uri
 import android.util.Xml
 import com.drawpaint.app.engine.BlendMode
 import com.drawpaint.app.engine.LayerGroup
 import com.drawpaint.app.engine.LayerType
+import com.drawpaint.app.engine.shrunkTo
+import com.drawpaint.app.tr
 import org.xmlpull.v1.XmlPullParser
-import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.Arrays
 import java.util.UUID
 import java.util.zip.CRC32
+import java.util.zip.InflaterInputStream
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Dokumen berlapis untuk ekspor/impor. Layer bawah -> atas, piksel RGBA premultiplied baris atas dulu. */
-class LayeredDoc(
+/** Satu layer untuk ditulis ke PSD atau ORA. */
+class LayerSource(
     val name: String,
+    val opacity: Float = 1f,
+    val visible: Boolean = true,
+    val blend: BlendMode = BlendMode.NORMAL,
+    val clip: Boolean = false,
+    val group: String? = null,
+    /** Piksel RGBA premultiplied seukuran dokumen, baris atas dulu. Diminta sekali, tepat sebelum layernya ditulis. */
+    val pixels: () -> ByteArray,
+)
+
+/** Dokumen berlapis untuk ekspor, layer bawah -> atas. Hanya satu layer yang ada di memori pada satu waktu. */
+class LayeredDoc(
     val width: Int,
     val height: Int,
-    val layers: List<ImportedLayer>,
+    val layers: List<LayerSource>,
     val groups: List<LayerGroup>,
-    /** Komposit akhir (opsional saat impor). */
+    /** Gambar seluruh dokumen, untuk aplikasi yang tidak membaca layer. */
     val merged: Bitmap?,
 )
 
 object LayeredExport {
-    /** Rakit [LayeredDoc] dari karya tersimpan. Mask dipanggang ke alpha; adjustment layer dilewati. */
-    fun fromStore(store: ArtworkStore, id: String, merged: Bitmap?): Pair<LayeredDoc, Int> {
+    /**
+     * Rakit [LayeredDoc] dari karya tersimpan. Mask dipanggang ke alpha; layer penyesuaian dilewati. [onLayer] dipanggil
+     * sebelum tiap layer dibaca: nomornya dari 0, dan jumlahnya.
+     */
+    fun fromStore(store: ArtworkStore, id: String, merged: Bitmap?, onLayer: (Int, Int) -> Unit = { _, _ -> }): LayeredDoc {
         val meta = store.meta(id)
-        var skipped = 0
-        val layers = ArrayList<ImportedLayer>()
-        for (l in meta.layers) {
-            if (l.type == LayerType.ADJUST) { skipped++; continue }
-            val px = store.layerPixels(id, l.id)
-            if (l.hasMask && l.maskEnabled) {
-                val m = store.layerPixels(id, l.id, mask = true)
-                for (i in 0 until meta.width * meta.height) {
-                    val ma = m[i * 4 + 3].toInt() and 0xFF
-                    if (ma == 255) continue
-                    for (c in 0 until 4) px[i * 4 + c] = ((px[i * 4 + c].toInt() and 0xFF) * ma / 255).toByte()
-                }
+        val kept = meta.layers.filter { it.type != LayerType.ADJUST }
+        val layers = kept.mapIndexed { i, l ->
+            LayerSource(l.name, l.opacity, l.visible, l.blend, l.clip, l.group) {
+                onLayer(i, kept.size)
+                store.layerPixels(id, l.id).also { if (l.hasMask && l.maskEnabled) mask(it, store.layerPixels(id, l.id, mask = true)) }
             }
-            layers.add(ImportedLayer(l.name, px, l.opacity, l.visible, l.blend, l.clip, l.group))
         }
-        return LayeredDoc(meta.name, meta.width, meta.height, layers, meta.groups, merged) to skipped
+        return LayeredDoc(meta.width, meta.height, layers, meta.groups, merged)
+    }
+
+    private fun mask(px: ByteArray, mask: ByteArray) {
+        for (i in px.indices step 4) {
+            val a = mask[i + 3].toInt() and 0xFF
+            if (a < 255) for (c in i..i + 3) px[c] = ((px[c].toInt() and 0xFF) * a / 255).toByte()
+        }
     }
 }
 
-private fun unpremul(px: ByteArray): ByteArray {
-    val out = px.copyOf()
-    var i = 0
-    while (i < out.size) {
-        val a = out[i + 3].toInt() and 0xFF
-        if (a in 1..254) for (c in 0 until 3) out[i + c] = min(255, (out[i + c].toInt() and 0xFF) * 255 / a).toByte()
-        i += 4
+object LayeredImport {
+    /** Buat sketsa dari berkas PSD atau ORA di [uri], paling besar [limit] piksel per sisi. Hasilnya id dan jumlah layernya. */
+    fun sketch(context: Context, store: ArtworkStore, uri: Uri, limit: Int): Pair<String, Int> {
+        val name = PdfImport.displayName(context, uri)?.substringBeforeLast('.')?.ifBlank { null } ?: tr("Impor")
+        val copy = File.createTempFile("layer", null, context.cacheDir)
+        try {
+            context.contentResolver.openInputStream(uri)!!.use { from -> copy.outputStream().use { from.copyTo(it) } }
+            return sketch(store, copy, name, limit)
+        } finally {
+            copy.delete()
+        }
     }
-    return out
+
+    internal fun sketch(store: ArtworkStore, file: File, name: String, limit: Int): Pair<String, Int> {
+        var intake: ArtworkStore.Intake? = null
+        try {
+            val open = { w: Int, h: Int ->
+                require(w > 0 && h > 0) { tr("Berkasnya rusak") }
+                require(w <= limit && h <= limit) { tr("Ukuran %1\$sx%2\$s melebihi batas %3\$s px", w, h, limit) }
+                val new = store.Intake(w, h)
+                intake = new
+                new::add
+            }
+            val head = file.inputStream().use { it.readNBytesUpTo(4) }
+            val groups = if (String(head, Charsets.ISO_8859_1) == Psd.MARK) file.inputStream().use { Psd.read(it, open) } else Ora.read(file, open)
+            val new = intake
+            require(new != null && new.count > 0) { tr("File tidak berisi layer") }
+            return new.finish(name, groups) to new.count
+        } catch (e: Throwable) {
+            intake?.drop()
+            throw e
+        }
+    }
+
+    private fun InputStream.readNBytesUpTo(n: Int): ByteArray {
+        val out = ByteArray(n)
+        var at = 0
+        while (at < n) { val k = read(out, at, n - at); if (k < 0) break; at += k }
+        return out.copyOf(at)
+    }
+}
+
+/** Kebalikan [premul], tanpa rugi: bolak-balik menghasilkan piksel yang sama. */
+private fun unpremul(px: ByteArray) {
+    for (i in px.indices step 4) {
+        val a = px[i + 3].toInt() and 0xFF
+        if (a in 1..254) for (c in i..i + 2) px[c] = min(255, ((px[c].toInt() and 0xFF) * 255 + a / 2) / a).toByte()
+    }
 }
 
 private fun premul(px: ByteArray) {
-    var i = 0
-    while (i < px.size) {
+    for (i in px.indices step 4) {
         val a = px[i + 3].toInt() and 0xFF
-        if (a < 255) for (c in 0 until 3) px[i + c] = ((px[i + c].toInt() and 0xFF) * a / 255).toByte()
-        i += 4
+        if (a < 255) for (c in i..i + 2) px[c] = (((px[c].toInt() and 0xFF) * a + 127) / 255).toByte()
     }
 }
-
-private fun bitmapToPremulRgba(bmp: Bitmap): ByteArray {
-    val b = if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
-    val buf = ByteBuffer.allocate(b.byteCount)
-    b.copyPixelsToBuffer(buf)
-    return buf.array()
-}
-
-private fun rgbaToBitmap(px: ByteArray, w: Int, h: Int): Bitmap =
-    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(ByteBuffer.wrap(px)) }
 
 // ====================================================================== PSD (FL-05)
 
 object Psd {
+    const val MARK = "8BPS"
     private const val DIVIDER = "</Layer group>"
 
-    fun write(doc: LayeredDoc, out: OutputStream) {
+    /** Urutan channel di berkas: id-nya, lalu letaknya di RGBA. */
+    private val CHANNELS = listOf(-1 to 3, 0 to 0, 1 to 1, 2 to 2)
+
+    /** Satu catatan layer atau batas grup. [section]: 0 = layer, 1 = grup terbuka, 2 = grup tertutup, 3 = akhir grup. */
+    private class Rec(
+        name: String, val source: LayerSource?, val opacity: Float = 1f, val visible: Boolean = true,
+        val clip: Boolean = false, val section: Int = 0,
+    ) {
+        val extra = extraData(name, section)
+        val blend = when (section) { 0 -> source!!.blend.psdKey; 3 -> BlendMode.NORMAL.psdKey; else -> "pass" }
+
+        /** Kiri, atas, kanan, bawah isinya. */
+        var bounds = IntArray(4)
+
+        /** Panjang data tiap channel; 2 = kosong. */
+        val sizes = IntArray(CHANNELS.size) { 2 }
+    }
+
+    /** [scratch] = berkas sementara: panjang data semua layer harus ditulis sebelum datanya. */
+    fun write(doc: LayeredDoc, out: OutputStream, scratch: File) {
         val w = doc.width; val h = doc.height
         val o = DataOutputStream(out.buffered(1 shl 16))
-        o.writeBytes("8BPS"); o.writeShort(1); o.write(ByteArray(6))
+        o.writeBytes(MARK); o.writeShort(1); o.write(ByteArray(6))
         o.writeShort(3); o.writeInt(h); o.writeInt(w); o.writeShort(8); o.writeShort(3)
         o.writeInt(0) // color mode data
         o.writeInt(0) // image resources
 
-        // Susun record: bawah -> atas, dengan pembatas grup (lsct).
-        class Rec(val name: String, val px: ByteArray?, val opacity: Float, val visible: Boolean, val blend: BlendMode,
-                  val clip: Boolean, val section: Int)
-        val recs = ArrayList<Rec>()
-        val groupsById = doc.groups.associateBy { it.id }
-        var openGroup: String? = null
-        fun close() {
-            val g = groupsById[openGroup]
-            if (openGroup != null) recs.add(Rec(g?.name ?: "Grup", null, g?.opacity ?: 1f, g?.visible ?: true, BlendMode.NORMAL, false,
-                if (g?.collapsed == true) 2 else 1))
-            openGroup = null
-        }
-        for (l in doc.layers) {
-            val g = l.group?.takeIf { groupsById.containsKey(it) }
-            if (g != openGroup) {
-                close()
-                if (g != null) { recs.add(Rec(DIVIDER, null, 1f, true, BlendMode.NORMAL, false, 3)); openGroup = g }
+        val recs = records(doc)
+        DataOutputStream(scratch.outputStream().buffered(1 shl 16)).use { body ->
+            for (r in recs) {
+                val px = r.source?.pixels?.invoke()?.also(::unpremul)
+                if (px != null) r.bounds = contentBounds(px, w, h)
+                val (l, t, right, bottom) = r.bounds
+                if (px == null || right <= l) { repeat(CHANNELS.size) { body.writeShort(0) }; continue }
+                CHANNELS.forEachIndexed { i, (_, at) ->
+                    r.sizes[i] = rleChannel(body, right - l, bottom - t) { y, row -> for (x in row.indices) row[x] = px[((t + y) * w + l + x) * 4 + at] }
+                }
             }
-            recs.add(Rec(l.name, unpremul(l.rgba), l.opacity, l.visible, l.blend, l.clip, 0))
-        }
-        close()
-
-        // Data channel per record (dihitung dulu untuk panjang section).
-        class Chan(val id: Int, val data: ByteArray)
-        class Built(val rec: Rec, val bounds: IntArray, val chans: List<Chan>, val extra: ByteArray)
-        val built = recs.map { r ->
-            val b = r.px?.let { contentBounds(it, w, h) } ?: intArrayOf(0, 0, 0, 0)
-            val chans = if (r.px == null || b[2] <= b[0]) listOf(-1, 0, 1, 2).map { Chan(it, byteArrayOf(0, 0)) }
-            else listOf(-1, 0, 1, 2).map { id -> Chan(id, rleChannel(r.px, w, b, if (id == -1) 3 else id)) }
-            Built(r, b, chans, extraData(r.name, r.section))
         }
         val info = ByteArrayOutputStream()
         val io = DataOutputStream(info)
-        io.writeShort(built.size)
-        for (b in built) {
-            io.writeInt(b.bounds[1]); io.writeInt(b.bounds[0]); io.writeInt(b.bounds[3]); io.writeInt(b.bounds[2])
-            io.writeShort(b.chans.size)
-            for (c in b.chans) { io.writeShort(c.id); io.writeInt(c.data.size) }
+        io.writeShort(recs.size)
+        for (r in recs) {
+            io.writeInt(r.bounds[1]); io.writeInt(r.bounds[0]); io.writeInt(r.bounds[3]); io.writeInt(r.bounds[2])
+            io.writeShort(CHANNELS.size)
+            CHANNELS.forEachIndexed { i, (id, _) -> io.writeShort(id); io.writeInt(r.sizes[i]) }
             io.writeBytes("8BIM")
-            io.writeBytes(if (b.rec.section != 0) "pass".takeIf { b.rec.section != 3 } ?: "norm" else b.rec.blend.psdKey)
-            io.writeByte((b.rec.opacity * 255).roundToInt().coerceIn(0, 255))
-            io.writeByte(if (b.rec.clip) 1 else 0)
-            io.writeByte(if (b.rec.visible) 0 else 0x02)
+            io.writeBytes(r.blend)
+            io.writeByte((r.opacity * 255).roundToInt().coerceIn(0, 255))
+            io.writeByte(if (r.clip) 1 else 0)
+            io.writeByte(if (r.visible) 0 else 0x02)
             io.writeByte(0)
-            io.writeInt(b.extra.size)
-            io.write(b.extra)
+            io.writeInt(r.extra.size)
+            io.write(r.extra)
         }
-        for (b in built) for (c in b.chans) io.write(c.data)
-        if (info.size() % 2 != 0) io.writeByte(0)
-        val infoBytes = info.toByteArray()
-        o.writeInt(4 + infoBytes.size + 4)
-        o.writeInt(infoBytes.size)
-        o.write(infoBytes)
+        val size = info.size() + scratch.length()
+        val pad = (size % 2).toInt()
+        o.writeInt((4 + size + pad + 4).toInt())
+        o.writeInt((size + pad).toInt())
+        info.writeTo(o)
+        scratch.inputStream().use { it.copyTo(o, 1 shl 16) }
+        o.write(ByteArray(pad))
         o.writeInt(0) // global layer mask
 
-        // Gambar gabungan (RGB, RLE).
-        val merged = doc.merged?.let { unpremul(bitmapToPremulRgba(it)) }
-        o.writeShort(1)
-        val rows = ArrayList<ByteArray>(h * 3)
-        for (c in 0 until 3) for (y in 0 until h) {
-            val row = ByteArray(w)
-            if (merged != null) for (x in 0 until w) row[x] = merged[(y * w + x) * 4 + c] else java.util.Arrays.fill(row, (-1).toByte())
-            rows.add(packBits(row))
-        }
-        for (r in rows) o.writeShort(r.size)
-        for (r in rows) o.write(r)
+        writeMerged(doc.merged, w, h, o, scratch)
         o.flush()
+    }
+
+    /** Catatan layer bawah -> atas, dengan pembatas grup (lsct). */
+    private fun records(doc: LayeredDoc): List<Rec> {
+        val recs = ArrayList<Rec>()
+        val groups = doc.groups.associateBy { it.id }
+        var open: LayerGroup? = null
+        fun close() {
+            open?.let { recs.add(Rec(it.name, null, it.opacity, it.visible, section = if (it.collapsed) 2 else 1)) }
+            open = null
+        }
+        for (l in doc.layers) {
+            val g = groups[l.group]
+            if (g?.id != open?.id) {
+                close()
+                if (g != null) { recs.add(Rec(DIVIDER, null, section = 3)); open = g }
+            }
+            recs.add(Rec(l.name, l, l.opacity, l.visible, l.clip))
+        }
+        close()
+        return recs
+    }
+
+    /** Gambar gabungan (RGB, RLE); putih bila tidak ada. */
+    private fun writeMerged(merged: Bitmap?, w: Int, h: Int, o: DataOutputStream, scratch: File) {
+        val counts = IntArray(h * 3)
+        scratch.outputStream().buffered(1 shl 16).use { body ->
+            val row = ByteArray(w) { -1 }
+            val argb = IntArray(w)
+            for (i in counts.indices) {
+                if (merged != null) {
+                    merged.getPixels(argb, 0, w, 0, i % h, w, 1)
+                    for (x in row.indices) row[x] = (argb[x] shr (16 - 8 * (i / h))).toByte()
+                }
+                val packed = packBits(row)
+                counts[i] = packed.size
+                body.write(packed)
+            }
+        }
+        o.writeShort(1)
+        for (n in counts) o.writeShort(n)
+        scratch.inputStream().use { it.copyTo(o, 1 shl 16) }
     }
 
     private fun extraData(name: String, section: Int): ByteArray {
@@ -200,24 +279,17 @@ object Psd {
             if (y < t) t = y
             b = y
         }
-        return if (r < 0) intArrayOf(0, 0, 0, 0) else intArrayOf(l, t, r + 1, b + 1)
+        return if (r < 0) IntArray(4) else intArrayOf(l, t, r + 1, b + 1)
     }
 
-    /** Data channel: compression(2) + byte count per baris + baris PackBits. */
-    private fun rleChannel(px: ByteArray, w: Int, b: IntArray, c: Int): ByteArray {
-        val bw = b[2] - b[0]; val bh = b[3] - b[1]
-        val rows = ArrayList<ByteArray>(bh)
-        val row = ByteArray(bw)
-        for (y in b[1] until b[3]) {
-            for (x in 0 until bw) row[x] = px[(y * w + b[0] + x) * 4 + c]
-            rows.add(packBits(row))
-        }
-        val bos = ByteArrayOutputStream()
-        val d = DataOutputStream(bos)
-        d.writeShort(1)
-        for (r in rows) d.writeShort(r.size)
-        for (r in rows) d.write(r)
-        return bos.toByteArray()
+    /** Data channel: jenis kompresi, panjang tiap baris, lalu baris PackBits. [line] mengisi baris ke-y. Hasilnya panjangnya. */
+    private inline fun rleChannel(out: DataOutputStream, w: Int, h: Int, line: (y: Int, row: ByteArray) -> Unit): Int {
+        val row = ByteArray(w)
+        val rows = Array(h) { y -> line(y, row); packBits(row) }
+        out.writeShort(1)
+        for (r in rows) out.writeShort(r.size)
+        for (r in rows) out.write(r)
+        return 2 + h * 2 + rows.sumOf { it.size }
     }
 
     fun packBits(src: ByteArray): ByteArray {
@@ -241,158 +313,166 @@ object Psd {
         return out.toByteArray()
     }
 
-    private fun unpackBits(d: DataInputStream, len: Int, out: ByteArray, off: Int, count: Int) {
+    /** Buka satu baris PackBits sepanjang [len] byte ke [out]; sisanya diisi 0. */
+    private fun unpackBits(d: DataInputStream, len: Int, out: ByteArray) {
         var read = 0
-        var o = off
-        val end = off + count
-        while (read < len && o < end) {
+        var o = 0
+        while (read < len && o < out.size) {
             val n = d.readByte().toInt(); read++
             if (n >= 0) {
-                val k = min(n + 1, end - o)
+                val k = min(n + 1, out.size - o)
                 d.readFully(out, o, k); o += k; read += n + 1
                 if (k < n + 1) d.skipBytes(n + 1 - k)
             } else if (n != -128) {
                 val v = d.readByte(); read++
-                val k = min(1 - n, end - o)
-                java.util.Arrays.fill(out, o, o + k, v); o += k
+                val k = min(1 - n, out.size - o)
+                Arrays.fill(out, o, o + k, v); o += k
             }
         }
         while (read < len) { d.readByte(); read++ }
+        Arrays.fill(out, o, out.size, 0)
     }
 
-    /** Baca PSD 8-bit RGB. Melempar IllegalArgumentException untuk format yang tidak didukung. */
-    fun read(input: InputStream, name: String): LayeredDoc {
-        val d = DataInputStream(BufferedInputStream(input, 1 shl 16))
-        val sig = ByteArray(4).also { d.readFully(it) }
-        require(String(sig, Charsets.US_ASCII) == "8BPS") { "Bukan file PSD" }
-        require(d.readShort().toInt() == 1) { "PSB (dokumen besar) belum didukung" }
+    private class RecIn(
+        val t: Int, val l: Int, val b: Int, val r: Int, val chans: List<Pair<Int, Int>>, val blend: String,
+        val opacity: Int, val clip: Boolean, val visible: Boolean, val name: String, val section: Int,
+    )
+
+    /**
+     * Baca PSD 8-bit RGB. [open] dipanggil sekali dengan ukuran dokumennya dan memberi penerima layer: layernya datang satu per
+     * satu dari bawah ke atas. Hasilnya grup layernya. Melempar IllegalArgumentException untuk jenis yang tidak didukung.
+     */
+    fun read(input: InputStream, open: (width: Int, height: Int) -> (ImportedLayer) -> Unit): List<LayerGroup> {
+        val d = DataInputStream(input.buffered(1 shl 16))
+        require(d.ascii(4) == MARK) { tr("Bukan berkas PSD") }
+        require(d.readShort().toInt() == 1) { tr("PSB, jenis PSD untuk dokumen besar, belum didukung") }
         d.skipBytes(6)
         val channels = d.readShort().toInt()
         val h = d.readInt(); val w = d.readInt()
         val depth = d.readShort().toInt(); val mode = d.readShort().toInt()
-        require(depth == 8) { "Hanya PSD 8-bit yang didukung (file ini $depth-bit)" }
-        require(mode == 3) { "Hanya PSD mode RGB yang didukung" }
-        require(w <= 8192 && h <= 8192) { "Ukuran PSD terlalu besar" }
+        require(depth == 8) { tr("Hanya PSD 8-bit yang didukung. Berkas ini %1\$s-bit.", depth) }
+        require(mode == 3) { tr("Hanya PSD berwarna RGB yang didukung") }
+        val keep = open(w, h)
         skipFully(d, d.readInt().toLong())
         skipFully(d, d.readInt().toLong())
-        val lmLen = d.readInt().toLong() and 0xFFFFFFFFL
-        val layers = ArrayList<ImportedLayer>()
         val groups = ArrayList<LayerGroup>()
-        if (lmLen > 0) {
-            val infoLen = d.readInt().toLong() and 0xFFFFFFFFL
-            if (infoLen > 0) {
-                var count = d.readShort().toInt()
-                if (count < 0) count = -count
-                class RecIn(val t: Int, val l: Int, val b: Int, val r: Int, val chans: List<Pair<Int, Int>>, val blend: String,
-                            val opacity: Int, val clip: Boolean, val visible: Boolean, val name: String, val section: Int)
-                val recs = ArrayList<RecIn>()
-                repeat(count) {
-                    val t = d.readInt(); val l = d.readInt(); val b = d.readInt(); val r = d.readInt()
-                    val nc = d.readShort().toInt()
-                    val chans = (0 until nc).map { d.readShort().toInt() to d.readInt() }
-                    d.skipBytes(4)
-                    val key = String(ByteArray(4).also { d.readFully(it) }, Charsets.US_ASCII)
-                    val op = d.readUnsignedByte(); val clip = d.readUnsignedByte(); val flags = d.readUnsignedByte(); d.readUnsignedByte()
-                    val extraLen = d.readInt()
-                    val extra = ByteArray(extraLen).also { d.readFully(it) }
-                    val ed = DataInputStream(extra.inputStream())
-                    skipFully(ed, ed.readInt().toLong())
-                    skipFully(ed, ed.readInt().toLong())
-                    val nl = ed.readUnsignedByte()
-                    var lname = String(ByteArray(nl).also { ed.readFully(it) }, Charsets.ISO_8859_1)
-                    var padded = 1 + nl
-                    while (padded % 4 != 0) { ed.readByte(); padded++ }
-                    var section = 0
-                    try {
-                        while (true) {
-                            val s = String(ByteArray(4).also { ed.readFully(it) }, Charsets.US_ASCII)
-                            if (s != "8BIM" && s != "8B64") break
-                            val k = String(ByteArray(4).also { ed.readFully(it) }, Charsets.US_ASCII)
-                            val len = ed.readInt()
-                            val data = ByteArray(len).also { ed.readFully(it) }
-                            val dd = DataInputStream(data.inputStream())
-                            when (k) {
-                                "luni" -> { val n = dd.readInt(); lname = String(CharArray(n) { dd.readChar() }).trimEnd('\u0000') }
-                                "lsct", "lsdk" -> section = dd.readInt()
-                            }
-                        }
-                    } catch (_: EOFException) {
-                    }
-                    recs.add(RecIn(t, l, b, r, chans, key, op, clip != 0, flags and 0x02 == 0, lname, section))
+        var kept = 0
+        if (d.readInt() != 0 && d.readInt() != 0) {
+            val count = d.readShort().toInt()
+            val recs = List(if (count < 0) -count else count) { record(d) }
+            var group: String? = null
+            for (rec in recs) {
+                val px = if (rec.section == 0) ByteArray(w * h * 4) else null
+                val rw = rec.r - rec.l; val rh = rec.b - rec.t
+                var clear = false
+                for ((id, len) in rec.chans) {
+                    if (len < 2) { skipFully(d, len.toLong()); continue }
+                    val how = d.readShort().toInt()
+                    val at = CHANNELS.firstOrNull { it.first == id }?.second
+                    if (px == null || at == null || rw <= 0 || rh <= 0) { skipFully(d, len - 2L); continue }
+                    if (at == 3) clear = true
+                    plane(d, how, len - 2, rw, rh) { y, row -> put(px, w, h, rec.l, rec.t + y, row, at) }
                 }
-                // Data channel.
-                var openGroup: String? = null
-                for (rec in recs) {
-                    val rw = rec.r - rec.l; val rh = rec.b - rec.t
-                    val planes = HashMap<Int, ByteArray>()
-                    for ((cid, len) in rec.chans) {
-                        if (len < 2) { skipFully(d, len.toLong()); continue }
-                        val comp = d.readShort().toInt()
-                        val body = len - 2
-                        if (rw <= 0 || rh <= 0) { skipFully(d, body.toLong()); continue }
-                        val plane = ByteArray(rw * rh)
-                        when (comp) {
-                            0 -> { val k = min(body, plane.size); d.readFully(plane, 0, k); skipFully(d, (body - k).toLong()) }
-                            1 -> {
-                                val counts = IntArray(rh) { d.readUnsignedShort() }
-                                for (y in 0 until rh) unpackBits(d, counts[y], plane, y * rw, rw)
-                                skipFully(d, (body - rh * 2 - counts.sum()).toLong().coerceAtLeast(0))
-                            }
-                            else -> skipFully(d, body.toLong())
-                        }
-                        planes[cid] = plane
+                when (rec.section) {
+                    3 -> group = UUID.randomUUID().toString()
+                    1, 2 -> {
+                        groups.add(LayerGroup(group ?: UUID.randomUUID().toString(), rec.name, rec.visible, rec.opacity / 255f, rec.section == 2))
+                        group = null
                     }
-                    when (rec.section) {
-                        3 -> { openGroup = UUID.randomUUID().toString(); continue }
-                        1, 2 -> {
-                            val gid = openGroup ?: UUID.randomUUID().toString()
-                            groups.add(LayerGroup(gid, rec.name, rec.visible, rec.opacity / 255f, rec.section == 2))
-                            openGroup = null
-                            continue
-                        }
+                    else -> {
+                        // Tanpa channel alfa berarti seluruh bidangnya padat.
+                        if (!clear && rw > 0) { val row = ByteArray(rw) { -1 }; for (y in rec.t until rec.b) put(px!!, w, h, rec.l, y, row, 3) }
+                        premul(px!!)
+                        keep(ImportedLayer(rec.name.ifBlank { "Layer" }, px, rec.opacity / 255f, rec.visible, BlendMode.fromPsd(rec.blend), rec.clip, group))
+                        kept++
                     }
-                    val px = ByteArray(w * h * 4)
-                    if (rw > 0 && rh > 0) {
-                        for (y in 0 until rh) {
-                            val dy = rec.t + y
-                            if (dy !in 0 until h) continue
-                            for (x in 0 until rw) {
-                                val dx = rec.l + x
-                                if (dx !in 0 until w) continue
-                                val o = (dy * w + dx) * 4
-                                val si = y * rw + x
-                                px[o] = planes[0]?.get(si) ?: 0
-                                px[o + 1] = planes[1]?.get(si) ?: 0
-                                px[o + 2] = planes[2]?.get(si) ?: 0
-                                px[o + 3] = planes[-1]?.get(si) ?: -1
-                            }
-                        }
-                        premul(px)
-                    }
-                    layers.add(ImportedLayer(rec.name.ifBlank { "Layer" }, px, rec.opacity / 255f, rec.visible,
-                        BlendMode.fromPsd(rec.blend), rec.clip, openGroup))
                 }
             }
         }
-        if (layers.isEmpty()) {
-            // PSD tanpa layer: pakai gambar gabungan.
-            val comp = d.readShort().toInt()
-            val planes = Array(channels) { ByteArray(w * h) }
-            if (comp == 1) {
-                val counts = IntArray(h * channels) { d.readUnsignedShort() }
-                for (c in 0 until channels) for (y in 0 until h) unpackBits(d, counts[c * h + y], planes[c], y * w, w)
-            } else for (c in 0 until channels) d.readFully(planes[c])
-            val px = ByteArray(w * h * 4)
-            for (i in 0 until w * h) {
-                px[i * 4] = planes[0][i]; px[i * 4 + 1] = planes.getOrNull(1)?.get(i) ?: 0
-                px[i * 4 + 2] = planes.getOrNull(2)?.get(i) ?: 0
-                px[i * 4 + 3] = if (channels >= 4) planes[3][i] else -1
-            }
-            premul(px)
-            layers.add(ImportedLayer("Latar", px))
-        }
-        return LayeredDoc(name, w, h, layers, groups, null)
+        // PSD tanpa layer: pakai gambar gabungannya. Dengan layer, gambar itu tidak dibaca.
+        if (kept == 0) keep(ImportedLayer(tr("Latar"), flat(d, w, h, channels)))
+        return groups
     }
+
+    private fun flat(d: DataInputStream, w: Int, h: Int, channels: Int): ByteArray {
+        val px = ByteArray(w * h * 4)
+        val row = ByteArray(w)
+        val counts = when (d.readShort().toInt()) {
+            0 -> null
+            1 -> IntArray(h * channels) { d.readUnsignedShort() }
+            else -> throw IllegalArgumentException(tr("Berkasnya rusak"))
+        }
+        for (c in 0 until min(channels, 4)) for (y in 0 until h) {
+            if (counts != null) unpackBits(d, counts[c * h + y], row) else d.readFully(row)
+            put(px, w, h, 0, y, row, c)
+        }
+        if (channels < 4) for (i in 3 until px.size step 4) px[i] = -1
+        premul(px)
+        return px
+    }
+
+    private fun record(d: DataInputStream): RecIn {
+        val t = d.readInt(); val l = d.readInt(); val b = d.readInt(); val r = d.readInt()
+        val chans = List(d.readUnsignedShort()) { d.readShort().toInt() to d.readInt() }
+        d.skipBytes(4)
+        val blend = d.ascii(4)
+        val opacity = d.readUnsignedByte(); val clip = d.readUnsignedByte(); val flags = d.readUnsignedByte(); d.readUnsignedByte()
+        val e = DataInputStream(ByteArray(d.readInt()).also { d.readFully(it) }.inputStream())
+        skipFully(e, e.readInt().toLong())
+        skipFully(e, e.readInt().toLong())
+        val nl = e.readUnsignedByte()
+        var name = String(ByteArray(nl).also { e.readFully(it) }, Charsets.ISO_8859_1)
+        e.skipBytes((4 - (1 + nl) % 4) % 4)
+        var section = 0
+        try {
+            while (true) {
+                val mark = e.ascii(4)
+                if (mark != "8BIM" && mark != "8B64") break
+                val key = e.ascii(4)
+                val data = DataInputStream(ByteArray(e.readInt()).also { e.readFully(it) }.inputStream())
+                when (key) {
+                    "luni" -> name = String(CharArray(data.readInt()) { data.readChar() }).trimEnd('\u0000')
+                    "lsct", "lsdk" -> section = data.readInt()
+                }
+            }
+        } catch (_: EOFException) {
+        }
+        return RecIn(t, l, b, r, chans, blend, opacity, clip != 0, flags and 0x02 == 0, name, section)
+    }
+
+    /** Baca satu channel sepanjang [len] byte dan berikan baris demi baris. */
+    private inline fun plane(d: DataInputStream, how: Int, len: Int, w: Int, h: Int, line: (y: Int, row: ByteArray) -> Unit) {
+        val row = ByteArray(w)
+        when (how) {
+            0 -> {
+                for (y in 0 until h) { d.readFully(row); line(y, row) }
+                skipFully(d, len - w.toLong() * h)
+            }
+            1 -> {
+                val counts = IntArray(h) { d.readUnsignedShort() }
+                for (y in 0 until h) { unpackBits(d, counts[y], row); line(y, row) }
+                skipFully(d, len - h * 2L - counts.sum())
+            }
+            2, 3 -> {
+                val z = DataInputStream(InflaterInputStream(ByteArray(len).also { d.readFully(it) }.inputStream()))
+                for (y in 0 until h) {
+                    z.readFully(row)
+                    // Jenis 3 menyimpan selisih dengan piksel di kirinya.
+                    if (how == 3) for (x in 1 until w) row[x] = (row[x] + row[x - 1]).toByte()
+                    line(y, row)
+                }
+            }
+            else -> throw IllegalArgumentException(tr("Berkasnya rusak"))
+        }
+    }
+
+    /** Taruh [row] di channel [at], mulai dari ([l], [y]); bagian di luar dokumen dibuang. */
+    private fun put(px: ByteArray, w: Int, h: Int, l: Int, y: Int, row: ByteArray, at: Int) {
+        if (y !in 0 until h) return
+        for (x in maxOf(0, -l) until min(row.size, w - l)) px[(y * w + l + x) * 4 + at] = row[x]
+    }
+
+    private fun DataInputStream.ascii(n: Int) = String(ByteArray(n).also { readFully(it) }, Charsets.US_ASCII)
 
     private fun skipFully(d: DataInputStream, n: Long) {
         var left = n
@@ -445,7 +525,10 @@ object Ora {
             }
             val src = "data/layer$i.png"
             zip.putNextEntry(ZipEntry(src))
-            rgbaToBitmap(l.rgba, doc.width, doc.height).also { it.compress(Bitmap.CompressFormat.PNG, 100, zip); it.recycle() }
+            val bmp = Bitmap.createBitmap(doc.width, doc.height, Bitmap.Config.ARGB_8888)
+            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(l.pixels()))
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, zip)
+            bmp.recycle()
             zip.closeEntry()
             xml.append("<layer name=\"${esc(l.name)}\" src=\"$src\" x=\"0\" y=\"0\" opacity=\"${l.opacity}\" ")
             xml.append("visibility=\"${if (l.visible) "visible" else "hidden"}\" composite-op=\"${ops[l.blend] ?: "svg:src-over"}\"")
@@ -458,10 +541,9 @@ object Ora {
 
         doc.merged?.let { m ->
             zip.putNextEntry(ZipEntry("mergedimage.png")); m.compress(Bitmap.CompressFormat.PNG, 100, zip); zip.closeEntry()
-            val s = 256f / max(m.width, m.height)
-            val thumb = Bitmap.createScaledBitmap(m, max(1, (m.width * s).roundToInt()), max(1, (m.height * s).roundToInt()), true)
+            val thumb = m.shrunkTo(256)
             zip.putNextEntry(ZipEntry("Thumbnails/thumbnail.png")); thumb.compress(Bitmap.CompressFormat.PNG, 100, zip); zip.closeEntry()
-            thumb.recycle()
+            if (thumb !== m) thumb.recycle()
         }
         zip.finish()
         zip.flush()
@@ -469,17 +551,16 @@ object Ora {
 
     private fun esc(s: String) = s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
 
-    fun read(input: InputStream, name: String): LayeredDoc {
-        val files = HashMap<String, ByteArray>()
-        ZipInputStream(input.buffered(1 shl 16)).use { z ->
-            while (true) {
-                val e = z.nextEntry ?: break
-                if (!e.isDirectory && (e.name == "stack.xml" || e.name.endsWith(".png"))) files[e.name] = z.readBytes()
-            }
-        }
-        val stack = files["stack.xml"] ?: throw IllegalArgumentException("Bukan file ORA")
+    /** Baca [file]; [open] seperti di [Psd.read]. Hasilnya grup layernya. */
+    fun read(file: File, open: (width: Int, height: Int) -> (ImportedLayer) -> Unit): List<LayerGroup> {
+        val zip = runCatching { ZipFile(file) }.getOrNull() ?: throw IllegalArgumentException(tr("Bukan berkas PSD atau ORA"))
+        return zip.use { read(it, open) }
+    }
+
+    private fun read(zip: ZipFile, open: (width: Int, height: Int) -> (ImportedLayer) -> Unit): List<LayerGroup> {
+        val stack = zip.getEntry("stack.xml") ?: throw IllegalArgumentException(tr("Bukan berkas PSD atau ORA"))
         val p = Xml.newPullParser()
-        p.setInput(stack.inputStream(), "UTF-8")
+        p.setInput(zip.getInputStream(stack), "UTF-8")
         var w = 0; var h = 0
         class L(val name: String, val src: String, val x: Int, val y: Int, val opacity: Float, val visible: Boolean, val op: String, val group: String?, val clip: Boolean)
         val found = ArrayList<L>()
@@ -515,18 +596,18 @@ object Ora {
                 XmlPullParser.END_TAG -> if (p.name == "stack") { depth--; groupStack.removeLastOrNull() }
             }
         }
-        require(w in 1..8192 && h in 1..8192) { "Ukuran ORA tidak valid" }
+        val keep = open(w, h)
         val rev = ops.entries.associate { it.value to it.key }
-        val layers = found.asReversed().mapNotNull { l ->
-            val bytes = files[l.src] ?: return@mapNotNull null
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@mapNotNull null
+        for (l in found.asReversed()) {
+            val bmp = zip.getEntry(l.src)?.let { e -> zip.getInputStream(e).use { BitmapFactory.decodeStream(it) } } ?: continue
             val full = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             Canvas(full).drawBitmap(bmp, l.x.toFloat(), l.y.toFloat(), null)
             bmp.recycle()
-            val px = bitmapToPremulRgba(full)
+            val px = ByteArray(full.byteCount)
+            full.copyPixelsToBuffer(ByteBuffer.wrap(px))
             full.recycle()
-            ImportedLayer(l.name, px, l.opacity, l.visible, rev[l.op] ?: BlendMode.NORMAL, l.clip, l.group)
+            keep(ImportedLayer(l.name, px, l.opacity, l.visible, rev[l.op] ?: BlendMode.NORMAL, l.clip, l.group))
         }
-        return LayeredDoc(name, w, h, layers, groups, null)
+        return groups
     }
 }

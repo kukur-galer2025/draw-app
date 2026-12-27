@@ -2,8 +2,6 @@ package com.drawpaint.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -11,11 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -32,9 +28,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -43,44 +36,6 @@ val DefaultSwatches = listOf(
     0xFF1B1B1F, 0xFFFFFFFF, 0xFF6B7280, 0xFFE53935, 0xFFFB8C00, 0xFFFDD835,
     0xFF43A047, 0xFF00897B, 0xFF1E88E5, 0xFF5E35B1, 0xFFD81B60, 0xFF6D4C41,
 ).map { it.toInt() }
-
-/** Tombol alat dengan area sentuh minimal 48 dp. */
-@Composable
-fun ToolButton(
-    label: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    selected: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val bg = if (selected) AccentSelected else ChromeRaised
-    val fg = if (enabled) TextPrimary else TextDisabled
-    Box(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        // Dua baris: huruf besar atau tombol sempit tidak memotong labelnya.
-        Text(label, color = fg, fontSize = 12.5.sp, lineHeight = 16.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-fun Swatch(color: Int, selected: Boolean, size: Dp = 32.dp, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Color(color))
-            .border(if (selected) 3.dp else 1.dp, if (selected) TextPrimary else ChromeBorder, CircleShape)
-            .clickable(onClick = onClick),
-    )
-}
 
 @Composable
 fun LabeledSlider(
@@ -91,17 +46,17 @@ fun LabeledSlider(
     onChange: (Float) -> Unit,
 ) {
     Column {
-        Row {
-            Text(label, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             Text(value, color = TextSecondary, fontSize = 13.sp)
         }
-        Slider(value = current.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
+        AppSlider(current, onChange, range = range, label = label)
     }
 }
 
 @Composable
 fun SectionTitle(text: String) {
-    Text(text, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
+    Text(text, color = TextPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 8.dp))
 }
 
 /**

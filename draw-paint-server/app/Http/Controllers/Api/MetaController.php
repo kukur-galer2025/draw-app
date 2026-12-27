@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Collab\AppRelease;
+use App\Collab\NoteAi;
 use App\Collab\OfficeConverter;
 use App\Http\Controllers\Controller;
 use App\Models\Conversion;
@@ -45,6 +46,8 @@ class MetaController extends Controller
             'op_types' => config('collab.ops.types'),
             // PowerPoint and Word import, or null when this server cannot convert them.
             'convert' => OfficeConverter::enabled() ? ['extensions' => Conversion::EXTENSIONS, 'max_mb' => config('collab.convert.max_mb')] : null,
+            // Summaries and flashcards from pages, or null when this server has no key for it.
+            'ai' => NoteAi::offer(),
             'google_login' => (bool) config('collab.google.client_ids'),
             'server_time' => now()->toIso8601String(),
         ]);

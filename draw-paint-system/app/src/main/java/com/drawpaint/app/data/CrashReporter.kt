@@ -40,7 +40,7 @@ object CrashReporter {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull()
         val text = buildString {
-            appendLine("Draw Paint crash report")
+            appendLine("Prima-Notes crash report")
             appendLine(tr("Waktu: %1\$s", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())))
             appendLine(tr("Versi aplikasi: %1\$s", version))
             appendLine(tr("Perangkat: %1\$s %2\$s (%3\$s)", Build.MANUFACTURER, Build.MODEL, Build.DEVICE))

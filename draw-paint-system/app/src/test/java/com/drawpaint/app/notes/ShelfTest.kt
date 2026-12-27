@@ -37,7 +37,7 @@ class ShelfTest {
     }
 
     @Test fun foldersAndTagsCounted() {
-        assertEquals(listOf("Semester 2" to 1, "Semester 3" to 2), Shelf.folders(books))
+        assertEquals(listOf("Semester 2" to 1, "Semester 3" to 2), com.drawpaint.app.data.Folders.tree(emptyList(), books).map { it.path to it.total })
         assertEquals(listOf("uts" to 2, "matematika" to 1), Shelf.tags(books))
     }
 
@@ -48,7 +48,7 @@ class ShelfTest {
         assertEquals(listOf("a", "b"), Shelf.apply(books, ShelfFilter.Folder("Semester 3"), ShelfSort.RECENT).map { it.id })
         assertEquals(listOf("a", "b"), Shelf.apply(books, ShelfFilter.Tag("uts"), ShelfSort.RECENT).map { it.id })
         assertEquals(listOf("c"), Shelf.apply(books, ShelfFilter.Favorites, ShelfSort.RECENT).map { it.id })
-        assertEquals(listOf("c"), Shelf.apply(books, ShelfFilter.Unfiled, ShelfSort.RECENT).map { it.id })
+        assertEquals(listOf("c"), Shelf.apply(books, ShelfFilter.Folder(""), ShelfSort.RECENT).map { it.id })
     }
 
     @Test fun queryMatchesNameFolderAndTag() {
@@ -57,10 +57,13 @@ class ShelfTest {
         assertEquals(listOf("a", "b"), Shelf.apply(books, ShelfFilter.All, ShelfSort.RECENT, "semester 3").map { it.id })
     }
 
-    @Test fun staleFilterFallsBackToAll() {
-        assertEquals(ShelfFilter.All, Shelf.validFilter(books, ShelfFilter.Folder("Hilang")))
-        assertEquals(ShelfFilter.All, Shelf.validFilter(books, ShelfFilter.Tag("hilang")))
-        assertEquals(ShelfFilter.Tag("uts"), Shelf.validFilter(books, ShelfFilter.Tag("uts")))
+    @Test fun documentsAndSubfoldersAreSeparate() {
+        val list = books + book("e", "Modul", 50, folder = "Semester 3 / Fisika").copy(source = Notebook.SOURCE_DOC)
+        assertEquals(listOf("e"), Shelf.apply(list, ShelfFilter.Documents, ShelfSort.RECENT).map { it.id })
+        assertEquals(4, Shelf.apply(list, ShelfFilter.Books, ShelfSort.RECENT).size)
+        // Folder menampilkan isinya sendiri; pencarian di dalamnya menembus subfolder.
+        assertEquals(listOf("a", "b"), Shelf.apply(list, ShelfFilter.Folder("Semester 3"), ShelfSort.RECENT).map { it.id })
+        assertEquals(listOf("e"), Shelf.apply(list, ShelfFilter.Folder("Semester 3"), ShelfSort.RECENT, "modul").map { it.id })
     }
 
     @Test fun outlineFollowsPageOrder() {
@@ -99,7 +102,6 @@ class ShelfTest {
         // Pola dari versi aplikasi lebih baru yang belum dikenal jatuh ke Garis.
         val unknown = JSONObject(spec.toJson().toString()).put("pattern", "HEXAGON")
         assertEquals(PaperPattern.LINED, PaperSpec.fromJson(unknown).pattern)
-        assertTrue(PaperPattern.entries.count { it.template } == 6)
     }
 
     @Test fun calendarGridStartsMonday() {

@@ -1,0 +1,74 @@
+# Catatan perubahan
+
+## 0.11.0 (27 Desember 2026)
+
+Aplikasi berganti nama menjadi **Prima-Notes** dan pusatnya sekarang buku catatan. Melukis tetap ada di "Sketsa" dan mode "Menggambar". Semua buku, sketsa, dan akun dari versi 0.10 tetap terbaca.
+
+### Menulis
+- Mesin sentuh baru. Pena selalu menang atas telapak, dan goresan yang sedang berjalan tidak terputus oleh sentuhan lain.
+- Lima mode masukan: Otomatis, Pena menulis dan jari menggeser, Pena saja, Pena dan jari, Jari saja.
+- Penghalus garis empat tingkat, profil tekanan per pena, dan kalibrasi. Pena tanpa sensor tekanan menghasilkan garis setebal pilihan, bukan tekanan buatan.
+- Halaman "Uji pena" di Pengaturan menunjukkan apa yang diterima aplikasi dari penamu. Tidak ada yang dikirim keluar perangkat.
+- Pena baru: bolpoin, pena tinta, gel, fineliner, kaligrafi, spidol, pensil mekanik, pena kuas.
+- Gestur pena: lingkari untuk memilih, coret untuk menghapus, tahan untuk merapikan bentuk. Masing-masing bisa dimatikan.
+- "Rapikan tulisan" meluruskan baris dan jaraknya untuk satu halaman atau tulisan yang dipilih.
+- Stabilo menempel ke baris teks PDF dan tetap terbaca di kertas gelap.
+- Zoom tulis baru. Selesai menulis, tampilan kembali ke baris terakhir.
+
+### Halaman dan buku
+- Rak baru: Beranda, Catatan, Terbaru, Favorit, Dokumen, Sketsa, Template, Sampah, serta folder bertingkat.
+- Layar "Buku baru" dengan pratinjau langsung: sampul, ukuran, jenis, warna, jarak garis, dan margin kertas.
+- Halaman bergulir menerus dalam empat arah, dan halaman mana pun yang terlihat bisa ditulisi.
+- Kertas halaman yang sudah ditulisi bisa diganti, untuk satu halaman atau seluruh buku, dan bisa diurungkan.
+- Papan tulis bisa dilebarkan lewat tombol + di tepinya dan punya peta kecil.
+- Riwayat versi untuk setiap halaman. Isi lama disimpan sekali sehari sebelum halaman berubah, juga kalau yang mengubah teman.
+- Layar belah yang bisa digeser, tab buku, dan pintasan papan ketik.
+
+### Objek, teks, dan PDF
+- Foto, teks, stiker, dan bentuk menjadi objek terpisah yang bisa diubah lagi. Ada 24 bentuk, konektor yang ikut bergerak, tabel, dan garis perataan.
+- Mengetik langsung di halaman dengan gaya huruf, daftar, dan ceklis.
+- Teks PDF bisa dipilih, disalin, distabilo, digarisbawahi, dan dicoret, juga di halaman yang disimpan terputar.
+- PDF bersandi bisa dibuka.
+- Ekspor PDF mempertahankan halaman asli, daftar isi, dan tautannya. Tulisan tetap tajam karena berupa vektor.
+- Ekspor ke Word, teks, PNG, JPEG, dan berkas Prima-Notes, dengan rentang halaman, kemajuan, dan tombol Batal.
+
+### Ringkasan dan kartu hafalan
+- "Ringkas dengan AI" membaca tulisan tangan, ketikan, dan isi PDF. Ringkasannya bisa diperbaiki, disalin, dibagikan, atau ditaruh di halaman baru.
+- Kartu hafalan bisa diketik sendiri atau dibuat AI dari halaman yang kamu pilih. Setiap kartu bisa diperiksa, diubah, dan dibuang sebelum disimpan.
+- AI hanya berjalan saat tombolnya ditekan, dan pertama kali selalu meminta persetujuan. Halaman yang dipilih dikirim ke Google Gemini, atau ke Groq dan OpenRouter kalau Gemini sedang penuh. Isinya tidak privat di sana, jadi jangan dipakai untuk catatan rahasia. Persetujuan bisa ditarik di Pengaturan.
+- Tombolnya hanya muncul kalau pemilik server sudah memasang kuncinya. Jatahnya 30 permintaan per orang per hari.
+
+### Suara
+- Rekaman bisa dijeda, diberi nama, dan dibagikan. Tulisan disorot per kata saat diputar.
+- Transkrip online hanya berjalan setelah kamu setuju.
+
+### Menggambar
+- Panel layer baru. Layer bisa diseret masuk dan keluar grup, dan mengelompokkan bisa diurungkan.
+- PSD dan ORA dibaca dan ditulis satu layer pada satu waktu, jadi sketsa berlayer banyak tidak lagi gagal karena memori.
+- Berkas PSD atau ORA yang rusak ditolak dengan pesan yang jelas dan tidak meninggalkan sketsa setengah jadi.
+- Video proses menggambar mengikuti bentuk kanvas, ditutup dengan gambar akhir, dan bisa dibatalkan.
+- Garis bantu simetri dan perspektif lebih pucat supaya tidak bersaing dengan gambar.
+
+### Kolaborasi dan penyimpanan
+- Perubahan teman muncul di halaman yang terbuka tanpa memuat ulang, dan riwayat Urungkan tetap ada.
+- Perubahan yang dibuat saat offline, atau tepat sebelum aplikasi tertutup, tetap terkirim. Goresan tidak dobel dan tidak hilang.
+- Status simpan jujur: "Tersimpan" baru tampil setelah berkasnya tertulis, dan simpanan yang gagal dicoba lagi.
+- Buku yang dikeluarkan dari cloud tidak diunggah lagi diam-diam.
+- Pesan kesalahan menjelaskan sebabnya dengan bahasa biasa.
+
+### Situs dan server
+- Tampilan situs dan penampil web disamakan dengan aplikasi.
+- **Perlu diketahui sebelum memperbarui server:** pembersihan malam sekarang juga menghapus salinan lama isi halaman. Yang disimpan: semua salinan dari 24 jam terakhir, satu per hari selama 30 hari, dan isi yang sekarang selalu. Pembersihan pertama setelah pembaruan akan menghapus salinan yang sudah menumpuk.
+- Buku yang pernah dihapus dari cloud bisa diunggah lagi (sebelumnya gagal dengan kesalahan 500).
+
+### Buku bersama dengan versi campuran
+Perbarui semua perangkat yang memakai buku yang sama. Perangkat 0.10 tetap bisa membuka dan menulis, tetapi foto, teks, dan bentuk baru hanya tampil sebagai gambar di sana. Kalau objek itu diubah dari 0.10, detailnya hilang dan tidak bisa disunting lagi.
+
+### Dependensi baru
+- `com.tom-roush:pdfbox-android` 2.0.27.0 (Apache 2.0), untuk membaca letak huruf PDF di semua versi Android dan mengekspor tanpa merusak halaman aslinya.
+
+## 0.10.0
+Salin-tempel tulisan, impor audio dan Office, timer fokus, email lupa sandi.
+
+## 0.9.0
+Catatan cepat, notifikasi komentar, statistik belajar, halaman web baru.

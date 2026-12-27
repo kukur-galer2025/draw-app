@@ -50,6 +50,9 @@ class AssetStore
     public function store(Notebook $notebook, User $user, string $kind, string $mime, string $sha256, int $size, $contents, ?string $filename, ?array $meta): array
     {
         if ($existing = $this->find($notebook, $sha256)) {
+            // Counts as new again for the daily cleanup of unused files.
+            $existing->touch();
+
             return [$existing, false];
         }
 

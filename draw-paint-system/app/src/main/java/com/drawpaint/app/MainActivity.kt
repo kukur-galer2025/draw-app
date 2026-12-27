@@ -1,9 +1,12 @@
 package com.drawpaint.app
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,12 +22,18 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.drawpaint.app.engine.PenRouter
 import com.drawpaint.app.data.AppSettings
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.CrashReporter
 import com.drawpaint.app.data.Exporter
+import com.drawpaint.app.ui.AccentChoice
+import com.drawpaint.app.ui.AppShapes
 import com.drawpaint.app.ui.AppTheme
 import com.drawpaint.app.ui.DrawPaintColorScheme
+import com.drawpaint.app.ui.DrawPaintTypography
+import com.drawpaint.app.ui.Feel
+import com.drawpaint.app.ui.LocalCalm
 import com.drawpaint.app.ui.LocalThemeSetting
 import com.drawpaint.app.ui.ThemeMode
 import com.drawpaint.app.ui.ThemeSetting
@@ -39,11 +48,15 @@ import com.drawpaint.app.data.cloud.DocImport
 import com.drawpaint.app.data.SampleBook
 import com.drawpaint.app.ui.DrawPaintRoot
 import com.drawpaint.app.ui.Onboarding
+import com.drawpaint.app.ui.ShortcutKeys
 import com.drawpaint.app.ui.inviteTokenFrom
+import com.drawpaint.app.ui.rememberCalm
 import com.drawpaint.app.ui.steadySafePadding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
 
 class MainActivity : ComponentActivity() {
 
@@ -101,6 +114,8 @@ class MainActivity : ComponentActivity() {
 
         themeMode = ThemeMode.entries.firstOrNull { it.name == settings.theme } ?: ThemeMode.SYSTEM
         AppTheme.dark = isDark(resources.configuration)
+        AppTheme.accent = AccentChoice.entries.firstOrNull { it.name == settings.accent } ?: AccentChoice.INDIGO
+        Feel.haptics = settings.haptics
 
         setContent {
             // Dibaca di sini supaya pergantian tema sistem (jadwal malam) langsung ikut berubah.
@@ -111,11 +126,11 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark
                 }
             }
-            CompositionLocalProvider(LocalThemeSetting provides ThemeSetting(themeMode) { mode ->
+            CompositionLocalProvider(LocalCalm provides rememberCalm(), LocalThemeSetting provides ThemeSetting(themeMode) { mode ->
                 themeMode = mode; settings.theme = mode.name
                 applySystemNightMode(mode)
             }) {
-            MaterialTheme(colorScheme = DrawPaintColorScheme, typography = com.drawpaint.app.ui.DrawPaintTypography) {
+            MaterialTheme(colorScheme = DrawPaintColorScheme, typography = DrawPaintTypography, shapes = AppShapes) {
                 Box(Modifier.fillMaxSize().steadySafePadding()) {
                     if (onboarding) {
                         var preparing by remember { mutableStateOf(false) }
@@ -193,6 +208,29 @@ class MainActivity : ComponentActivity() {
         val isInvite = (data.scheme == "drawpaint" && data.host == "invite") ||
             (data.scheme == "https" && data.path?.startsWith("/i/") == true)
         return if (isInvite) inviteTokenFrom(data.toString()) else null
+    }
+
+    /** Goresan pen langsung ke kanvas dan telapak disaring sebelum sampai ke tombol; lihat [PenRouter]. */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) ShortcutKeys.touched()
+        return PenRouter.dispatch(ev) { super.dispatchTouchEvent(it) }
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        val used = PenRouter.generic(ev)
+        return super.dispatchGenericMotionEvent(ev) || used
+    }
+
+    /** Sebagian pena Bluetooth mengirim tombolnya sebagai tombol keyboard. Lint keliru: ini fungsi umum milik Activity. */
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val typing = currentFocus?.onCheckIsTextEditor() == true
+        return PenRouter.key(event) || ShortcutKeys.early(event, typing) || super.dispatchKeyEvent(event) || ShortcutKeys.key(event, typing)
+    }
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        data.addAll(ShortcutKeys.groups())
     }
 
     override fun onStart() { super.onStart(); CommentAlerts.foreground = true }

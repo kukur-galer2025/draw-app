@@ -20,8 +20,8 @@ class TestMail extends Command
             return self::FAILURE;
         }
         try {
-            Mail::raw('Email dari Draw Paint sudah berfungsi. Tautan lupa kata sandi akan terkirim lewat alamat ini.',
-                fn ($m) => $m->to($this->argument('alamat'))->subject('Tes email Draw Paint'));
+            Mail::raw('Email dari Prima-Notes sudah berfungsi. Tautan lupa kata sandi akan terkirim lewat alamat ini.',
+                fn ($m) => $m->to($this->argument('alamat'))->subject('Tes email Prima-Notes'));
         } catch (\Throwable $e) {
             $this->error('Gagal mengirim: '.$e->getMessage());
 

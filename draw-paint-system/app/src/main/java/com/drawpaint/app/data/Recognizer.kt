@@ -21,6 +21,9 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.max
 import kotlin.math.min
+import com.drawpaint.app.engine.BrushPresets
+import com.drawpaint.app.engine.LayerType
+import com.drawpaint.app.engine.Stroke
 
 suspend fun <T> Task<T>.awaitTask(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { cont.resume(it) }
@@ -110,7 +113,11 @@ class HandwritingRecognizer private constructor(val language: InkLanguage, priva
 /** Indeks teks tulisan tangan per halaman catatan (artworks/<page>/text.json). */
 object HandwritingIndex {
 
-    class Hit(val notebook: Notebook, val pageIndex: Int, val pageId: String, val line: TextLine)
+    /** Asal teks yang ditemukan. */
+    enum class Source { TEXT, INK, SPEECH }
+
+    /** [exact] = false: hanya mirip, mungkin tulisan yang salah terbaca. */
+    class Hit(val notebook: Notebook, val pageIndex: Int, val pageId: String, val line: TextLine, val source: Source, val exact: Boolean = true)
 
     private fun signature(store: ArtworkStore, pageId: String, lang: InkLanguage): String {
         val log = File(store.dir(pageId), "strokes.bin").length()
@@ -131,14 +138,19 @@ object HandwritingIndex {
     fun needsIndex(store: ArtworkStore, pageId: String, lang: InkLanguage) = cached(store, pageId, lang) == null
 
     /**
-     * Goresan tinta yang masih terlihat di halaman. Log goresan juga berisi goresan yang sudah dihapus atau di-undo,
-     * jadi tiap goresan dicek ke piksel layer Tinta: sebagian besar titiknya harus masih bertinta.
+     * Goresan tinta yang masih terlihat di halaman. Tinta vektor: persis isi layernya. Halaman lama (piksel): log goresan
+     * juga berisi goresan yang sudah dihapus atau di-undo, jadi tiap goresan dicek ke piksel layer Tinta: sebagian besar
+     * titiknya harus masih bertinta.
      */
     fun visibleInk(store: ArtworkStore, pageId: String, region: ((Float, Float) -> Boolean)? = null): List<LoggedStroke> {
         val meta = store.meta(pageId)
         val ink = meta.layers.firstOrNull { it.name == NotebookStore.INK_LAYER } ?: return emptyList()
+        if (ink.type == LayerType.VECTOR) return store.vectors(pageId, ink.id)
+            .filter { !it.erase && it.points.size >= Stroke.POINT_STRIDE }
+            .map { LoggedStroke(ink.id, it.brush.id, it.brush.color, it.brush.size, false, it.points) }
+            .filter { s -> region == null || (0 until s.count).count { region(s.x(it), s.y(it)) } * 2 >= s.count }
         val all = StrokeLogReader.read(File(store.dir(pageId), "strokes.bin"))
-            .filter { it.layerId == ink.id && !it.erase && it.brushId != com.drawpaint.app.engine.BrushPresets.highlighter.id }
+            .filter { it.layerId == ink.id && !it.erase && it.brushId != BrushPresets.highlighter.id }
         if (all.isEmpty()) return emptyList()
         val px = store.layerPixels(pageId, ink.id)
         val w = meta.width; val h = meta.height
@@ -175,7 +187,7 @@ object HandwritingIndex {
     }
 
     /**
-     * Cari [query] di [books]: teks asli PDF yang diimpor selalu dicari; tulisan tangan hanya bila [rec] ada.
+     * Cari [query] di [books]: teks ketikan dan teks asli PDF yang diimpor selalu dicari; tulisan tangan hanya bila [rec] ada.
      * Halaman yang belum terindeks dikenali dulu (perlu model); [onProgress] (selesai, total) untuk halaman yang perlu dikenali.
      */
     suspend fun search(
@@ -189,15 +201,15 @@ object HandwritingIndex {
         for (nb in books) {
             nb.pages.forEachIndexed { i, pageId ->
                 currentCoroutineContext().ensureActive()
-                PdfText.load(store.dir(pageId)).forEach { line ->
-                    if (TextMatch.normalize(line.text).contains(q)) onHit(Hit(nb, i, pageId, line))
+                (TypedText.of(store, pageId) + PdfText.load(store.dir(pageId))).forEach { line ->
+                    if (TextMatch.normalize(line.text).contains(q)) onHit(Hit(nb, i, pageId, line, Source.TEXT))
                 }
                 if (rec == null || lang == null) return@forEachIndexed
                 val needed = needsIndex(store, pageId, lang)
                 val text = runCatching { page(store, pageId, rec) }.getOrNull()
                 if (needed) { done++; onProgress(done, todo) }
                 text?.lines?.forEach { line ->
-                    if (line.candidates.any { TextMatch.contains(TextMatch.normalize(it), q) }) onHit(Hit(nb, i, pageId, line))
+                    if (TextMatch.matches(line, q)) onHit(Hit(nb, i, pageId, line, Source.INK, TextMatch.exact(line, q)))
                 }
             }
             transcriptHits(store, nb, query, onHit)
@@ -218,7 +230,7 @@ object HandwritingIndex {
                 val mark = TranscriptSearch.nearestMark(marks, rec.id, seg.startMs) ?: continue
                 val index = nb.pages.indexOf(mark.pageId)
                 if (index < 0) continue
-                onHit(Hit(nb, index, mark.pageId, TextLine(listOf("🎙 ${seg.text}"), floatArrayOf(mark.l, mark.t, mark.r, mark.b))))
+                onHit(Hit(nb, index, mark.pageId, TextLine(listOf(seg.text), floatArrayOf(mark.l, mark.t, mark.r, mark.b)), Source.SPEECH))
             }
         }
     }

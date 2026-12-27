@@ -17,8 +17,8 @@ android {
         applicationId = "com.drawpaint.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.10.0"
+        versionCode = 10
+        versionName = "0.11.0"
         // POCO Pad M1 dan HP Android memakai ARM; library x86 (untuk emulator) tidak ikut supaya APK lebih kecil.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         // Khusus mencoba di emulator PC: gradlew assembleDebug -Pemulator
@@ -76,6 +76,10 @@ dependencies {
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
     // Pindai dokumen dengan kamera (deteksi tepi, luruskan, bersihkan). Modulnya dipasang Google Play services.
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+
+    // Teks per huruf dari PDF di semua versi Android, dan ekspor yang memakai halaman PDF aslinya (Apache 2.0). BouncyCastle
+    // hanya untuk PDF yang dikunci sertifikat, jadi tidak ikut.
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0") { exclude(group = "org.bouncycastle") }
 
     // Unit test JVM (logika sinkron tanpa perangkat). org.json bawaan Android hanya stub saat unit test.
     testImplementation("junit:junit:4.13.2")

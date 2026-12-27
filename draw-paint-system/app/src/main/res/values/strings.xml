@@ -1,6 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="id">
-    <string name="app_name" translatable="false">Draw Paint</string>
-    <string name="widget_description">Buku catatan terakhir dan jadwal kuliah hari ini</string>
+    <string name="app_name" translatable="false">Prima-Notes</string>
+    <string name="widget_label">Hari ini di Prima-Notes</string>
+    <string name="widget_description">Buku terakhirmu, jadwal, dan tanggal penting hari ini</string>
 
     <!-- Panduan awal -->
     <string name="onb_skip">Lewati</string>
@@ -9,44 +10,15 @@
     <string name="onb_first_book">Buka buku contoh</string>
     <string name="onb_preparing">Menyiapkan buku…</string>
     <string name="sample_book_name">Buku contoh</string>
-    <string name="onb_t1">Catatan dan lukisan dalam satu aplikasi</string>
-    <string name="onb_b1">Tulis catatan kuliah di kertas A3–A5 bergaris, titik, atau polos. Di tab Karya, melukis dengan layer seperti aplikasi gambar profesional.</string>
+    <string name="onb_t1">Catatan dan gambar dalam satu buku</string>
+    <string name="onb_b1">Pilih kertas dan sampulnya, lalu tulis, gambar, tempel foto, atau coret PDF di halaman yang sama.</string>
     <string name="onb_t2">Menulis senyaman di kertas</string>
-    <string name="onb_b2">Pena, pensil, pulpen, dan brush pen 0,1–10 mm. Tinta tetap bisa dihapus per goresan dan diwarnai ulang. Ketuk dua jari untuk undo, tiga jari untuk redo.</string>
-    <string name="onb_t3">Rekam kuliah, putar dari tulisan</string>
-    <string name="onb_b3">Rekam suara dosen sambil mencatat. Ketuk tulisan untuk memutar detik saat tulisan itu dibuat, lalu ubah rekaman jadi transkrip yang bisa dicari.</string>
-    <string name="onb_t4">Belajar bareng teman</string>
-    <string name="onb_b4">Bagikan buku lewat link, tulis bersama secara langsung, dan beri komentar. Teman tanpa Android bisa membukanya di browser.</string>
+    <string name="onb_b2">Pena, pensil, dan stabilo mengikuti tekanan tanganmu, dan telapak boleh bersandar di layar. Ketuk dua jari untuk mengurungkan, tiga jari untuk mengulangi.</string>
+    <string name="onb_t3">Rekam, lalu putar dari tulisanmu</string>
+    <string name="onb_b3">Rekam rapat, kelas, atau ide sambil menulis. Ketuk tulisan untuk mendengar lagi detik saat tulisan itu dibuat, atau ubah rekamannya jadi teks yang bisa dicari.</string>
+    <string name="onb_t4">Tulis bersama teman</string>
+    <string name="onb_b4">Bagikan buku lewat link, tulis bersama secara langsung, dan beri komentar. Teman tanpa aplikasi ini bisa melihatnya di browser.</string>
     <string name="onb_page">Halaman %1$d dari %2$d</string>
-
-    <!-- Galeri -->
-    <string name="tab_art">Karya</string>
-    <string name="tab_notes">Catatan</string>
-    <string name="more">Lainnya</string>
-    <string name="account_of">Akun: %1$s</string>
-    <string name="sign_in_cloud">Masuk akun cloud</string>
-    <string name="cloud_books">Buku di cloud</string>
-    <string name="join_invite">Gabung lewat link undangan</string>
-    <string name="open_layered">Buka PSD / ORA</string>
-    <string name="search_ink">Cari isi catatan</string>
-    <string name="from_image">Dari gambar</string>
-    <string name="new_notebook">Baru</string>
-    <string name="new_artwork">Karya baru</string>
-    <string name="no_notebooks">Buat buku kosong untuk kuliah, atau buka slide dan modul PDF supaya bisa langsung dicoret.</string>
-    <string name="no_match">Tidak ada buku dengan judul, folder, atau tag itu.</string>
-    <string name="no_artworks">Lukis di kanvas kosong dengan brush dan layer, atau mulai dari foto.</string>
-    <string name="fav_remove">Hapus dari favorit</string>
-    <string name="fav_add">Jadikan favorit</string>
-    <string name="move_folder">Pindah ke folder</string>
-    <string name="unlock_book">Buka kunci buku</string>
-    <string name="lock_book">Kunci buku</string>
-    <string name="class_schedule">Jadwal kuliah</string>
-    <string name="rename">Ganti nama</string>
-    <string name="duplicate">Duplikat</string>
-    <string name="delete">Hapus</string>
-    <string name="cancel">Batal</string>
-    <string name="create">Buat</string>
-    <string name="name">Nama</string>
 
     <!-- Pengaturan bahasa -->
     <string name="language">Bahasa aplikasi</string>
@@ -56,8 +28,9 @@
     <string name="quick_note">Catatan cepat</string>
 
     <!-- Widget -->
-    <string name="w_continue">✎ Lanjut: %1$s</string>
-    <string name="w_first">✎ Buat buku catatan pertama</string>
-    <string name="w_no_class">⏰ Tidak ada kuliah lagi hari ini</string>
-    <string name="w_today">⏰ Hari ini</string>
+    <string name="w_continue">Lanjut: %1$s</string>
+    <string name="w_first">Buat buku catatan pertama</string>
+    <string name="w_no_class">Tidak ada jadwal lagi hari ini</string>
+    <string name="w_sample_last">Lanjut: Catatan rapat</string>
+    <string name="w_sample_day">09.00  Catatan rapat\nTenggat 3 hari lagi · Belajar gitar</string>
 </resources>

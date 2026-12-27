@@ -9,7 +9,8 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class Tool { BRUSH, ERASER, EYEDROPPER, SMUDGE, BLUR, SELECT, FILL, GRADIENT, SHAPE, TRANSFORM, LIQUIFY, VECTOR_EDIT }
+/** [HAND] = pen dan jari sama-sama menggeser halaman; [LASER] = menunjuk tanpa meninggalkan tinta. */
+enum class Tool { BRUSH, ERASER, EYEDROPPER, SMUDGE, BLUR, SELECT, FILL, GRADIENT, SHAPE, TRANSFORM, LIQUIFY, VECTOR_EDIT, HAND, LASER, TEXT }
 
 /** Jenis operasi langsung ke layer (tanpa front buffer). */
 enum class DirectKind { ERASE, PAINT, SMUDGE, BLUR, WET }
@@ -38,6 +39,8 @@ data class BrushSettings(
     val grain: Float = 0f,
     /** Skala tekstur butiran, 1 = 256 px dokumen per ulangan. */
     val grainScale: Float = 1f,
+    /** Butiran halus grafit, bukan serat kertas kasar: untuk garis setipis tulisan. */
+    val fine: Boolean = false,
     /** Rasio tinggi/lebar tip: 1 = bulat, < 1 = pipih (marker, kaligrafi). */
     val aspect: Float = 1f,
     /** Sudut tip dalam derajat. */
@@ -58,13 +61,29 @@ data class BrushSettings(
     val tipId: String? = null,
     /** Preset buatan pengguna (BR-06). */
     val custom: Boolean = false,
+    /** Titik dihubungkan dengan kurva. Mati untuk bentuk (kotak, panah) dan tulisan dari versi lama, supaya tidak berubah. */
+    val curve: Boolean = false,
+    /** Opacity saat tekanan nol, sebagai fraksi [flow]; berlaku bila [pressureOpacity]. */
+    val minOpacity: Float = 0.1f,
+    /** Kepekatan satu goresan utuh: tidak menumpuk di dalam goresan yang sama, hanya dengan goresan lain. */
+    val opacity: Float = 1f,
+    /** Pengaruh pen yang direbahkan (arsiran pensil): goresan melebar dan memudar. 0 = kemiringan diabaikan. */
+    val tilt: Float = 0f,
 ) {
-    fun radiusFor(p: Float): Float {
+    fun radiusFor(p: Float, lean: Float = 0f): Float {
         val base = size * 0.5f
-        return if (sizePressure) max(0.5f, base * (minSizeRatio + (1f - minSizeRatio) * p)) else max(0.5f, base)
+        val r = if (sizePressure) base * (minSizeRatio + (1f - minSizeRatio) * p) else base
+        return max(0.5f, r * (1f + TILT_WIDEN * leaning(lean)))
     }
 
-    fun alphaFor(p: Float): Float = if (pressureOpacity) flow * (0.1f + 0.9f * p) else flow
+    fun alphaFor(p: Float, lean: Float = 0f): Float =
+        (if (pressureOpacity) flow * (minOpacity + (1f - minOpacity) * p) else flow) * (1f - TILT_FADE * leaning(lean))
+
+    /** Alat tulis yang tipis dan tegas: ketukan singkat harus menjadi titik yang terbaca, bukan bekas samar seperti pada lukisan. */
+    val dots: Boolean get() = size <= 26f && hardness >= 0.5f && scatter == 0f && wet == 0f
+
+    /** 0 = pen dipegang biasa, 1 = rebah penuh. [lean] = AXIS_TILT dalam radian (0 = tegak lurus dengan layar). */
+    private fun leaning(lean: Float) = if (tilt <= 0f) 0f else tilt * ((lean - TILT_FROM) / (TILT_TO - TILT_FROM)).coerceIn(0f, 1f)
 
     /**
      * Brush untuk goresan yang diputar atau dicerminkan: ujung pipihnya ikut, supaya stabilo dan kaligrafi tidak berubah
@@ -80,15 +99,28 @@ data class BrushSettings(
         val deg = Math.toDegrees(atan2(dir[1], dir[0]).toDouble())
         return copy(angle = ((deg % turn + turn) % turn).toFloat())
     }
+
+    private companion object {
+        /** Posisi menulis biasa ada di bawah 50 derajat; arsiran penuh sekitar 72 derajat. */
+        const val TILT_FROM = 0.87f
+        const val TILT_TO = 1.25f
+        const val TILT_WIDEN = 6f
+        const val TILT_FADE = 0.55f
+    }
 }
 
-/** IN-05: profil kalibrasi tekanan per pen. */
+/**
+ * IN-05: cara tekanan pena menjadi ketebalan. [min] dan [max] = tekanan mentah yang dianggap paling pelan dan paling kuat;
+ * [gamma] di bawah 1 membuat sentuhan ringan sudah tebal, di atas 1 perlu ditekan lebih kuat.
+ */
 data class PressureProfile(
     val id: String,
     val name: String,
     val min: Float = 0f,
     val max: Float = 1f,
     val gamma: Float = 1f,
+    /** Tekanan diabaikan: ketebalan selalu sama. */
+    val fixed: Boolean = false,
 ) {
     fun map(raw: Float): Float {
         val range = (max - min).coerceAtLeast(0.01f)
@@ -96,7 +128,11 @@ data class PressureProfile(
     }
 
     companion object {
-        val Default = PressureProfile("default", tr("Standar"))
+        val Soft = PressureProfile("soft", tr("Ringan"), gamma = 0.6f)
+        val Default = PressureProfile("default", tr("Seimbang"))
+        val Firm = PressureProfile("firm", tr("Kuat"), gamma = 1.7f)
+        val Off = PressureProfile("off", tr("Mati"), fixed = true)
+        val presets = listOf(Soft, Default, Firm, Off)
     }
 }
 
@@ -108,7 +144,7 @@ object BrushPresets {
         BrushSettings("color_pencil", tr("Pensil warna"), size = 12f, flow = 0.7f, hardness = 0.5f, spacing = 0.12f,
             minSizeRatio = 0.4f, pressureOpacity = true, grain = 0.6f, grainScale = 0.6f),
         BrushSettings("ink", tr("Tinta"), size = 12f, flow = 1f, hardness = 0.92f, spacing = 0.05f, minSizeRatio = 0.05f),
-        BrushSettings("tech_pen", tr("Pen teknik"), size = 5f, flow = 1f, hardness = 0.95f, spacing = 0.05f, sizePressure = false),
+        BrushSettings("tech_pen", tr("Pena teknik"), size = 5f, flow = 1f, hardness = 0.95f, spacing = 0.05f, sizePressure = false),
         BrushSettings("marker", "Marker", size = 34f, flow = 0.35f, hardness = 0.9f, spacing = 0.06f,
             sizePressure = false, aspect = 0.35f, angle = 45f),
         BrushSettings("calligraphy", tr("Kaligrafi"), size = 26f, flow = 1f, hardness = 0.95f, spacing = 0.04f,
@@ -149,17 +185,39 @@ object BrushPresets {
 
     val erasers = listOf(eraserHard, eraserSoft)
 
-    // NT-02: pen catatan. Ukuran awal untuk halaman 200 dpi (7,87 px = 1 mm).
-    val notePen = BrushSettings("note_pen", tr("Pulpen"), size = 4.7f, flow = 1f, hardness = 0.95f, spacing = 0.06f,
+    // NT-02: pena buku catatan. Ukuran awal untuk halaman 200 dpi (7,87 px = 1 mm).
+    /** Bolpoin: tebalnya hampir tetap, sedikit mengikuti tekanan. */
+    val notePen = BrushSettings("note_pen", tr("Bolpoin"), size = 4.7f, flow = 1f, hardness = 0.95f, spacing = 0.06f,
         minSizeRatio = 0.7f, sizePressure = true)
-    val notePencil = BrushSettings("note_pencil", tr("Pensil"), size = 4f, flow = 0.8f, hardness = 0.6f, spacing = 0.1f,
-        minSizeRatio = 0.5f, pressureOpacity = true, grain = 0.65f, grainScale = 0.4f, grainPressure = 0.5f)
-    val noteBrushPen = BrushSettings("note_brushpen", "Brush pen", size = 12f, flow = 1f, hardness = 0.92f, spacing = 0.05f,
+    /** Pena tinta: tebal tipis mengikuti tekanan, dengan ujung sedikit pipih yang membuat garis menanjak lebih tipis. */
+    val noteFountain = BrushSettings("note_fountain", tr("Pena tinta"), size = 6.7f, hardness = 0.94f, spacing = 0.05f,
+        minSizeRatio = 0.22f, aspect = 0.7f, angle = 140f)
+    /** Gel: pekat dan sama tebal, tekanan tidak berpengaruh. */
+    val noteGel = BrushSettings("note_gel", "Gel", size = 4.3f, hardness = 0.97f, spacing = 0.05f, sizePressure = false)
+    /** Fineliner: tipis dan sama tebal; tintanya tembus, jadi persilangannya terlihat. */
+    val noteFineliner = BrushSettings("note_fineliner", "Fineliner", size = 3.1f, hardness = 0.97f, spacing = 0.05f, sizePressure = false,
+        opacity = 0.82f)
+    /** Kaligrafi: ujung pipih 40 derajat, tebalnya ditentukan arah goresan. */
+    val noteCalligraphy = BrushSettings("note_calligraphy", tr("Kaligrafi"), size = 14f, hardness = 0.96f, spacing = 0.03f,
+        minSizeRatio = 0.85f, aspect = 0.14f, angle = 140f)
+    val noteBrushPen = BrushSettings("note_brushpen", tr("Pena kuas"), size = 12f, flow = 1f, hardness = 0.92f, spacing = 0.05f,
         minSizeRatio = 0.12f, sizePressure = true)
+    /** Spidol: lebar dan tembus pandang, tidak menggelap di dalam satu goresan. */
+    val noteMarker = BrushSettings("note_marker", tr("Spidol"), size = 22f, hardness = 0.93f, spacing = 0.04f, sizePressure = false, opacity = 0.7f)
+    /** Pensil grafit: butiran kertas, dan arsiran lebar bila pena direbahkan. */
+    val notePencil = BrushSettings("note_pencil", tr("Pensil"), size = 4.6f, flow = 0.55f, hardness = 0.5f, spacing = 0.1f,
+        minSizeRatio = 0.6f, pressureOpacity = true, minOpacity = 0.2f, grain = 0.8f, grainScale = 0.4f, fine = true, grainPressure = 0.55f,
+        tilt = 1f)
+    /** Pensil mekanik: tipis dan sama tebal, hanya kepekatannya yang mengikuti tekanan. */
+    val noteMechanical = BrushSettings("note_mechanical", tr("Pensil mekanik"), size = 3.2f, flow = 0.6f, hardness = 0.7f, spacing = 0.1f,
+        sizePressure = false, pressureOpacity = true, minOpacity = 0.35f, grain = 0.6f, grainScale = 0.35f, fine = true, grainPressure = 0.35f)
     /** NT-05: stabilo dengan ujung pipih. Digambar di layer Stabilo (multiply) supaya warna lembut dan tulisan tetap tajam. */
     val highlighter = BrushSettings("highlighter", tr("Stabilo"), size = 40f, color = 0xFFFFF176.toInt(), flow = 1f, hardness = 0.9f,
         spacing = 0.04f, sizePressure = false, aspect = 0.3f, angle = 90f)
-    val notePens = listOf(notePen, notePencil, noteBrushPen)
+    /** Jenis untuk alat Pena dan alat Pensil. */
+    val penTypes = listOf(notePen, noteFountain, noteGel, noteFineliner, noteBrushPen, noteCalligraphy, noteMarker)
+    val pencilTypes = listOf(notePencil, noteMechanical)
+    val notePens = penTypes + pencilTypes
     /** Warna stabilo yang lembut. */
     val highlightColors = listOf(0xFFFFF176, 0xFFB9F6CA, 0xFFF8BBD0, 0xFFB3E5FC, 0xFFFFCC80, 0xFFD1C4E9).map { it.toInt() }
 
@@ -232,42 +290,113 @@ class StrokeBuilder(private val brush: BrushSettings, seed: Long) {
     private var lastX = 0f
     private var lastY = 0f
     private var lastP = 0f
+    private var lastT = 0f
     private var hasLast = false
     private var distanceToNext = 0f
     private var rng = if (seed == 0L) 0x9E3779B97F4A7C15UL.toLong() else seed
 
-    fun addPoint(x: Float, y: Float, pressure: Float, out: StampList) {
+    // Kurva: ruas b -> c baru digambar setelah titik sesudahnya diketahui, jadi titik terakhir selalu menunggu.
+    private var knots = 0
+    private var moved = false
+    private val a = FloatArray(2)
+    private val b = FloatArray(4)
+    private val c = FloatArray(4)
+    private val handles = FloatArray(4)
+
+    /** [lean] = kemiringan pen dalam radian. Untuk brush [BrushSettings.curve], tutup goresan dengan [finish]. */
+    fun addPoint(x: Float, y: Float, pressure: Float, out: StampList, lean: Float = 0f) {
+        if (!brush.curve) { lineTo(x, y, pressure, lean, out); return }
+        if (knots == 0) {
+            lineTo(x, y, pressure, lean, out)
+            set(b, x, y, pressure, lean)
+            a[0] = x; a[1] = y
+            knots = 1
+            return
+        }
+        val last = if (knots == 1) b else c
+        if (kotlin.math.hypot(x - last[0], y - last[1]) < MERGE) {
+            // Pen diam: tekanan yang naik menebalkan titiknya, supaya titik dan koma tidak setipis sentuhan pertamanya.
+            if (pressure > last[2]) {
+                if (knots == 1 && pressure > lastP + PRESS_STEP) { lastP = pressure; emit(lastX, lastY, pressure, lean, out) }
+                last[2] = pressure
+            }
+            return
+        }
+        if (knots == 1) { set(c, x, y, pressure, lean); knots = 2; return }
+        curveTo(x, y, out)
+        a[0] = b[0]; a[1] = b[1]
+        System.arraycopy(c, 0, b, 0, 4)
+        set(c, x, y, pressure, lean)
+    }
+
+    /** Gambar ruas terakhir yang masih menunggu, atau tebalkan goresan yang hanya sebuah titik. */
+    fun finish(out: StampList) {
+        if (knots == 1 && !moved && brush.dots) {
+            // Garis menumpuk beberapa stamp di setiap tempat; satu stamp saja membuat titik pensil nyaris tidak terlihat.
+            repeat((1f / brush.spacing).toInt().coerceIn(1, 10)) { emit(lastX, lastY, max(lastP, DOT_PRESSURE), lastT, out) }
+            moved = true
+        }
+        if (knots < 2) return
+        curveTo(c[0], c[1], out)
+        a[0] = b[0]; a[1] = b[1]
+        System.arraycopy(c, 0, b, 0, 4)
+        knots = 1
+    }
+
+    private fun set(k: FloatArray, x: Float, y: Float, p: Float, lean: Float) { k[0] = x; k[1] = y; k[2] = p; k[3] = lean }
+
+    /** Ruas b -> c, dengan (nx, ny) titik sesudah c. */
+    private fun curveTo(nx: Float, ny: Float, out: StampList) {
+        moved = true
+        InkCurve.controls(a[0], a[1], b[0], b[1], c[0], c[1], nx, ny, handles)
+        val n = InkCurve.pieces(b[0], b[1], c[0], c[1], handles)
+        for (i in 1..n) {
+            if (i == n) { lineTo(c[0], c[1], c[2], c[3], out); break }
+            val t = i / n.toFloat(); val u = 1f - t
+            val w0 = u * u * u; val w1 = 3f * u * u * t; val w2 = 3f * u * t * t; val w3 = t * t * t
+            lineTo(
+                w0 * b[0] + w1 * handles[0] + w2 * handles[2] + w3 * c[0],
+                w0 * b[1] + w1 * handles[1] + w2 * handles[3] + w3 * c[1],
+                b[2] + (c[2] - b[2]) * t, b[3] + (c[3] - b[3]) * t, out,
+            )
+        }
+    }
+
+    private fun lineTo(x: Float, y: Float, pressure: Float, lean: Float, out: StampList) {
         if (!hasLast) {
-            emit(x, y, pressure, out)
-            lastX = x; lastY = y; lastP = pressure; hasLast = true
-            distanceToNext = spacingFor(pressure)
+            emit(x, y, pressure, lean, out)
+            lastX = x; lastY = y; lastP = pressure; lastT = lean; hasLast = true
+            distanceToNext = spacingFor(pressure, lean)
             return
         }
         val dx = x - lastX
         val dy = y - lastY
         val dist = sqrt(dx * dx + dy * dy)
-        if (dist < 1e-3f) { lastP = pressure; return }
+        if (dist < 1e-3f) { lastP = pressure; lastT = lean; return }
 
         var d = distanceToNext
         while (d <= dist) {
             val t = d / dist
             val p = lastP + (pressure - lastP) * t
-            emit(lastX + dx * t, lastY + dy * t, p, out)
-            d += spacingFor(p)
+            val l = lastT + (lean - lastT) * t
+            emit(lastX + dx * t, lastY + dy * t, p, l, out)
+            d += spacingFor(p, l)
         }
         distanceToNext = d - dist
-        lastX = x; lastY = y; lastP = pressure
+        lastX = x; lastY = y; lastP = pressure; lastT = lean
     }
 
     fun copy(): StrokeBuilder = StrokeBuilder(brush, rng).also {
-        it.lastX = lastX; it.lastY = lastY; it.lastP = lastP
+        it.lastX = lastX; it.lastY = lastY; it.lastP = lastP; it.lastT = lastT
         it.hasLast = hasLast; it.distanceToNext = distanceToNext; it.rng = rng
+        it.knots = knots; it.moved = moved
+        a.copyInto(it.a); b.copyInto(it.b); c.copyInto(it.c)
     }
 
-    private fun emit(x: Float, y: Float, p: Float, out: StampList) {
-        var r = brush.radiusFor(p)
+    private fun emit(x: Float, y: Float, p: Float, lean: Float, out: StampList) {
+        var r = brush.radiusFor(p, lean)
         if (brush.sizeJitter > 0f) r *= 1f - brush.sizeJitter * rand()
-        var a = brush.alphaFor(p)
+        var a = brush.alphaFor(p, lean)
         if (brush.opacityJitter > 0f) a *= 1f - brush.opacityJitter * rand()
         var sx = x
         var sy = y
@@ -291,7 +420,15 @@ class StrokeBuilder(private val brush: BrushSettings, seed: Long) {
         return ((s ushr 40).toFloat() / (1L shl 24).toFloat())
     }
 
-    private fun spacingFor(p: Float) = max(0.5f, brush.radiusFor(p) * 2f * brush.spacing)
+    private fun spacingFor(p: Float, lean: Float) = max(0.5f, brush.radiusFor(p, lean) * 2f * brush.spacing)
+
+    private companion object {
+        /** Titik yang lebih rapat dari ini (piksel dokumen) dianggap pen yang diam. */
+        const val MERGE = 0.3f
+        const val PRESS_STEP = 0.03f
+        /** Titik dan tanda baca biasanya disentuh ringan; tebalnya disamakan dengan garis yang ditulis biasa. */
+        const val DOT_PRESSURE = 0.5f
+    }
 }
 
 /**

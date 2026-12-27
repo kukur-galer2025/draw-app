@@ -1,7 +1,7 @@
 # Dibuat dari deploy/cloudpanel/konversi. Dokumen datang dari orang lain, jadi LibreOffice dikurung:
 # user sementara, tanpa jaringan, tidak bisa melihat /home (situs dan .env), memori dan waktunya dibatasi.
 [Unit]
-Description=Draw Paint: konversi PowerPoint dan Word
+Description=Prima-Notes: konversi PowerPoint dan Word
 CollectMode=inactive-or-failed
 
 [Service]

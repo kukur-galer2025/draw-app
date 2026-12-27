@@ -14,6 +14,10 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
+# PDFBox: penangan sandi dibuat lewat refleksi; pembaca JPEG 2000 opsional.
+-keep class com.tom_roush.pdfbox.pdmodel.encryption.** { *; }
+-dontwarn com.gemalto.jp2.**
+
 # Room (dipakai WorkManager) membuat *_Impl lewat refleksi. Aturan bawaannya hanya mempertahankan nama kelas; mode penuh
 # R8 tetap membuang konstruktornya, dan aplikasi crash saat dibuka (NoSuchMethodException: WorkDatabase_Impl.<init>).
 -keep class * extends androidx.room.RoomDatabase { <init>(); }

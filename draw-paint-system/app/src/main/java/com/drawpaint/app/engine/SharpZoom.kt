@@ -1,6 +1,8 @@
 package com.drawpaint.app.engine
 
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -46,5 +48,47 @@ object SharpZoom {
         return true
     }
 
+    /**
+     * Bagian halaman [w]×[h] yang digambar ulang untuk [seen] (kiri, atas, kanan, bawah) pada [scale]: diperluas ke samping
+     * dulu, lalu ke atas dan bawah, selama hasilnya tidak lebih dari [budget] piksel dan [side] per sisi. Geseran kecil jadi
+     * tidak perlu digambar ulang.
+     */
+    fun spread(seen: FloatArray, w: Float, h: Float, scale: Float, budget: Float, side: Float): FloatArray {
+        val sw = (seen[2] - seen[0]) * scale; val sh = (seen[3] - seen[1]) * scale
+        val tw = min(min(w * scale, side), max(sw, budget / sh)) / scale
+        val th = min(min(h * scale, side), max(sh, budget / (tw * scale))) / scale
+        val l = ((seen[0] + seen[2] - tw) / 2f).coerceIn(0f, max(0f, w - tw))
+        val t = ((seen[1] + seen[3] - th) / 2f).coerceIn(0f, max(0f, h - th))
+        return floatArrayOf(l, t, l + tw, t + th)
+    }
+
+    /**
+     * Geseran (px dokumen) supaya titik ([x], [y]) jatuh tepat di piksel layar pada [m]; null kalau halamannya miring.
+     * Gambar yang dibuat seukuran layar jadi tidak dikaburkan pembulatan posisi.
+     */
+    fun toPixel(m: FloatArray, x: Float, y: Float): FloatArray? {
+        val a = m[0]; val b = m[1]; val c = m[4]; val d = m[5]
+        val det = a * d - b * c
+        if (abs(det) < 1e-12f) return null
+        if (abs(b) + abs(c) > 1e-4f && abs(a) + abs(d) > 1e-4f) return null
+        val px = a * x + c * y + m[12]; val py = b * x + d * y + m[13]
+        val ex = floor(px + 0.5f) - px; val ey = floor(py + 0.5f) - py
+        return floatArrayOf((d * ex - c * ey) / det, (a * ey - b * ex) / det)
+    }
+
     fun intersects(b: FloatArray, r: FloatArray) = b[2] >= r[0] && b[0] <= r[2] && b[3] >= r[1] && b[1] <= r[3]
+
+    /** Kotak dokumen (l, t, r, b) -> piksel tujuan seukuran [w] x [h] untuk glScissor: x, y (dari baris 0), lebar, tinggi. */
+    fun pixelBox(rect: FloatArray, mvp: FloatArray, w: Int, h: Int): IntArray {
+        var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+        for (k in 0 until 4) {
+            val x = if (k % 2 == 0) rect[0] else rect[2]
+            val y = if (k < 2) rect[1] else rect[3]
+            val px = (mvp[0] * x + mvp[4] * y + mvp[12] + 1f) / 2f * w
+            val py = (mvp[1] * x + mvp[5] * y + mvp[13] + 1f) / 2f * h
+            x0 = min(x0, px); x1 = max(x1, px); y0 = min(y0, py); y1 = max(y1, py)
+        }
+        val l = floor(x0).toInt().coerceIn(0, w); val t = floor(y0).toInt().coerceIn(0, h)
+        return intArrayOf(l, t, ceil(x1).toInt().coerceIn(l, w) - l, ceil(y1).toInt().coerceIn(t, h) - t)
+    }
 }

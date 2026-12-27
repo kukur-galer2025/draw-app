@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import android.app.Notification
 
 /**
  * Timer fokus: sisa waktunya tampil di notifikasi, dan menit yang selesai masuk ke statistik belajar. Akhir sesi
@@ -122,7 +123,7 @@ object FocusTimer {
     private fun showRunning(c: Context, s: FocusState) {
         channel(c, RUN_CHANNEL, tr("Timer fokus berjalan"), NotificationManager.IMPORTANCE_LOW)
         val b = NotificationCompat.Builder(c, RUN_CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if (s.phase == FocusPhase.FOCUS) tr("Sesi fokus") else tr("Istirahat"))
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setContentIntent(openApp(c))
@@ -138,7 +139,7 @@ object FocusTimer {
         channel(c, DONE_CHANNEL, tr("Sesi fokus selesai"), NotificationManager.IMPORTANCE_HIGH)
         val minutes = (s.focusMs / Focus.MINUTE).toInt()
         val b = NotificationCompat.Builder(c, DONE_CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if (finished == FocusPhase.FOCUS) tr("%1\$s menit fokus selesai", minutes) else tr("Istirahat selesai"))
             .setContentText(if (resting) tr("Istirahat dulu %1\$s menit.", s.breakMs / Focus.MINUTE) else tr("Siap mulai sesi berikutnya?"))
             .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -152,7 +153,7 @@ object FocusTimer {
         if (nm.getNotificationChannel(id) == null) nm.createNotificationChannel(NotificationChannel(id, name, importance))
     }
 
-    private fun post(c: Context, id: Int, n: android.app.Notification) {
+    private fun post(c: Context, id: Int, n: Notification) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         try { NotificationManagerCompat.from(c).notify(id, n) } catch (_: SecurityException) { /* izin dicabut tepat saat ini */ }
     }

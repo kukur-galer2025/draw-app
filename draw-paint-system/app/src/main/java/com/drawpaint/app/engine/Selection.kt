@@ -11,7 +11,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-enum class SelectShape(val label: String) { RECT(tr("Persegi")), ELLIPSE(tr("Elips")), LASSO(tr("Laso")), WAND(tr("Tongkat ajaib")), BRUSH(tr("Kuas")) }
+enum class SelectShape(val label: String) { RECT(tr("Kotak")), ELLIPSE(tr("Elips")), LASSO(tr("Laso")), WAND(tr("Tongkat ajaib")), BRUSH(tr("Sapuan")) }
+/** Tahap memilih teks dokumen: tarikan alat Pilih, ketukan, atau jari yang ditahan. */
+enum class TextDrag { START, MOVE, END, TAP, HOLD }
 enum class SelectMode(val label: String) { NEW(tr("Baru")), ADD(tr("Tambah")), SUBTRACT(tr("Kurangi")), INTERSECT(tr("Irisan")) }
 
 /** Hasil isi warna: mask terpotong ke [x, y, w, h]. */

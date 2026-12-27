@@ -1,22 +1,26 @@
 package com.drawpaint.app.data
 
+import com.drawpaint.app.I18n
 import com.drawpaint.app.tr
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.ZonedDateTime
+import java.time.LocalDate
+import java.time.LocalTime
 
 /**
- * Satu jadwal kuliah mingguan: [day] 1 = Senin … 7 = Minggu, [minute] = menit sejak tengah malam (08:30 = 510),
+ * Satu jadwal mingguan sebuah buku (kelas, rapat, latihan): [day] 1 = Senin … 7 = Minggu, [minute] = menit sejak tengah malam (08:30 = 510),
  * [remindBefore] = berapa menit sebelumnya pengingat muncul.
  */
 data class ClassSlot(val day: Int, val minute: Int, val remindBefore: Int = 10) {
-    val time get() = "%02d.%02d".format(minute / 60, minute % 60)
+    val time get() = "%02d%s%02d".format(minute / 60, I18n.hourMark, minute % 60)
 }
 
 object ClassSchedule {
-    val DAY_SHORT = listOf(tr("Sen"), tr("Sel"), tr("Rab"), tr("Kam"), tr("Jum"), tr("Sab"), tr("Min"))
-    val DAY_LONG = listOf(tr("Senin"), tr("Selasa"), tr("Rabu"), tr("Kamis"), tr("Jumat"), tr("Sabtu"), tr("Minggu"))
+    // Dihitung saat dipakai, supaya ikut berganti bila bahasanya diganti.
+    val DAY_SHORT get() = listOf(tr("Sen"), tr("Sel"), tr("Rab"), tr("Kam"), tr("Jum"), tr("Sab"), tr("Min"))
+    val DAY_LONG get() = listOf(tr("Senin"), tr("Selasa"), tr("Rabu"), tr("Kamis"), tr("Jumat"), tr("Sabtu"), tr("Minggu"))
     val REMIND_OPTIONS = listOf(0, 5, 10, 15, 30)
     const val MAX_SLOTS = 14
 
@@ -31,7 +35,7 @@ object ClassSchedule {
         ClassSlot(o.optInt("day"), o.optInt("minute"), o.optInt("remind", 10)).takeIf(::valid)
     }.distinct().sortedWith(compareBy({ it.day }, { it.minute })).take(MAX_SLOTS)
 
-    /** Waktu mulai kuliah [slot] berikutnya yang pengingatnya masih di depan [now]. */
+    /** Waktu mulai [slot] berikutnya yang pengingatnya masih di depan [now]. */
     fun nextStart(slot: ClassSlot, now: ZonedDateTime): ZonedDateTime {
         val today = now.toLocalDate()
         for (add in 0..7L) {
@@ -44,10 +48,10 @@ object ClassSchedule {
         return startOn(today.plusDays(7), slot, now)
     }
 
-    private fun startOn(date: java.time.LocalDate, slot: ClassSlot, now: ZonedDateTime): ZonedDateTime =
-        ZonedDateTime.of(date, java.time.LocalTime.of(slot.minute / 60, slot.minute % 60), now.zone)
+    private fun startOn(date: LocalDate, slot: ClassSlot, now: ZonedDateTime): ZonedDateTime =
+        ZonedDateTime.of(date, LocalTime.of(slot.minute / 60, slot.minute % 60), now.zone)
 
-    /** Pengingat terdekat dari semua [slots]: (slot, waktu mulai kuliah, waktu pengingat). */
+    /** Pengingat terdekat dari semua [slots]: (slot, waktu mulai, waktu pengingat). */
     fun next(slots: List<ClassSlot>, now: ZonedDateTime): Triple<ClassSlot, ZonedDateTime, ZonedDateTime>? =
         slots.filter(::valid).map { s -> val start = nextStart(s, now); Triple(s, start, start.minusMinutes(s.remindBefore.toLong())) }
             .minByOrNull { it.third.toInstant() }
@@ -55,12 +59,17 @@ object ClassSchedule {
     /**
      * Slot yang pengingatnya jatuh tempo sekitar [now] (alarm boleh telat sampai [lateMinutes] atau datang sedikit
      * lebih awal). Null = tidak ada (misal alarm sangat telat karena perangkat mati): jangan tampilkan notifikasi basi.
+     * Dari jadwal yang berdekatan dipilih yang terbaru, bukan yang tadi sudah diingatkan.
      */
-    fun due(slots: List<ClassSlot>, now: ZonedDateTime, lateMinutes: Long = 30): ClassSlot? =
-        next(slots, now.minusMinutes(lateMinutes))?.takeIf { !it.third.isAfter(now.plusMinutes(5)) }?.first
+    fun due(slots: List<ClassSlot>, now: ZonedDateTime, lateMinutes: Long = 30): ClassSlot? {
+        val near = slots.filter(::valid).map { s -> s to nextStart(s, now.minusMinutes(lateMinutes)).minusMinutes(s.remindBefore.toLong()) }
+            .filter { !it.second.isAfter(now.plusMinutes(5)) }
+        val past = near.filter { !it.second.isAfter(now) }
+        return (past.maxByOrNull { it.second.toInstant() } ?: near.minByOrNull { it.second.toInstant() })?.first
+    }
 
     /**
-     * Kuliah hari ini dari semua buku, urut jam: (id buku, slot). Kuliah yang mulai lebih dari [doneAfterMinutes]
+     * Jadwal hari ini dari semua buku, urut jam: (id buku, slot). Yang mulai lebih dari [doneAfterMinutes]
      * yang lalu dianggap selesai dan tidak ditampilkan.
      */
     fun agenda(books: List<Pair<String, List<ClassSlot>>>, now: ZonedDateTime, doneAfterMinutes: Int = 120): List<Pair<String, ClassSlot>> {
@@ -75,5 +84,5 @@ object ClassSchedule {
 
     /** Isi notifikasi, misal "Mulai 08.30 (10 menit lagi)". */
     fun message(slot: ClassSlot): String =
-        if (slot.remindBefore == 0) tr("Kuliah dimulai sekarang (%1\$s)", slot.time) else tr("Mulai %1\$s (%2\$s menit lagi)", slot.time, slot.remindBefore)
+        if (slot.remindBefore == 0) tr("Mulai sekarang (%1\$s)", slot.time) else tr("Mulai %1\$s (%2\$s menit lagi)", slot.time, slot.remindBefore)
 }

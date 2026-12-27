@@ -78,6 +78,19 @@ class FlashcardsTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun writtenCardsKeepTheirTextPageAndOrder() {
+        val made = Flashcards.write(listOf(Triple("p1", " Rumus luas? ", "L = πr²\n(lingkaran)"), Triple("p1", "Tanpa jawaban", " "), Triple("p2", "Kedua", "x".repeat(5_000))), now = 1_000L)
+        assertEquals(listOf("Rumus luas?", "Kedua"), made.map { it.front.text })
+        assertEquals(Flashcards.MAX_TEXT, made[1].back.text!!.length)
+        assertTrue(made.all { it.written && it.due == 1_000L }); assertTrue(made[0].created < made[1].created)
+        assertEquals(made, Flashcards.fromJson(Flashcards.toJson(made)))
+        assertEquals(listOf(made[0]), Flashcards.on(made, "p1"))
+        // Satu sisi boleh diketik dan sisi lainnya dilingkari; sisi tanpa isi tidak berguna.
+        val mixed = Flashcards.create(q, CardSide.written("p1", "Jawaban"), 5L)
+        assertEquals(listOf(mixed), Flashcards.fromJson(Flashcards.toJson(listOf(mixed)))); assertTrue(mixed.written)
+        assertEquals(emptyList<Any>(), Flashcards.fromJson("""[{"id":"x","front":{"page":"p","text":" "},"back":{"page":"p","text":"b"}}]"""))
+    }
+
     @Test fun intervalLabels() {
         assertEquals("<10 mnt", Flashcards.intervalLabel(0))
         assertEquals("3 hr", Flashcards.intervalLabel(3))

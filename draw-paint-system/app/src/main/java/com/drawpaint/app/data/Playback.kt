@@ -1,6 +1,8 @@
 package com.drawpaint.app.data
 
 import java.util.Locale
+import com.drawpaint.app.I18n
+import java.text.DecimalFormatSymbols
 
 /** Aturan pemutar rekaman: pilihan kecepatan dan lompat maju/mundur. */
 object Playback {
@@ -14,9 +16,9 @@ object Playback {
     fun skip(positionMs: Long, deltaMs: Long, durationMs: Long): Long = (positionMs + deltaMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
 
     /** "1×", "1.25×" (koma desimal mengikuti bahasa). */
-    fun label(speed: Float, locale: Locale = com.drawpaint.app.I18n.locale): String {
+    fun label(speed: Float, locale: Locale = I18n.locale): String {
         val s = String.format(locale, "%.2f", speed)
-        val sep = java.text.DecimalFormatSymbols.getInstance(locale).decimalSeparator
+        val sep = DecimalFormatSymbols.getInstance(locale).decimalSeparator
         return s.trimEnd('0').trimEnd(sep) + "×"
     }
 

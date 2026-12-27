@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.io.IOException
 
 /** Data buku yang menempel di halaman: selotip, kartu hafalan, judul daftar isi, dan tautan antarhalaman. */
 data class PageExtras(
@@ -11,10 +12,11 @@ data class PageExtras(
     val cards: List<Flashcard> = emptyList(),
     val outline: List<OutlineEntry> = emptyList(),
     val links: List<PageLink> = emptyList(),
+    val bookmarks: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject().put("tapes", JSONArray(Tapes.toJson(tapes))).put("cards", JSONArray(Flashcards.toJson(cards)))
         .put("outline", JSONArray().apply { outline.forEach { put(JSONObject().put("page", it.pageId).put("title", it.title).put("level", it.level)) } })
-        .put("links", JSONArray().apply { links.forEach { put(linkJson(it, it.pageId, it.target)) } })
+        .put("links", JSONArray().apply { links.forEach { put(linkJson(it, it.pageId, it.target)) } }).put("bookmarks", JSONArray(bookmarks))
 
     /** Salinan dengan id halaman baru dari [map] (yang tidak ada di sana tetap) dan id sendiri yang baru. */
     fun remapped(map: Map<String, String>): PageExtras {
@@ -25,6 +27,7 @@ data class PageExtras(
             cards.map { it.copy(id = id(), front = it.front.copy(pageId = p(it.front.pageId)), back = it.back.copy(pageId = p(it.back.pageId))) },
             outline.map { it.copy(pageId = p(it.pageId)) },
             links.map { it.copy(id = id(), pageId = p(it.pageId), target = p(it.target)) },
+            bookmarks.map(::p),
         )
     }
 
@@ -36,6 +39,7 @@ data class PageExtras(
                 (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { OutlineEntry(it.optString("page"), it.optString("title"), it.optInt("level")) }
             },
             (o.optJSONArray("links") ?: JSONArray()).let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { linkFromJson(it) } } },
+            (o.optJSONArray("bookmarks") ?: JSONArray()).let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } },
         )
 
         /**
@@ -49,6 +53,7 @@ data class PageExtras(
                 Flashcards.load(notebooks.cardsFile(nb.id)).filter { pair(it.front.pageId, it.back.pageId) },
                 nb.outline.filter { it.pageId in ids },
                 nb.links.filter { pair(it.pageId, it.target) },
+                nb.bookmarks.filter { it in ids },
             )
         }
     }
@@ -70,12 +75,12 @@ object PageTransfer {
         }
         val extras = PageExtras.of(notebooks, from, ordered.toSet(), closed = true).remapped(map)
         attach(notebooks, to.id, extras)
-        val changed = extras.outline.isNotEmpty() || extras.links.isNotEmpty()
-        return to.copy(
+        val changed = extras.outline.isNotEmpty() || extras.links.isNotEmpty() || extras.bookmarks.isNotEmpty()
+        return notebooks.commit(to, to.copy(
             pages = to.pages + map.values, outline = to.outline + extras.outline,
-            links = (to.links + extras.links).take(PageLinks.MAX_PER_BOOK),
+            links = (to.links + extras.links).take(PageLinks.MAX_PER_BOOK), bookmarks = to.bookmarks + extras.bookmarks,
             outlineUpdatedAt = if (changed) maxOf(System.currentTimeMillis(), to.outlineUpdatedAt + 1) else to.outlineUpdatedAt,
-        ).also(notebooks::save)
+        ))
     }
 
     /** Pindahkan [ids]; minimal satu halaman harus tetap di [from]. Mengembalikan (buku asal, buku tujuan). */
@@ -83,7 +88,7 @@ object PageTransfer {
         val gone = from.pages.filter { it in ids.toSet() }
         require(gone.size < from.pages.size) { "Minimal satu halaman harus tetap di buku asal" }
         val target = copy(store, notebooks, from, gone, to)
-        val left = from.copy(pages = from.pages.filter { it !in gone }).also(notebooks::save)
+        val left = notebooks.commit(from, from.copy(pages = from.pages.filter { it !in gone }))
         gone.forEach { store.delete(it) }
         return left to target
     }
@@ -102,6 +107,6 @@ object PageTransfer {
 internal fun moveDir(from: File, to: File) {
     to.parentFile?.mkdirs()
     if (from.renameTo(to)) return
-    if (!from.copyRecursively(to, overwrite = true)) throw java.io.IOException("Gagal memindahkan ${from.name}")
+    if (!from.copyRecursively(to, overwrite = true)) throw IOException("Gagal memindahkan ${from.name}")
     from.deleteRecursively()
 }

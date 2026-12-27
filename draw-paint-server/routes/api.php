@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\ActivityController;
+use App\Http\Controllers\Api\AiController;
 use App\Http\Controllers\Api\AlertController;
 use App\Http\Controllers\Api\AssetController;
 use App\Http\Controllers\Api\AuthController;
@@ -63,6 +64,11 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('{conversion}', [ConversionController::class, 'show'])->name('show');
             Route::get('{conversion}/pdf', [ConversionController::class, 'pdf'])->name('pdf');
             Route::delete('{conversion}', [ConversionController::class, 'destroy'])->name('destroy');
+        });
+
+        Route::middleware('throttle:ai')->prefix('ai')->name('ai.')->group(function () {
+            Route::post('summary', [AiController::class, 'summary'])->name('summary');
+            Route::post('cards', [AiController::class, 'cards'])->name('cards');
         });
 
         Route::get('notebooks', [NotebookController::class, 'index'])->name('notebooks.index');

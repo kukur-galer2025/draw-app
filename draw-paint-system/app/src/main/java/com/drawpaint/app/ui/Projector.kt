@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.os.Bundle
@@ -51,11 +53,48 @@ class FitRect(val left: Float, val top: Float, val width: Float, val height: Flo
 /** Kekuatan jejak laser (0..1) untuk titik yang dibuat pada [at]. */
 fun laserAlpha(now: Long, at: Long): Float = (1f - (now - at).toFloat() / LASER_FADE_MS).coerceIn(0f, 1f)
 
+/** Titik dan jejak laser. Dipakai bersama oleh kanvas, mode presentasi, dan proyektor supaya rupanya sama. */
+class LaserTrail {
+    // SRC di lapisan sendiri: potongan baru menggantikan ujung potongan sebelumnya, jadi sambungannya tidak terlihat dobel.
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+    }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val box = RectF()
+
+    /** [width] = tebal jejak (px); [place] mengubah titik laser menjadi posisi di [canvas]. */
+    fun draw(canvas: Canvas, points: List<LaserPoint>, now: Long, color: Int, width: Float, place: (LaserPoint) -> FloatArray) {
+        val head = points.lastOrNull() ?: return
+        val at = points.map(place)
+        box.set(at[0][0], at[0][1], at[0][0], at[0][1])
+        at.forEach { box.union(it[0], it[1]) }
+        box.inset(-width, -width)
+        val layer = canvas.saveLayer(box, null)
+        for (i in 1 until points.size) {
+            if (points[i].at - points[i - 1].at > LASER_GAP_MS) continue // pen diangkat: jangan sambung garis
+            val a = laserAlpha(now, points[i].at)
+            if (a <= 0f) continue
+            line.color = withAlpha(color, a * 0.7f)
+            line.strokeWidth = width * (0.35f + 0.65f * a)
+            canvas.drawLine(at[i - 1][0], at[i - 1][1], at[i][0], at[i][1], line)
+        }
+        canvas.restoreToCount(layer)
+        // Titiknya tetap jelas selama pen menunjuk, lalu cepat menghilang.
+        val a = (laserAlpha(now, head.at) * 2.5f).coerceAtMost(1f)
+        val (x, y) = at.last()
+        dot.color = withAlpha(color, 0.25f * a); canvas.drawCircle(x, y, width * 2.6f, dot)
+        dot.color = withAlpha(color, a); canvas.drawCircle(x, y, width * 1.15f, dot)
+        dot.color = withAlpha(0xFFFFFFFF.toInt(), 0.9f * a); canvas.drawCircle(x, y, width * 0.42f, dot)
+    }
+
+    private fun withAlpha(color: Int, a: Float) = (color and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
+}
+
 /** Layar proyektor/HDMI: halaman penuh di atas latar hitam dan jejak laser dari tablet. */
 class ProjectorView(context: Context) : View(context) {
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val trail = LaserTrail()
+    private val cover = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dst = RectF()
     private var laser: List<LaserPoint> = emptyList()
     private var now = 0L
@@ -85,30 +124,11 @@ class ProjectorView(context: Context) : View(context) {
         canvas.drawBitmap(bmp, null, dst, bmpPaint)
         for (c in covers) {
             val a = fit.fromPage(c.l, c.t); val b = fit.fromPage(c.r, c.b)
-            dot.color = c.color or 0xFF000000.toInt()
-            canvas.drawRect(a[0], a[1], b[0], b[1], dot)
+            cover.color = c.color or 0xFF000000.toInt()
+            canvas.drawRect(a[0], a[1], b[0], b[1], cover)
         }
-        val pts = laser
-        if (pts.isEmpty()) return
-        val unit = min(width, height) / 400f
-        line.strokeWidth = 4f * unit
-        for (i in 1 until pts.size) {
-            val a = pts[i - 1]; val b = pts[i]
-            if (b.at - a.at > LASER_GAP_MS) continue
-            line.color = withAlpha(laserColor, laserAlpha(now, b.at) * 0.6f)
-            val p = fit.fromPage(a.x, a.y); val q = fit.fromPage(b.x, b.y)
-            canvas.drawLine(p[0], p[1], q[0], q[1], line)
-        }
-        val head = pts.last()
-        if (now - head.at < LASER_FADE_MS) {
-            val c = fit.fromPage(head.x, head.y)
-            dot.color = withAlpha(laserColor, 0.25f); canvas.drawCircle(c[0], c[1], 12f * unit, dot)
-            dot.color = laserColor; canvas.drawCircle(c[0], c[1], 5f * unit, dot)
-            dot.color = withAlpha(0xFFFFFFFF.toInt(), 0.85f); canvas.drawCircle(c[0], c[1], 1.8f * unit, dot)
-        }
+        trail.draw(canvas, laser, now, laserColor, min(width, height) / 90f) { fit.fromPage(it.x, it.y) }
     }
-
-    private fun withAlpha(color: Int, a: Float) = (color and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
 }
 
 /** Jendela di layar kedua (HDMI, USB-C, atau layar nirkabel) yang menampilkan [view]. */

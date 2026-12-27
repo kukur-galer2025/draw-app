@@ -49,6 +49,12 @@ class ScheduleAndStickerTest {
         assertNull(ClassSchedule.due(listOf(slot), wed(8, 0)))           // belum waktunya
     }
 
+    @Test fun dueNamesTheNewestOfTwoCloseSlots() {
+        val first = ClassSlot(3, 10 * 60, 0); val second = ClassSlot(3, 10 * 60 + 5, 0)
+        assertEquals(first, ClassSchedule.due(listOf(first, second), wed(10, 1)))
+        assertEquals(second, ClassSchedule.due(listOf(first, second), wed(10, 7)))
+    }
+
     @Test fun daylightSavingDayKeepsWallClockTime() {
         val berlin = ZoneId.of("Europe/Berlin")
         // Minggu 28 Mar 2027 jam 02.00 maju ke 03.00.
@@ -80,7 +86,7 @@ class ScheduleAndStickerTest {
     @Test fun summaryAndMessageReadNaturally() {
         assertEquals("Sen 08.30, Rab 10.00", ClassSchedule.summary(listOf(ClassSlot(1, 510), ClassSlot(3, 600))))
         assertEquals("Mulai 08.30 (10 menit lagi)", ClassSchedule.message(ClassSlot(1, 510, 10)))
-        assertEquals("Kuliah dimulai sekarang (08.30)", ClassSchedule.message(ClassSlot(1, 510, 0)))
+        assertEquals("Mulai sekarang (08.30)", ClassSchedule.message(ClassSlot(1, 510, 0)))
     }
 
     @Test fun stickersHaveUniqueIdsKnownCategoriesAndStayInsideTheirBox() {

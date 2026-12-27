@@ -1,6 +1,7 @@
 package com.drawpaint.app.data
 
 import org.json.JSONObject
+import java.util.Locale
 
 enum class FocusPhase { FOCUS, BREAK }
 
@@ -61,5 +62,5 @@ object Focus {
         Step(null, if (s.phase == FocusPhase.FOCUS) ((s.focusMs - s.left(now)) / MINUTE).toInt() else 0)
 
     /** "24:05"; dibulatkan ke atas supaya sesi dimulai dari angka penuh dan 00:00 berarti selesai. */
-    fun clock(ms: Long): String { val s = (ms + 999) / 1000; return "%d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60) }
+    fun clock(ms: Long): String { val s = (ms + 999) / 1000; return "%d:%02d".format(Locale.ROOT, s / 60, s % 60) }
 }
