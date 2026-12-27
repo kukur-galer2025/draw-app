@@ -1,14 +1,18 @@
 {
-  "version_code": 9,
-  "version_name": "0.10.0",
-  "size": 17927039,
-  "sha256": "8bf5754aa52ae230794249c58897b32aaa68da3799a59687ca6977b70a22f689",
+  "version_code": 10,
+  "version_name": "0.11.0",
+  "size": 21385891,
+  "sha256": "09197a3cc91f8367fd9a18e2c7273f458401685a077542298f163a959a6e52c0",
   "notes": [
-    "Salin dan tempel tulisan antarhalaman dan antarbuku",
-    "Impor audio dari WhatsApp atau HP lain",
-    "Impor PowerPoint dan Word",
-    "Timer fokus yang masuk statistik belajar",
-    "Perbaikan: tulisan terakhir bisa hilang saat cepat pindah halaman",
-    "Perbaikan: tampilan melompat saat mulai merekam"
+    "Nama baru: Prima-Notes. Semua buku, sketsa, dan akun lama tetap ada",
+    "Rak dan layar menulis dirombak, dengan mode terang dan gelap",
+    "Halaman bergulir menerus, bisa ditulisi di halaman mana pun yang terlihat",
+    "Pena baru, mode masukan pena dan jari, dan gestur lingkari atau coret",
+    "Foto, teks, dan bentuk bisa diubah lagi setelah ditempel",
+    "PDF: pilih, salin, stabilo teks, dan ekspor yang tetap tajam",
+    "Ringkasan dan kartu hafalan dengan AI, dan kartu yang bisa diketik sendiri",
+    "Riwayat versi untuk setiap halaman",
+    "Buku bersama: perubahan offline tetap terkirim dan tidak dobel",
+    "Perbarui semua perangkat yang memakai buku bersama"
   ]
 }
