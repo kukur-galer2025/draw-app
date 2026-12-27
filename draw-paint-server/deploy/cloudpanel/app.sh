@@ -11,6 +11,11 @@ if [ -f "$APP_DIR/.env" ]; then
   cp "$APP_DIR/.env" .env
   # Nama pengirim email mengikuti nama aplikasi yang baru. APP_NAME sengaja tetap: ikut membentuk kunci cache dan antrean.
   sed -i 's/^MAIL_FROM_NAME="Draw Paint"$/MAIL_FROM_NAME="Prima-Notes"/' .env
+  # Server yang dipasang sebelum ada masuk dengan Google: Client ID-nya masih kosong.
+  if ! grep -q '^GOOGLE_CLIENT_ID=.' .env; then
+    sed -i '/^GOOGLE_CLIENT_ID=$/d' .env
+    printf '\n%s\n' "$(grep '^GOOGLE_CLIENT_ID=' deploy/cloudpanel/env.example)" >> .env
+  fi
 else
   cp deploy/cloudpanel/env.example .env
   pass="$(cat "$DB_PASS_FILE")" awk '/^DB_PASSWORD=/{print "DB_PASSWORD=\047" ENVIRON["pass"] "\047"; next} {print}' .env > .env.tmp

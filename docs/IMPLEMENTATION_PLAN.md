@@ -18,7 +18,9 @@
 | 14 | Rilis 0.11.0: GitHub dan APK | Implemented |
 | 15 | Memperbarui server ke 0.11.0 | Verified |
 | 16 | Tulisan jadi pengingat, daftar tanda tanya, sejak terakhir kubuka, halaman bercerita | Verified |
-| 17 | Rilis 0.12.0 dan memperbarui server | In Progress |
+| 17 | Rilis 0.12.0 dan memperbarui server | Verified |
+| 18 | Masuk dengan Google di aplikasi, web, dan server | Implemented |
+| 19 | Rilis 0.13.0 dan memperbarui server | Pending |
 
 ## Keputusan teknis
 

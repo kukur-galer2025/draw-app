@@ -90,6 +90,21 @@ class Cloud(val account: AccountStore) {
     suspend fun register(name: String, email: String, password: String) = authenticate("/api/v1/auth/register",
         JSONObject().put("name", name).put("email", email).put("password", password))
 
+    /** Client ID Google milik [server], atau null kalau server itu tidak memakai masuk dengan Google. */
+    suspend fun googleClient(server: String = account.server): String? {
+        val id = api.get(server.trimEnd('/') + "/api/v1/config").optJSONObject("google")?.text("client_id")?.ifEmpty { null }
+        lastGoogle = server to id
+        return id
+    }
+
+    @Volatile private var lastGoogle: Pair<String, String?>? = null
+    /** Jawaban [googleClient] yang terakhir, supaya tombolnya langsung ada saat lembar akun dibuka lagi. */
+    fun knownGoogleClient(server: String): String? = lastGoogle?.takeIf { it.first == server }?.second
+
+    /** Masuk dengan token dari Google. [password] hanya untuk menghubungkan akun lama dengan email yang sama ([PASSWORD_NEEDED]). */
+    suspend fun loginGoogle(idToken: String, password: String? = null) = authenticate("/api/v1/auth/google",
+        JSONObject().put("id_token", idToken).apply { if (password != null) put("password", password) })
+
     suspend fun forgotPassword(email: String) { api.post("/api/v1/auth/forgot-password", JSONObject().put("email", email)) }
 
     /** Ganti kata sandi; perangkat lain otomatis keluar, perangkat ini tetap masuk. */
@@ -105,9 +120,10 @@ class Cloud(val account: AccountStore) {
     /**
      * Hapus akun di server (buku milik sendiri ikut terhapus di semua perangkat anggota), lalu
      * lepaskan semua buku di perangkat ini dari cloud. Salinan lokal tetap ada sebagai buku biasa.
+     * Dikonfirmasi dengan kata sandi, atau dengan token Google baru ([idToken]) untuk akun tanpa kata sandi.
      */
-    suspend fun deleteAccount(password: String, unlinkLocal: suspend () -> Unit = {}) {
-        api.delete("/api/v1/me", JSONObject().put("password", password))
+    suspend fun deleteAccount(password: String? = null, idToken: String? = null, unlinkLocal: suspend () -> Unit = {}) {
+        api.delete("/api/v1/me", if (idToken != null) JSONObject().put("id_token", idToken) else JSONObject().put("password", password))
         unlinkLocal()
         account.signOut()
     }
@@ -198,6 +214,9 @@ class Cloud(val account: AccountStore) {
         if (o.isNull("max_uses")) null else o.optInt("max_uses"), o.text("expires_at").ifEmpty { null })
 
     companion object {
+        /** Kode jawaban server: email Google-nya sudah punya akun, jadi kata sandinya diminta sekali. */
+        const val PASSWORD_NEEDED = "password_needed"
+
         /** Lepaskan semua buku di perangkat dari cloud: buku tetap ada, tapi tidak lagi disinkron. */
         fun unlinkAll(store: ArtworkStore) {
             val all = store.root.listFiles().orEmpty().map { it.name }

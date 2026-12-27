@@ -638,6 +638,8 @@ private fun PrivacyPage(host: SettingsHost) {
         RowDivider()
         InfoLine("text", tr("Huruf"), tr("Huruf yang kamu pilih diunduh sekali dari Google Fonts. Tulisanmu tidak ikut dikirim."))
         RowDivider()
+        InfoLine("person", tr("Masuk dengan Google"), tr("Hanya kalau kamu memilihnya. Google memberi server kami nama, email, dan alamat foto profilmu, bukan kata sandimu."))
+        RowDivider()
         InfoLine("stylus", tr("Uji pena"), tr("Angkanya hanya ada di layar dan hilang saat halamannya ditutup."))
         RowDivider()
         LinkRow(tr("Kebijakan privasi"), { openPrivacy(context, host.cloud) }, icon = "shield")

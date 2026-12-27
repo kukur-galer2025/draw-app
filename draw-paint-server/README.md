@@ -6,7 +6,7 @@ Backend kolaborasi buku catatan untuk aplikasi Prima-Notes (Android). Dibangun d
 
 | Fitur | Keterangan |
 |---|---|
-| Akun | Daftar, masuk, masuk dengan Google (ID token), keluar, lupa/ganti kata sandi, daftar perangkat yang login dan cabut sesi, hapus akun |
+| Akun | Daftar, masuk, masuk dengan Google (ID token), hubungkan akun lama ke Google, keluar, lupa/ganti kata sandi, daftar perangkat yang login dan cabut sesi, hapus akun |
 | Buku catatan | Buat (idempoten lewat `client_ref`), daftar milik sendiri + dibagikan (cari, filter, cursor pagination), ubah dengan `version` (anti-tabrakan), sampah + pulihkan, serah kepemilikan, keluar dari buku |
 | Anggota | Peran `owner` / `editor` / `viewer`, ubah peran, keluarkan anggota, batas anggota per buku |
 | Undangan | Link `https://draw.amania.id/i/{token}` dengan peran, masa berlaku, batas pemakaian, cabut. Hanya hash token yang disimpan. Halaman web membuka aplikasi lewat `drawpaint://invite/{token}` |
@@ -54,10 +54,11 @@ DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/
 |---|---|---|
 | GET | `/config` | Info server untuk aplikasi: alamat websocket, key, batas, jenis op, `app` = versi aplikasi yang tersedia di `/unduh` (atau null), dan `convert` = `{extensions, max_mb}` impor PowerPoint/Word (atau null) (publik) |
 | GET | `/health` | Status database, cache, realtime |
-| POST | `/auth/register`, `/auth/login`, `/auth/google` | Dapat `token` (+ `device_name`) |
+| POST | `/auth/register`, `/auth/login` | Dapat `token` (+ `device_name`) |
+| POST | `/auth/google` | `{id_token, device_name}` dari Google → `token`. Kalau email itu sudah punya akun dengan kata sandi yang emailnya belum terbukti: 409 `{code: "password_needed", email}`; kirim ulang dengan `password` untuk menghubungkannya. Client ID untuk meminta token ada di `/config` → `google.client_id` (null = tidak aktif) |
 | POST | `/auth/forgot-password`, `/auth/reset-password` | Reset password lewat email |
 | POST | `/auth/logout` | Cabut token perangkat ini |
-| GET/PATCH/DELETE | `/me` | Profil, ubah nama/warna, hapus akun. `open_tabs` (maks 8 id buku) + `open_tabs_updated_at` (ms) = tab buku terbuka, disinkron antar perangkat pengguna; perubahan yang lebih lama diabaikan. Hanya terlihat oleh pengguna itu sendiri |
+| GET/PATCH/DELETE | `/me` | Profil (`has_password` = false untuk akun dari Google yang belum punya kata sandi), ubah nama/warna, hapus akun dengan `password`, atau `id_token` baru dari Google. `open_tabs` (maks 8 id buku) + `open_tabs_updated_at` (ms) = tab buku terbuka, disinkron antar perangkat pengguna; perubahan yang lebih lama diabaikan. Hanya terlihat oleh pengguna itu sendiri |
 | PUT | `/me/password` | Ganti password (perangkat lain ikut keluar) |
 | GET/PUT | `/me/study-days` | Statistik belajar `{device, days:{"2026-12-25":[diulang, diingat, menit fokus]}}` (angka ketiga boleh tidak ada), disimpan per perangkat (maks. 20 perangkat, 400 hari) dan dijumlahkan aplikasi |
 | POST | `/conversions` | PowerPoint/Word → PDF: `{extension, size}` (pptx, ppt, docx, doc, odp, odt; maks. 100 MB, 3 sekaligus) |
@@ -149,7 +150,8 @@ Untuk VPS yang juga dipakai situs lain. Skripnya tidak mengubah Nginx, firewall,
    ```bash
    bash ~/draw-app/draw-paint-server/deploy/cloudpanel/ai.sh
    ```
-10. Isi `PRIVACY_CONTACT` di `.env`, lalu `php8.4 artisan config:cache`.
+10. Masuk dengan Google (opsional). Di [Google Cloud Console](https://console.cloud.google.com/auth/clients) buat dua Client ID: jenis **Web** dengan origin `https://draw.amania.id`, dan jenis **Android** dengan paket `com.drawpaint.app` serta SHA-1 kunci penanda tangan APK. Client ID Web diisi ke `GOOGLE_CLIENT_ID`; client secret tidak dipakai. Untuk draw.amania.id nilainya sudah diisi `pasang.sh`. Di **Audience**, tekan **Publish app** supaya semua orang bisa masuk.
+11. Isi `PRIVACY_CONTACT` di `.env`, lalu `php8.4 artisan config:cache`.
 
 Memperbarui: push ke GitHub, lalu jalankan `pasang.sh` lagi. Skrip yang sama mengambil APK dari branch `release` (kalau ada) untuk halaman `/unduh`. Kalau gagal di tengah jalan, versi lama dipasang kembali. Cadangan harian ada di `~/drawpaint-backups` (7 hari).
 

@@ -30,7 +30,8 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 
 /** Pengguna yang sedang masuk ke server kolaborasi. */
-data class CloudUser(val id: Long, val name: String, val email: String, val color: String)
+/** [hasPassword] = false: dibuat lewat Google dan belum punya kata sandi sendiri. */
+data class CloudUser(val id: Long, val name: String, val email: String, val color: String, val hasPassword: Boolean = true)
 
 class ApiException(val status: Int, message: String, val code: String? = null, val body: JSONObject? = null) : IOException(message) {
     /** Sudah tidak ada, atau bukan (lagi) untuk akun ini. */
@@ -80,7 +81,7 @@ class CloudAccount private constructor(context: Context) : AccountStore {
 
     override fun signIn(token: String, user: CloudUser) {
         prefs.edit().putString("token", token).putLong("uid", user.id).putString("name", user.name)
-            .putString("email", user.email).putString("color", user.color).apply()
+            .putString("email", user.email).putString("color", user.color).putBoolean("has_password", user.hasPassword).apply()
         _user.value = user
     }
 
@@ -90,14 +91,14 @@ class CloudAccount private constructor(context: Context) : AccountStore {
     }
 
     override fun signOut() {
-        prefs.edit().remove("token").remove("uid").remove("name").remove("email").remove("color").apply()
+        prefs.edit().remove("token").remove("uid").remove("name").remove("email").remove("color").remove("has_password").apply()
         _user.value = null
     }
 
     private fun readUser(): CloudUser? {
         if (prefs.getString("token", null) == null) return null
         return CloudUser(prefs.getLong("uid", 0), prefs.getString("name", "") ?: "", prefs.getString("email", "") ?: "",
-            prefs.getString("color", "#3949AB") ?: "#3949AB")
+            prefs.getString("color", "#3949AB") ?: "#3949AB", prefs.getBoolean("has_password", true))
     }
 
     companion object {
@@ -266,6 +267,6 @@ class CloudApi(val account: AccountStore) {
         /** Server mencoba dua model bergantian, masing-masing paling lama 40 detik. */
         private val patient: OkHttpClient by lazy { http.newBuilder().readTimeout(100, TimeUnit.SECONDS).build() }
 
-        fun userFrom(o: JSONObject) = CloudUser(o.getLong("id"), o.text("name"), o.text("email"), o.text("color", "#3949AB"))
+        fun userFrom(o: JSONObject) = CloudUser(o.getLong("id"), o.text("name"), o.text("email"), o.text("color", "#3949AB"), o.optBoolean("has_password", true))
     }
 }

@@ -1,5 +1,18 @@
 # Catatan perubahan
 
+## 0.13.0 (27 Desember 2026)
+
+### Masuk dengan Google
+- Tombol **Lanjutkan dengan Google** ada di lembar akun aplikasi dan di halaman masuk web. Masuk dengan email dan kata sandi tetap bisa.
+- Email yang sama tetap satu akun. Kalau akunnya sudah punya kata sandi, kata sandi itu bisa diminta sekali saat pertama kali dihubungkan, supaya orang yang mendaftar lebih dulu dengan email orang lain tidak ikut mendapat akses.
+- Akun yang dibuat lewat Google belum punya kata sandi. Kata sandi bisa dibuat lewat link ke email, dan akunnya bisa dihapus dengan memilih akun Google sekali lagi.
+- Yang diterima server dari Google hanya nama, email, alamat foto profil, dan nomor akun.
+- Server lama atau server sendiri tanpa Client ID Google tidak menampilkan tombolnya.
+
+### Web
+- "Lupa kata sandi?" sekarang ada di halaman masuk.
+- Masuk dari alamat yang sama dengan halaman tujuan tidak lagi berhenti di halaman masuk.
+
 ## 0.12.0 (27 Desember 2026)
 
 ### Tulisan jadi pengingat

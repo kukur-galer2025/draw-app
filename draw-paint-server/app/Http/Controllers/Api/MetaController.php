@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Collab\AppRelease;
+use App\Collab\GoogleAccount;
 use App\Collab\NoteAi;
 use App\Collab\OfficeConverter;
 use App\Http\Controllers\Controller;
@@ -50,7 +51,8 @@ class MetaController extends Controller
             'ai' => NoteAi::offer(),
             // Pages shared as a story that plays in a browser.
             'stories' => ['max_pages' => config('collab.stories.max_pages'), 'max_mb' => config('collab.stories.max_mb')],
-            'google_login' => (bool) config('collab.google.client_ids'),
+            // Sign in with Google, or null when it is off. The client ID is public: the app and the website send it to Google.
+            'google' => ($clientId = GoogleAccount::clientId()) ? ['client_id' => $clientId] : null,
             'server_time' => now()->toIso8601String(),
         ]);
     }

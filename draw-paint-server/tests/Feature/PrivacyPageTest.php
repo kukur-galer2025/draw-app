@@ -17,6 +17,7 @@ class PrivacyPageTest extends TestCase
             ->assertSee('30 hari')
             ->assertSee('id="cerita"', false)
             ->assertSee('paling lama '.config('collab.stories.max_days').' hari')
+            ->assertSee('Masuk dengan Google (opsional)')
             ->assertSee('Google Gemini')
             ->assertSee('OpenRouter')
             ->assertSee('18 tahun ke atas')

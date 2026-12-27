@@ -66,6 +66,15 @@
   .reveal { position:absolute; right:5px; bottom:5px; min-height:36px; padding:0 12px; border:0; border-radius:10px; background:none; color:var(--accent); font-size:14px; font-weight:600; cursor:pointer; }
   .reveal:hover { background:var(--mark); }
   .gate .btn.primary { width:100%; margin-top:24px; min-height:48px; }
+  .gate .under { display:flex; justify-content:center; gap:6px; margin-top:12px; }
+  .gate .under .btn { color:var(--accent); }
+  .google { margin-top:24px; }
+  .google.away { display:none; }
+  /* Tombolnya bingkai dari Google; color-scheme terang mencegah latar putih di sekitarnya pada mode gelap. */
+  .google-spot { display:grid; justify-content:center; min-height:44px; color-scheme:light; }
+  .google .or { display:flex; align-items:center; gap:14px; margin:20px 0 0; color:var(--muted); font-size:14px; }
+  .google .or::before, .google .or::after { content:""; flex:1; height:1px; background:var(--line); }
+  .google + form .switch { margin-top:20px; }
 
   .center { flex:1; display:grid; place-items:center; padding:24px; text-align:center; }
   .center h1 { font-size:25px; margin:0 0 8px; }
@@ -106,6 +115,7 @@
   .account section { padding:22px 24px 24px; margin-bottom:16px; border:1px solid var(--line); border-radius:20px; background:var(--card); }
   .account h2 { margin:0; font-size:17px; }
   .account section > .btn { margin-top:14px; }
+  .account form > p.muted { margin:8px 0 0; }
   .account form .btn[type=submit] { margin-top:20px; }
   .result { margin:0; }
   .result:not(:empty) { margin-top:14px; }

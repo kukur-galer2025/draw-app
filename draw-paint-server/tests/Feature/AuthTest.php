@@ -5,8 +5,11 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Models\User;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
@@ -159,32 +162,112 @@ class AuthTest extends TestCase
         $this->postJson('/api/v1/auth/login', ['email' => 'lupa@example.com', 'password' => 'baru12345', 'device_name' => 'HP'])->assertOk();
     }
 
-    public function test_google_login_creates_then_reuses_account(): void
+    /** Google answers every token check with these claims. */
+    private function googleSays(array $claims = []): void
     {
-        config(['collab.google.client_ids' => ['app-client.apps.googleusercontent.com']]);
-        Http::fake(['oauth2.googleapis.com/*' => Http::response([
-            'aud' => 'app-client.apps.googleusercontent.com', 'iss' => 'https://accounts.google.com',
+        config(['collab.google.client_ids' => ['web-client.apps.googleusercontent.com']]);
+        Http::swap(new Factory);
+        Http::preventStrayRequests();
+        Http::fake(['oauth2.googleapis.com/*' => Http::response($claims + [
+            'aud' => 'web-client.apps.googleusercontent.com', 'iss' => 'https://accounts.google.com',
             'sub' => 'g-123', 'email' => 'Siswa@Gmail.com', 'email_verified' => 'true', 'name' => 'Siswa',
             'exp' => (string) (time() + 3600), 'picture' => 'https://example.com/a.png',
         ])]);
-
-        $first = $this->postJson('/api/v1/auth/google', ['id_token' => 'tok', 'device_name' => 'HP'])->assertOk();
-        $second = $this->postJson('/api/v1/auth/google', ['id_token' => 'tok', 'device_name' => 'Tablet'])->assertOk();
-        $this->assertSame($first->json('user.id'), $second->json('user.id'));
-        $this->assertSame(1, User::where('email', 'siswa@gmail.com')->count());
     }
 
-    public function test_google_login_rejects_wrong_audience_and_when_disabled(): void
+    private function google(array $extra = []): TestResponse
     {
-        $this->postJson('/api/v1/auth/google', ['id_token' => 'tok', 'device_name' => 'HP'])->assertStatus(503);
+        return $this->postJson('/api/v1/auth/google', $extra + ['id_token' => 'tok', 'device_name' => 'HP']);
+    }
 
-        config(['collab.google.client_ids' => ['app-client']]);
-        Http::fake(['oauth2.googleapis.com/*' => Http::response([
-            'aud' => 'aplikasi-lain', 'iss' => 'accounts.google.com', 'sub' => 'g-1', 'email' => 'x@gmail.com',
-            'email_verified' => true, 'exp' => time() + 3600,
-        ])]);
-        $this->postJson('/api/v1/auth/google', ['id_token' => 'tok', 'device_name' => 'HP'])
-            ->assertUnprocessable()->assertJsonValidationErrors('id_token');
+    public function test_google_creates_an_account_without_a_password_and_reuses_it(): void
+    {
+        $this->googleSays();
+        $first = $this->google()->assertOk()
+            ->assertJsonPath('user.email', 'siswa@gmail.com')->assertJsonPath('user.name', 'Siswa')
+            ->assertJsonPath('user.has_google', true)->assertJsonPath('user.has_password', false);
+        // The address may change at Google; the account stays the same.
+        $this->googleSays(['email' => 'baru@gmail.com']);
+        $this->assertSame($first->json('user.id'), $this->google()->assertOk()->json('user.id'));
+        $this->assertSame(1, User::count());
+
+        $this->postJson('/api/v1/auth/login', ['email' => 'siswa@gmail.com', 'password' => 'apa pun 123', 'device_name' => 'HP'])
+            ->assertUnprocessable()->assertJsonValidationErrors('email');
+    }
+
+    public function test_google_asks_for_the_password_once_before_opening_an_account_nobody_verified(): void
+    {
+        $user = $this->user(['email' => 'siswa@gmail.com', 'password' => 'benar1234', 'email_verified_at' => null]);
+        $this->googleSays();
+
+        $this->google()->assertConflict()->assertJsonPath('code', 'password_needed')->assertJsonPath('email', 'siswa@gmail.com')
+            ->assertJsonMissingPath('token');
+        $this->google(['password' => 'salah1234'])->assertUnprocessable()->assertJsonValidationErrors('password');
+        $this->assertNull($user->refresh()->google_id);
+
+        $this->google(['password' => 'benar1234'])->assertOk()->assertJsonPath('user.id', $user->id)->assertJsonPath('user.has_password', true);
+        $this->google()->assertOk()->assertJsonPath('user.id', $user->id);
+        $this->postJson('/api/v1/auth/login', ['email' => 'siswa@gmail.com', 'password' => 'benar1234', 'device_name' => 'HP'])->assertOk();
+    }
+
+    public function test_somebody_who_claimed_an_address_first_loses_it_after_a_reset_and_google_then_opens_it(): void
+    {
+        $user = $this->user(['email' => 'siswa@gmail.com', 'password' => 'milik penyerobot', 'email_verified_at' => null]);
+        $theirs = $user->createToken('HP penyerobot')->plainTextToken;
+        $token = Password::createToken($user);
+        $this->postJson('/api/v1/auth/reset-password', ['token' => $token, 'email' => 'siswa@gmail.com', 'password' => 'milik pemilik'])->assertOk();
+        $this->withToken($theirs)->getJson('/api/v1/me')->assertUnauthorized();
+
+        $this->googleSays();
+        $this->google()->assertOk()->assertJsonPath('user.id', $user->id);
+    }
+
+    public function test_an_address_that_belongs_to_another_google_account_stays_closed(): void
+    {
+        $user = $this->user(['email' => 'siswa@gmail.com', 'google_id' => 'g-lama', 'email_verified_at' => now()]);
+        $this->googleSays();
+        $this->google()->assertUnprocessable()->assertJsonValidationErrors('id_token');
+        $this->assertSame('g-lama', $user->refresh()->google_id);
+    }
+
+    public function test_google_tokens_for_others_expired_or_unverified_are_refused(): void
+    {
+        foreach ([['aud' => 'aplikasi-lain'], ['iss' => 'penipu.example'], ['email_verified' => 'false'], ['exp' => time() - 1], ['sub' => '']] as $claims) {
+            $this->googleSays($claims);
+            $this->google()->assertUnprocessable()->assertJsonValidationErrors('id_token');
+        }
+        $this->assertSame(0, User::count());
+    }
+
+    public function test_google_that_is_off_or_out_of_reach_says_so(): void
+    {
+        config(['collab.google.client_ids' => []]);
+        $this->google()->assertStatus(503);
+        $this->getJson('/api/v1/config')->assertOk()->assertJsonPath('google', null);
+
+        $this->googleSays();
+        $this->getJson('/api/v1/config')->assertOk()->assertJsonPath('google.client_id', 'web-client.apps.googleusercontent.com');
+        Http::swap(new Factory);
+        Http::fake(['oauth2.googleapis.com/*' => Http::failedConnection()]);
+        $this->google()->assertStatus(502)->assertJsonPath('message', 'Google sedang tidak bisa dihubungi. Coba lagi sebentar lagi.');
+    }
+
+    public function test_an_account_without_a_password_is_deleted_with_google_or_gets_a_password_by_email(): void
+    {
+        $this->googleSays();
+        $user = User::findOrFail($this->google()->json('user.id'));
+
+        $token = Password::createToken($user);
+        $this->postJson('/api/v1/auth/reset-password', ['token' => $token, 'email' => $user->email, 'password' => 'baru12345'])->assertOk();
+        $this->assertNotNull($user->refresh()->password);
+        $user->forceFill(['password' => null])->save();
+
+        $this->as($user)->deleteJson('/api/v1/me', ['password' => ''])->assertUnprocessable()->assertJsonValidationErrors('password');
+        $this->googleSays(['sub' => 'g-orang-lain']);
+        $this->deleteJson('/api/v1/me', ['id_token' => 'tok'])->assertUnprocessable()->assertJsonValidationErrors('id_token');
+        $this->googleSays();
+        $this->deleteJson('/api/v1/me', ['id_token' => 'tok'])->assertOk();
+        $this->assertModelMissing($user);
     }
 
     public function test_delete_account_removes_owned_notebooks_and_memberships(): void

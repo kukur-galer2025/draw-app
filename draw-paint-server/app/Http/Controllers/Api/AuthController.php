@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Collab\GoogleAccount;
 use App\Collab\Purger;
 use App\Collab\Realtime;
 use App\Http\Controllers\Controller;
@@ -13,9 +14,7 @@ use App\Models\User;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -70,53 +69,46 @@ class AuthController extends Controller
         return $this->tokenResponse($user, $data['device_name']);
     }
 
-    /** Sign in with a Google ID token obtained by the app (Credential Manager). */
+    /**
+     * Sign in with a Google ID token, from Credential Manager in the app or the Google button on the web.
+     *
+     * Nobody checked the address of an account made with a password, so somebody else may have claimed it first. Google only
+     * opens such an account together with its password. After a reset by e-mail the address is proven and no password is needed.
+     */
     public function google(Request $request): JsonResponse
     {
         $data = $request->validate([
             'id_token' => ['required', 'string', 'max:4096'],
+            'password' => ['sometimes', 'nullable', 'string'],
             'device_name' => ['required', 'string', 'max:100'],
         ]);
+        $google = GoogleAccount::fromToken($data['id_token']);
 
-        $clientIds = config('collab.google.client_ids');
-        if (! $clientIds) {
-            abort(503, 'Login Google belum diaktifkan di server.');
-        }
-
-        $response = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', ['id_token' => $data['id_token']]);
-        $claims = $response->json() ?? [];
-        $valid = $response->ok()
-            && in_array($claims['aud'] ?? null, $clientIds, true)
-            && in_array($claims['iss'] ?? null, ['accounts.google.com', 'https://accounts.google.com'], true)
-            && (($claims['email_verified'] ?? false) === true || ($claims['email_verified'] ?? null) === 'true')
-            && (int) ($claims['exp'] ?? 0) > time()
-            && ! empty($claims['sub']) && ! empty($claims['email']);
-        if (! $valid) {
-            throw ValidationException::withMessages(['id_token' => ['Token Google tidak valid.']]);
-        }
-
-        $email = Str::lower($claims['email']);
-        $user = DB::transaction(function () use ($claims, $email) {
-            $user = User::where('google_id', $claims['sub'])->first()
-                ?? User::where('email', $email)->first();
-            if (! $user) {
-                return User::forceCreate([
-                    'name' => Str::limit($claims['name'] ?? Str::before($email, '@'), 80, ''),
-                    'email' => $email,
-                    'password' => Str::random(48),
-                    'google_id' => $claims['sub'],
-                    'avatar_url' => $claims['picture'] ?? null,
-                    'email_verified_at' => now(),
-                ]);
+        $user = User::where('google_id', $google->id)->first();
+        if (! $user && $user = User::where('email', $google->email)->first()) {
+            if ($user->google_id) {
+                throw ValidationException::withMessages(['id_token' => ['Email ini sudah terhubung ke akun Google lain. Masuk dengan kata sandi.']]);
             }
-            $user->forceFill([
-                'google_id' => $claims['sub'],
-                'avatar_url' => $user->avatar_url ?? ($claims['picture'] ?? null),
-                'email_verified_at' => $user->email_verified_at ?? now(),
-            ])->save();
+            if (! $user->email_verified_at) {
+                if (blank($data['password'] ?? null)) {
+                    return response()->json([
+                        'message' => 'Email ini sudah punya akun. Masukkan kata sandinya sekali untuk menghubungkannya dengan Google.',
+                        'code' => 'password_needed',
+                        'email' => $google->email,
+                    ], 409);
+                }
+                if (! Hash::check($data['password'], $user->password)) {
+                    throw ValidationException::withMessages(['password' => [self::MESSAGES['password.current_password']]]);
+                }
+            }
+        }
 
-            return $user;
-        });
+        $user ??= new User(['name' => $google->name, 'email' => $google->email]);
+        $user->forceFill([
+            'google_id' => $google->id,
+            'avatar_url' => $user->avatar_url ?? $google->picture,
+            'email_verified_at' => $user->email_verified_at ?? now(),
+        ])->save();
 
         return $this->tokenResponse($user, $data['device_name']);
     }
@@ -194,11 +186,18 @@ class AuthController extends Controller
         return response()->json(['message' => 'Sesi dihapus.']);
     }
 
-    /** Deletes the account, every notebook it owns and its memberships. */
+    /** Deletes the account, every notebook it owns and its memberships. Confirmed with the password, or with Google again. */
     public function destroy(Request $request): JsonResponse
     {
-        $request->validate(['password' => ['required', 'string', 'current_password:sanctum']], self::MESSAGES);
         $user = $request->user();
+        if ($request->filled('id_token')) {
+            $request->validate(['id_token' => ['string', 'max:4096']]);
+            if (! $user->google_id || GoogleAccount::fromToken($request->string('id_token'))->id !== $user->google_id) {
+                throw ValidationException::withMessages(['id_token' => ['Itu bukan akun Google yang dipakai untuk akun ini.']]);
+            }
+        } else {
+            $request->validate(['password' => ['required', 'string', 'current_password:sanctum']], self::MESSAGES);
+        }
 
         foreach ($user->ownedNotebooks()->withTrashed()->get() as $notebook) {
             Realtime::members($notebook, 'notebook.deleted', ['notebook_id' => $notebook->id], $user->id);
@@ -234,7 +233,11 @@ class AuthController extends Controller
         $status = Password::reset(
             ['email' => Str::lower($data['email']), 'token' => $data['token'], 'password' => $data['password']],
             function (User $user, string $password) {
-                $user->forceFill(['password' => $password, 'remember_token' => Str::random(60)])->save();
+                $user->forceFill([
+                    'password' => $password,
+                    'remember_token' => Str::random(60),
+                    'email_verified_at' => $user->email_verified_at ?? now(),
+                ])->save();
                 $user->tokens()->delete();
                 event(new PasswordReset($user));
             },

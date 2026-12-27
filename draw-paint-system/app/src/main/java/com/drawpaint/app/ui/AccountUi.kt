@@ -1,10 +1,18 @@
 package com.drawpaint.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -18,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -32,11 +41,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.cloud.ApiException
 import com.drawpaint.app.data.cloud.Cloud
 import com.drawpaint.app.data.cloud.CloudUser
 import com.drawpaint.app.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -98,7 +109,8 @@ internal fun AccountSheet(cloud: Cloud, onDismiss: () -> Unit, onSyncNow: () -> 
     if (u == null) SignIn(cloud, onDismiss) else Profile(cloud, u, onDismiss, onSyncNow, onBooks)
 }
 
-private enum class Entry { LOGIN, REGISTER, FORGOT }
+/** [LINK]: akun lama dengan email yang sama dihubungkan ke Google, sekali saja dengan kata sandinya. */
+private enum class Entry { LOGIN, REGISTER, FORGOT, LINK }
 
 @Composable
 private fun SignIn(cloud: Cloud, onDismiss: () -> Unit) {
@@ -111,8 +123,31 @@ private fun SignIn(cloud: Cloud, onDismiss: () -> Unit) {
     var server by remember { mutableStateOf(cloud.account.server) }
     var showServer by remember { mutableStateOf(false) }
     var sent by remember { mutableStateOf<String?>(null) }
+    var googleToken by remember { mutableStateOf("") }
+    /** Tombol Google hanya tampil bila server yang dipilih memakainya. */
+    val googleClient by produceState(cloud.knownGoogleClient(server), server) {
+        value = cloud.knownGoogleClient(server)
+        if (server != cloud.account.server) delay(700) // alamatnya mungkin masih diketik
+        value = try { cloud.googleClient(server) } catch (e: CancellationException) { throw e } catch (_: Exception) { value }
+    }
+    fun go(to: Entry) { entry = to; task.error = null; sent = null }
+    fun withGoogle(client: String) {
+        cloud.account.server = server
+        sent = null
+        task.run(tr("Menunggu Google…")) {
+            val token = GoogleSignIn.ask(context, client) ?: return@run
+            try {
+                cloud.loginGoogle(token)
+                cloudToast(context, tr("Berhasil masuk"))
+            } catch (e: ApiException) {
+                if (e.code != Cloud.PASSWORD_NEEDED) throw e
+                googleToken = token; email = e.body?.optString("email").orEmpty(); password = ""
+                go(Entry.LINK)
+            }
+        }
+    }
     val ready = email.contains('@') && when (entry) {
-        Entry.LOGIN -> password.isNotEmpty()
+        Entry.LOGIN, Entry.LINK -> password.isNotEmpty()
         Entry.REGISTER -> password.length >= 8 && name.isNotBlank()
         Entry.FORGOT -> true
     }
@@ -124,23 +159,42 @@ private fun SignIn(cloud: Cloud, onDismiss: () -> Unit) {
             when (entry) {
                 Entry.LOGIN -> { cloud.login(email, password); cloudToast(context, tr("Berhasil masuk")) }
                 Entry.REGISTER -> { cloud.register(name.trim(), email, password); cloudToast(context, tr("Akun dibuat")) }
+                Entry.LINK -> { cloud.loginGoogle(googleToken, password); cloudToast(context, tr("Akunmu terhubung dengan Google")) }
                 Entry.FORGOT -> { cloud.forgotPassword(email); sent = tr("Kalau email terdaftar, link atur ulang sudah dikirim.") }
             }
         }
     }
     AppSheet(
-        when (entry) { Entry.LOGIN -> tr("Masuk"); Entry.REGISTER -> tr("Buat akun"); Entry.FORGOT -> tr("Lupa kata sandi") }, onDismiss, width = 440.dp,
-        note = if (entry == Entry.FORGOT) tr("Link untuk membuat kata sandi baru dikirim ke emailmu.") else tr("Untuk menulis bersama teman dan membuka buku di perangkat lain. Tanpa akun, semuanya tetap tersimpan di perangkat ini."),
+        when (entry) { Entry.LOGIN -> tr("Masuk"); Entry.REGISTER -> tr("Buat akun"); Entry.FORGOT -> tr("Lupa kata sandi"); Entry.LINK -> tr("Hubungkan dengan Google") }, onDismiss, width = 440.dp,
+        note = when (entry) {
+            Entry.FORGOT -> tr("Link untuk membuat kata sandi baru dikirim ke emailmu.")
+            Entry.LINK -> tr("%1\$s sudah punya akun. Masukkan kata sandinya sekali, dan berikutnya cukup dengan Google.", email)
+            else -> tr("Untuk menulis bersama teman dan membuka buku di perangkat lain. Tanpa akun, semuanya tetap tersimpan di perangkat ini.")
+        },
     ) {
-        if (entry != Entry.FORGOT) Segmented(listOf(Entry.LOGIN to tr("Masuk"), Entry.REGISTER to tr("Buat akun")), entry, { entry = it; task.error = null }, Modifier.fillMaxWidth())
+        val choosing = entry == Entry.LOGIN || entry == Entry.REGISTER
+        AnimatedVisibility(choosing && googleClient != null, enter = fadeIn(soft(Motion.PANEL)) + expandVertically(soft(Motion.PANEL)), exit = fadeOut(soft(Motion.PRESS)) + shrinkVertically(soft(Motion.TOOLBAR))) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                GoogleButton({ googleClient?.let(::withGoogle) }, Modifier.fillMaxWidth(), enabled = task.busy == null)
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).height(1.dp).background(ChromeBorder))
+                    Text(tr("atau pakai email"), color = TextSecondary, fontSize = 13.sp)
+                    Box(Modifier.weight(1f).height(1.dp).background(ChromeBorder))
+                }
+            }
+        }
+        if (choosing) Segmented(listOf(Entry.LOGIN to tr("Masuk"), Entry.REGISTER to tr("Buat akun")), entry, { entry = it; task.error = null }, Modifier.fillMaxWidth())
         if (entry == Entry.REGISTER) AppField(name, { name = it }, tr("Nama"), placeholder = tr("Nama yang dilihat teman"))
-        AppField(email, { email = it.trim() }, tr("Email"), max = 120, keyboard = KeyboardOptions(keyboardType = KeyboardType.Email), onDone = if (entry == Entry.FORGOT) ::submit else null)
+        if (entry != Entry.LINK) AppField(email, { email = it.trim() }, tr("Email"), max = 120, keyboard = KeyboardOptions(keyboardType = KeyboardType.Email), onDone = if (entry == Entry.FORGOT) ::submit else null)
         if (entry != Entry.FORGOT) PasswordField(password, { password = it }, if (entry == Entry.REGISTER) tr("Kata sandi, minimal 8 karakter") else tr("Kata sandi"), onDone = ::submit)
         TaskStatus(task)
         sent?.let { StatusLine("check", it, Success) }
-        AppButton(when (entry) { Entry.LOGIN -> tr("Masuk"); Entry.REGISTER -> tr("Buat akun"); Entry.FORGOT -> tr("Kirim link") }, ::submit, Modifier.fillMaxWidth(), enabled = ready, loading = task.busy != null)
-        if (entry != Entry.REGISTER) AppButton(if (entry == Entry.FORGOT) tr("Kembali masuk") else tr("Lupa kata sandi?"), { entry = if (entry == Entry.FORGOT) Entry.LOGIN else Entry.FORGOT; task.error = null; sent = null }, Modifier.align(Alignment.CenterHorizontally), ButtonKind.TEXT, height = 44.dp)
-        SettingGroup(null) {
+        AppButton(when (entry) { Entry.LOGIN -> tr("Masuk"); Entry.REGISTER -> tr("Buat akun"); Entry.FORGOT -> tr("Kirim link"); Entry.LINK -> tr("Hubungkan dan masuk") }, ::submit, Modifier.fillMaxWidth(), enabled = ready, loading = task.busy != null)
+        if (entry != Entry.REGISTER) Row(Modifier.align(Alignment.CenterHorizontally)) {
+            if (!choosing) AppButton(tr("Kembali masuk"), { if (entry == Entry.LINK) password = ""; go(Entry.LOGIN) }, kind = ButtonKind.TEXT, height = 44.dp)
+            if (entry != Entry.FORGOT) AppButton(tr("Lupa kata sandi?"), { go(Entry.FORGOT) }, kind = ButtonKind.TEXT, height = 44.dp)
+        }
+        if (entry != Entry.LINK) SettingGroup(null) {
             LinkRow(tr("Server"), { showServer = !showServer }, value = if (showServer) null else server.removePrefix("https://"), icon = "cloud", trailing = if (showServer) "up" else "down")
             if (showServer) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                 AppField(server, { server = it.trim() }, tr("Alamat server"), max = 200, keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri))
@@ -173,16 +227,17 @@ private fun Profile(cloud: Cloud, u: CloudUser, onDismiss: () -> Unit, onSyncNow
             LinkRow(tr("Buku di cloud"), { onDismiss(); onBooks() }, note = tr("Unduh buku yang belum ada di perangkat ini"), icon = "book")
         }
         SettingGroup(null, note = tr("Server: %1\$s", cloud.account.server.removePrefix("https://"))) {
-            LinkRow(tr("Ganti kata sandi"), { changing = true }, icon = "lock")
+            if (u.hasPassword) LinkRow(tr("Ganti kata sandi"), { changing = true }, icon = "lock")
+            else LinkRow(tr("Buat kata sandi"), { changing = true }, note = tr("Supaya bisa masuk dengan email juga"), icon = "lock")
             RowDivider()
-            LinkRow(tr("Keluar"), { task.run(tr("Keluar…")) { cloud.logout(); cloudToast(context, tr("Keluar dari akun")); onDismiss() } }, note = tr("Buku di perangkat ini tetap ada."), icon = "logout", trailing = null, enabled = task.busy == null)
+            LinkRow(tr("Keluar"), { task.run(tr("Keluar…")) { cloud.logout(); GoogleSignIn.forget(context); cloudToast(context, tr("Keluar dari akun")); onDismiss() } }, note = tr("Buku di perangkat ini tetap ada."), icon = "logout", trailing = null, enabled = task.busy == null)
             RowDivider()
             LinkRow(tr("Hapus akun…"), { deleting = true }, icon = "delete", danger = true)
         }
         TaskStatus(task)
     }
-    if (changing) ChangePassword(cloud) { changing = false }
-    if (deleting) DeleteAccount(cloud, onDeleted = onDismiss) { deleting = false }
+    if (changing) { if (u.hasPassword) ChangePassword(cloud) { changing = false } else CreatePassword(cloud, u.email) { changing = false } }
+    if (deleting) DeleteAccount(cloud, u.hasPassword, onDeleted = onDismiss) { deleting = false }
 }
 
 @Composable
@@ -202,23 +257,48 @@ private fun ChangePassword(cloud: Cloud, onDismiss: () -> Unit) {
     }
 }
 
+/** Akun dari Google belum punya kata sandi. Link lewat email membuktikan bahwa yang membuatnya memang pemilik alamat itu. */
 @Composable
-private fun DeleteAccount(cloud: Cloud, onDeleted: () -> Unit, onDismiss: () -> Unit) {
+private fun CreatePassword(cloud: Cloud, email: String, onDismiss: () -> Unit) {
+    val task = rememberCloudTask()
+    var sent by remember { mutableStateOf(false) }
+    AppSheet(tr("Buat kata sandi"), onDismiss, width = 440.dp, note = tr("Masuk dengan Google tetap bisa seperti biasa."), footer = {
+        if (sent) AppButton(tr("Selesai"), onDismiss)
+        else {
+            AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
+            AppButton(tr("Kirim link"), { task.run(tr("Menghubungi server…")) { cloud.forgotPassword(email); sent = true } }, loading = task.busy != null)
+        }
+    }) {
+        Text(tr("Link untuk membuat kata sandi dikirim ke %1\$s. Setelah kata sandinya dibuat, semua perangkat perlu masuk lagi.", email), color = TextSecondary, fontSize = 14.sp, lineHeight = 21.sp)
+        if (sent) StatusLine("check", tr("Linknya sudah dikirim. Periksa emailmu."), Success)
+        TaskStatus(task)
+    }
+}
+
+@Composable
+private fun DeleteAccount(cloud: Cloud, hasPassword: Boolean, onDeleted: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val task = rememberCloudTask()
     var password by remember { mutableStateOf("") }
     AppSheet(tr("Hapus akun permanen?"), onDismiss, width = 460.dp, footer = {
         AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
         AppButton(tr("Hapus akun"), {
-            task.run(tr("Menghapus…")) {
-                cloud.deleteAccount(password) { withContext(Dispatchers.IO) { Cloud.unlinkAll(ArtworkStore(context)) } }
+            task.run(if (hasPassword) tr("Menghapus…") else tr("Menunggu Google…")) {
+                // Tanpa kata sandi, pemiliknya memilih akun Google-nya sekali lagi.
+                val token = if (hasPassword) null else {
+                    val client = cloud.googleClient() ?: throw GoogleSignIn.Failed(tr("Masuk dengan Google belum aktif di server ini."))
+                    GoogleSignIn.ask(context, client) ?: return@run
+                }
+                cloud.deleteAccount(password, token) { withContext(Dispatchers.IO) { Cloud.unlinkAll(ArtworkStore(context)) } }
+                GoogleSignIn.forget(context)
                 cloudToast(context, tr("Akun dihapus")); onDeleted()
             }
-        }, kind = ButtonKind.DANGER, enabled = password.isNotEmpty(), loading = task.busy != null)
+        }, kind = ButtonKind.DANGER, enabled = !hasPassword || password.isNotEmpty(), loading = task.busy != null)
     }) {
         Text(tr("Akunmu, buku yang kamu miliki di cloud (termasuk di perangkat anggota), rekaman, transkrip, dan komentarmu dihapus dari server dan tidak bisa dikembalikan."), color = TextSecondary, fontSize = 14.sp, lineHeight = 21.sp)
         Text(tr("Buku di perangkat ini tetap ada, tapi tidak tersinkron lagi."), color = TextSecondary, fontSize = 14.sp, lineHeight = 21.sp)
-        PasswordField(password, { password = it }, tr("Kata sandi untuk konfirmasi"), focus = true)
+        if (hasPassword) PasswordField(password, { password = it }, tr("Kata sandi untuk konfirmasi"), focus = true)
+        else Text(tr("Untuk memastikan ini kamu, Google akan memintamu memilih akunmu sekali lagi."), color = TextPrimary, fontSize = 14.sp, lineHeight = 21.sp)
         TaskStatus(task)
     }
 }

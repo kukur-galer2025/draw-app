@@ -153,6 +153,6 @@ return [
     'trash_days' => (int) env('COLLAB_TRASH_DAYS', 30),
 
     'google' => [
-        'client_ids' => array_filter(explode(',', (string) env('GOOGLE_CLIENT_ID', ''))),
+        'client_ids' => array_filter(array_map('trim', explode(',', (string) env('GOOGLE_CLIENT_ID', '')))),
     ],
 ];

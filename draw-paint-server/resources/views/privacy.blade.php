@@ -22,6 +22,7 @@
   <h2>Data yang dikirim ke server kami kalau kamu memakai akun cloud</h2>
   <ul>
     <li><strong>Akun:</strong> nama, alamat email, kata sandi (disimpan sebagai hash, tidak bisa dibaca), dan warna avatar.</li>
+    <li><strong>Masuk dengan Google (opsional):</strong> kalau kamu memilihnya, Google memberi kami nama, alamat email, alamat foto profil, dan nomor akun Google-mu. Itu saja yang kami simpan. Kami tidak pernah menerima kata sandi Google-mu dan tidak bisa membuka Gmail, Drive, atau data Google-mu yang lain.</li>
     <li><strong>Isi buku yang disinkron:</strong> halaman, gambar pratinjau halaman, teks PDF dan tulisan tangan yang sudah dikenali (untuk pencarian), daftar isi, tautan antarhalaman, rekaman suara, transkrip, dan komentar.</li>
     <li><strong>Data pribadimu di buku:</strong> favorit, folder, tag, sampul, tab yang terbuka, selotip, kartu hafalan, tanda penting di rekaman, tanggal penting, pengingat, tanda tanya yang sudah kamu tandai jelas, template kertas buatan sendiri, serta jumlah kartu yang diulang dan menit belajar per hari. Hanya kamu yang melihatnya.</li>
     <li><strong>Menulis bersama:</strong> daftar anggota buku, link undangan, dan halaman yang sedang dibuka anggota (hanya selama terhubung, tidak disimpan). Komentar yang menyebut atau membalasmu dicatat sebagai notifikasi selama 90 hari.</li>
@@ -36,6 +37,7 @@
     <li><strong>Pemindai dokumen (Google Play services):</strong> berjalan di perangkat. Hasil pindaian langsung masuk ke aplikasi.</li>
     <li><strong>Transkrip rekaman:</strong> memakai pengenal suara Android. Kalau model bahasa tersedia di perangkat, audio tidak keluar dari perangkat. Kalau tidak, aplikasi meminta izinmu dulu sebelum audio dikirim ke pengenal suara online Google.</li>
     <li><strong>Pilihan huruf (Google Fonts):</strong> huruf yang kamu pilih diunduh sekali dari server Google. Google menerima nama huruf dan alamat IP-mu, bukan tulisanmu.</li>
+    <li><strong>Masuk dengan Google:</strong> pemilih akunnya milik Google. Di aplikasi, pemilih itu baru dibuka kalau kamu menekan tombolnya. Di web, tombolnya dimuat dari Google saat halaman masuk dibuka, jadi Google menerima alamat IP-mu dan dapat menyimpan cookie untuk keperluan masuk.</li>
   </ul>
   <p>Google dapat mengumpulkan data penggunaan dan diagnostik dari layanan tersebut sesuai <a href="https://policies.google.com/privacy" rel="noopener">Kebijakan Privasi Google</a>.</p>
 
@@ -77,7 +79,7 @@
   </ul>
 
   <h2 id="hapus-akun">Menghapus akun dan data</h2>
-  <p>Di aplikasi: buka <strong>Pengaturan → Akun &amp; privasi</strong>, ketuk nama akunmu, lalu pilih <strong>Hapus akun…</strong> dan masukkan kata sandi. Akun, bukumu di cloud (juga di perangkat anggota), rekaman, transkrip, komentar, dan link ceritamu langsung dihapus dari server. Buku di perangkatmu tetap ada sebagai buku lokal.</p>
+  <p>Di aplikasi: buka <strong>Pengaturan → Akun &amp; privasi</strong>, ketuk nama akunmu, lalu pilih <strong>Hapus akun…</strong> dan masukkan kata sandi. Kalau akunmu dibuat lewat Google dan belum punya kata sandi, pilih akun Google-mu sekali lagi. Akun, bukumu di cloud (juga di perangkat anggota), rekaman, transkrip, komentar, dan link ceritamu langsung dihapus dari server. Buku di perangkatmu tetap ada sebagai buku lokal.</p>
   @if ($contact)
     <p>Tidak bisa membuka aplikasi? Minta penghapusan lewat <a href="{{ str_contains($contact, '@') ? 'mailto:'.$contact : $contact }}">{{ $contact }}</a> dari alamat email akunmu.</p>
   @endif

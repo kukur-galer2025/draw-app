@@ -44,6 +44,8 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 29 | Tulis "telepon ibu" dan jam lima menit lagi, lingkari, ketuk Ingatkan, lalu kunci layar | Tanggal dan jamnya terbaca benar, notifikasi muncul tepat waktu | |
 | 30 | Rekam sambil menulis, tulis ? di samping satu baris, lalu buka Tanda tanya | Butirnya muncul dan rekaman terputar dari saat itu | |
 | 31 | Buat Halaman bercerita dari rekaman itu, kirim linknya, buka di HP lain | Suara dan tulisannya serasi | |
+| 33 | Di lembar akun, ketuk Lanjutkan dengan Google | Pemilih akun Google terbuka, lalu kamu masuk. Kalau emailmu sudah punya akun, kata sandinya bisa diminta sekali | |
+| 34 | Buka draw.amania.id/app di browser, masuk dengan Google yang sama | Bukunya sama dengan yang di aplikasi | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

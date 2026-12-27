@@ -14,6 +14,10 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
+# Credential Manager memuat penghubung ke Google Play services lewat nama kelasnya.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }
+
 # PDFBox: penangan sandi dibuat lewat refleksi; pembaca JPEG 2000 opsional.
 -keep class com.tom_roush.pdfbox.pdmodel.encryption.** { *; }
 -dontwarn com.gemalto.jp2.**

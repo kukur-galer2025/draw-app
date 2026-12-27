@@ -511,9 +511,42 @@
     return btn;
   }
 
+  /** Pustaka tombol "Lanjutkan dengan Google". Dimuat dari Google hanya di halaman masuk, dan hanya kalau server ini memakainya. */
+  let googleLibrary = null;
+  function loadGoogle() {
+    googleLibrary ??= new Promise((done, fail) => {
+      const tag = el('script', { src: 'https://accounts.google.com/gsi/client', async: true });
+      tag.onload = () => done(window.google.accounts.id);
+      tag.onerror = () => { googleLibrary = null; tag.remove(); fail(new Error('Pustaka Google tidak termuat')); };
+      document.head.append(tag);
+    });
+    return googleLibrary;
+  }
+
+  /** Tampilkan tombol Google di `place`; `signIn(idToken)` dipanggil setelah pengguna memilih akunnya. Tanpa Google, tidak ada yang berubah. */
+  async function googleButton(place, signIn) {
+    try {
+      const { google } = await api('/config');
+      if (!google) return;
+      const id = await loadGoogle();
+      if (!place.isConnected) return;
+      place.hidden = false;
+      id.initialize({ client_id: google.client_id, callback: (res) => signIn(res.credential), context: 'signin', ux_mode: 'popup' });
+      const dark = getComputedStyle(document.documentElement).colorScheme === 'dark';
+      const spot = place.querySelector('.google-spot');
+      id.renderButton(spot, {
+        type: 'standard', size: 'large', text: 'continue_with', shape: 'pill', logo_alignment: 'center', locale: 'id',
+        theme: dark ? 'filled_black' : 'outline', width: Math.min(400, Math.floor(spot.clientWidth)),
+      });
+    } catch { place.hidden = true; }
+  }
+
   function loginView(next, note) {
     let mode = 'login';
+    /** Token Google yang menunggu kata sandi akun lama, supaya bisa dihubungkan sekali. */
+    let linking = null;
     const msg = el('p', { class: 'err', role: 'alert' });
+    const info = el('p', { class: 'result', role: 'status' });
     const name = el('input', { type: 'text', autocomplete: 'name', maxlength: 80 });
     const nameRow = el('label', { class: 'field' }, 'Nama', name);
     const email = el('input', { type: 'email', autocomplete: 'email', required: true });
@@ -521,51 +554,96 @@
     const submit = el('button', { class: 'btn primary', type: 'submit' }, 'Masuk');
     const tabLogin = el('button', { type: 'button', 'aria-pressed': 'true' }, 'Masuk');
     const tabRegister = el('button', { type: 'button', 'aria-pressed': 'false' }, 'Daftar');
+    const tabs = el('div', { class: 'switch' }, tabLogin, tabRegister);
     const reveal = revealButton(password);
+    const title = el('h1', { text: 'Masuk ke catatanmu' });
+    const lead = el('p', { class: 'muted' });
+    const google = el('div', { class: 'google', hidden: true }, el('div', { class: 'google-spot' }), el('p', { class: 'or' }, 'atau pakai email'));
+    const back = el('button', { class: 'btn quiet small', type: 'button', onclick: () => setMode('login') }, 'Kembali');
+    const forgot = el('button', { class: 'btn quiet small', type: 'button' }, 'Lupa kata sandi?');
+
     function setMode(m) {
+      if (m === 'link' || mode === 'link') password.value = '';
       mode = m;
+      if (m !== 'link') linking = null;
       tabLogin.setAttribute('aria-pressed', String(m === 'login'));
       tabRegister.setAttribute('aria-pressed', String(m === 'register'));
-      nameRow.hidden = m === 'login';
+      tabs.hidden = m === 'link';
+      google.classList.toggle('away', m === 'link');
+      nameRow.hidden = m !== 'register';
       name.required = m === 'register';
-      password.autocomplete = m === 'login' ? 'current-password' : 'new-password';
-      submit.textContent = m === 'login' ? 'Masuk' : 'Buat akun';
-      const h = app.querySelector('.gate h1');
-      if (h) h.textContent = m === 'login' ? 'Masuk ke catatanmu' : 'Buat akun baru';
+      email.readOnly = m === 'link';
+      password.autocomplete = m === 'register' ? 'new-password' : 'current-password';
+      back.hidden = m !== 'link';
+      forgot.hidden = m === 'register';
+      submit.textContent = { login: 'Masuk', register: 'Buat akun', link: 'Hubungkan dan masuk' }[m];
+      title.textContent = { login: 'Masuk ke catatanmu', register: 'Buat akun baru', link: 'Hubungkan dengan Google' }[m];
+      lead.textContent = m === 'link'
+        ? 'Email ini sudah punya akun. Masukkan kata sandinya sekali, dan berikutnya cukup dengan Google.'
+        : note || 'Pakai akun yang sama dengan aplikasi di HP atau tablet.';
       msg.textContent = '';
+      info.textContent = '';
     }
     tabLogin.addEventListener('click', () => setMode('login'));
     tabRegister.addEventListener('click', () => setMode('register'));
 
+    /** Jalankan satu permintaan; tombolnya mati selama menunggu dan alasan gagalnya tampil di atas tombol. */
+    async function run(work) {
+      if (submit.disabled) return;
+      submit.disabled = forgot.disabled = true;
+      msg.textContent = '';
+      info.textContent = '';
+      try { await work(); } catch (err) { msg.textContent = err.message; }
+      submit.disabled = forgot.disabled = false;
+    }
+
+    async function enter(path, body) {
+      const res = await api(path, { method: 'POST', body: { ...body, device_name: 'Browser' } });
+      token = res.token;
+      me = res.user;
+      localStorage.setItem(TOKEN_KEY, token);
+      // Alamat yang sama tidak memicu hashchange, jadi halamannya dibuka langsung.
+      if (location.hash === (next || '#/')) route(); else location.hash = next || '#/';
+    }
+
+    const withGoogle = (idToken) => run(async () => {
+      try {
+        await enter('/auth/google', { id_token: idToken });
+      } catch (err) {
+        if (err.body?.code !== 'password_needed') throw err;
+        setMode('link');
+        linking = idToken;
+        email.value = err.body.email;
+        password.focus();
+      }
+    });
+
+    forgot.addEventListener('click', () => {
+      if (!email.value || !email.checkValidity()) { msg.textContent = 'Isi alamat emailmu dulu.'; email.focus(); return; }
+      run(async () => {
+        await api('/auth/forgot-password', { method: 'POST', body: { email: email.value } });
+        info.textContent = 'Kalau email itu terdaftar, link untuk membuat kata sandi baru sudah dikirim.';
+      });
+    });
+
     const form = el('form', {
-      onsubmit: async (e) => {
+      onsubmit: (e) => {
         e.preventDefault();
-        submit.disabled = true;
-        msg.textContent = '';
-        try {
-          const body = { email: email.value, password: password.value, device_name: 'Browser' };
-          if (mode === 'register') body.name = name.value;
-          const res = await api(`/auth/${mode}`, { method: 'POST', body });
-          token = res.token;
-          me = res.user;
-          localStorage.setItem(TOKEN_KEY, token);
-          location.hash = next || '#/';
-        } catch (err) {
-          msg.textContent = err.message;
-        } finally {
-          submit.disabled = false;
-        }
+        run(() => {
+          if (mode === 'link') return enter('/auth/google', { id_token: linking, password: password.value });
+          return enter(`/auth/${mode}`, { email: email.value, password: password.value, ...(mode === 'register' ? { name: name.value } : {}) });
+        });
       },
-    }, el('div', { class: 'switch' }, tabLogin, tabRegister), nameRow,
+    }, tabs, nameRow,
       el('label', { class: 'field' }, 'Email', email),
-      el('div', { class: 'secret' }, el('label', { class: 'field' }, 'Kata sandi', password), reveal), msg, submit);
+      el('div', { class: 'secret' }, el('label', { class: 'field' }, 'Kata sandi', password), reveal), msg, info, submit,
+      el('div', { class: 'under' }, back, forgot));
     setMode('login');
 
     show(el('div', { class: 'gate' }, el('div', { class: 'form' },
       el('a', { class: 'wordmark', href: '/' }, el('img', { src: '/icon.svg?v=2', alt: '', width: 32, height: 32 }), 'Prima-Notes'),
-      el('h1', { text: 'Masuk ke catatanmu' }),
-      el('p', { class: 'muted', text: note || 'Pakai akun yang sama dengan aplikasi di HP atau tablet.' }),
-      form)));
+      title, lead, google, form)));
+    googleButton(google, withGoogle);
   }
 
   // ------------------------------------------------------------------ undangan
@@ -684,7 +762,12 @@
         app.querySelectorAll('.me .avatar, .who-am-i .avatar').forEach((n) => n.replaceWith(avatar(me)));
         return 'Nama disimpan.';
       }),
-      block('Kata sandi', [
+      me.has_password === false ? block('Kata sandi', [
+        el('p', { class: 'muted', text: 'Kamu masuk lewat Google. Buat kata sandi kalau ingin bisa masuk dengan email juga.' }),
+      ], 'Kirim link ke emailku', async () => {
+        await api('/auth/forgot-password', { method: 'POST', body: { email: me.email } });
+        return `Link untuk membuat kata sandi dikirim ke ${me.email}. Setelah dibuat, semua perangkat perlu masuk lagi.`;
+      }) : block('Kata sandi', [
         el('div', { class: 'secret' }, el('label', { class: 'field' }, 'Kata sandi sekarang', current), revealButton(current, next, repeat)),
         el('label', { class: 'field' }, 'Kata sandi baru, minimal 8 karakter', next),
         el('label', { class: 'field' }, 'Ulangi kata sandi baru', repeat),
