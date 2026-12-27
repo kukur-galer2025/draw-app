@@ -1,18 +1,13 @@
 {
-  "version_code": 10,
-  "version_name": "0.11.0",
-  "size": 21385891,
-  "sha256": "09197a3cc91f8367fd9a18e2c7273f458401685a077542298f163a959a6e52c0",
+  "version_code": 11,
+  "version_name": "0.12.0",
+  "size": 21566151,
+  "sha256": "46ab9715b7837a618e90c57d007876d3b518d919c361a4051cca0318b303ce66",
   "notes": [
-    "Nama baru: Prima-Notes. Semua buku, sketsa, dan akun lama tetap ada",
-    "Rak dan layar menulis dirombak, dengan mode terang dan gelap",
-    "Halaman bergulir menerus, bisa ditulisi di halaman mana pun yang terlihat",
-    "Pena baru, mode masukan pena dan jari, dan gestur lingkari atau coret",
-    "Foto, teks, dan bentuk bisa diubah lagi setelah ditempel",
-    "PDF: pilih, salin, stabilo teks, dan ekspor yang tetap tajam",
-    "Ringkasan dan kartu hafalan dengan AI, dan kartu yang bisa diketik sendiri",
-    "Riwayat versi untuk setiap halaman",
-    "Buku bersama: perubahan offline tetap terkirim dan tidak dobel",
-    "Perbarui semua perangkat yang memakai buku bersama"
+    "Tulisan jadi pengingat: lingkari tulisan seperti \"bayar listrik Jumat 10.00\", lalu ketuk Ingatkan",
+    "Tulis ? di bagian yang belum jelas, semuanya terkumpul di daftar Tanda tanya",
+    "Buku bersama: putar ulang tulisan teman sejak terakhir kamu buka",
+    "Halaman bercerita: link yang memutar ulang tulisanmu bersama suaramu di browser",
+    "Tulisan tangan lebih sering terbaca benar di Ke teks dan pencarian"
   ]
 }
