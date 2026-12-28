@@ -1,5 +1,6 @@
 package com.drawpaint.app.data.cloud
 
+import com.drawpaint.app.data.PageTurn
 import com.drawpaint.app.RecordingService
 import com.drawpaint.app.data.text
 import com.drawpaint.app.tr
@@ -271,6 +272,7 @@ object CloudSync {
             val remotePage = existing[page] ?: cloud.api.post("/api/v1/notebooks/$rid/pages",
                 JSONObject().put("client_ref", page).put("position", i)).getJSONObject("data").getString("id")
             link.pages[page] = remotePage
+            PageTurn.told(store, page)
             val r = uploadSnapshot(cloud, store, rid, page, remotePage, 0, null)
             if (r is SnapshotResult.Saved) link.based(page, r.assetId, 0)
             // Masih ada goresan yang menunggu digambar di kanvas: isinya dikirim lagi setelah halaman ini dibuka.
@@ -504,11 +506,12 @@ object CloudSync {
         var sent = 0
         nb.pages.forEachIndexed { i, page ->
             if (page in link.pages) return@forEachIndexed
-            val remote = cloud.api.post("/api/v1/notebooks/${link.remoteId}/pages", JSONObject().put("client_ref", page).put("position", i))
+            val remote = cloud.api.post("/api/v1/notebooks/${link.remoteId}/pages", JSONObject().put("client_ref", page).put("position", i).turnedFrom(store, link, page))
                 .getJSONObject("data").getString("id")
             // Isi dulu, baru dicatat: kalau terputus di antaranya, halaman ini dikirim ulang (client_ref sama = halaman yang sama).
             val r = uploadSnapshot(cloud, store, link.remoteId, page, remote, link.appliedSeq, null)
             link.pages[page] = remote
+            PageTurn.told(store, page)
             if (r is SnapshotResult.Saved) link.based(page, r.assetId, link.appliedSeq)
             CloudLink.update(store, nbId, link)
             sent++

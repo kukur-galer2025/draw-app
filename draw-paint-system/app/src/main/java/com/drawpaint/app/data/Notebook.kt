@@ -13,6 +13,7 @@ import android.graphics.Paint
 import com.drawpaint.app.engine.BlendMode
 import com.drawpaint.app.engine.LayerMeta
 import com.drawpaint.app.engine.LayerType
+import com.drawpaint.app.engine.QuarterTurn
 import com.drawpaint.app.engine.ObjectArt
 import com.drawpaint.app.engine.THUMB_SIDE
 import com.drawpaint.app.engine.shrunkTo
@@ -285,6 +286,35 @@ class NotebookStore(private val store: ArtworkStore) {
         return commit(nb, nb.copy(pages = pages)) to copy
     }
 
+    /**
+     * Putar halaman [ids] sejauh [degrees] searah jarum jam. Hasilnya bukunya, dan id halaman lama ke penggantinya. Semua yang
+     * menempel di halamannya ikut berputar (lihat [PageTurn]).
+     */
+    fun turnPages(nb: Notebook, ids: List<String>, degrees: Int): Pair<Notebook, Map<String, String>> {
+        val moves = LinkedHashMap<String, PageTurn.Move>()
+        val next = try {
+            for (id in nb.pages.filter { it in ids.toSet() }) {
+                // Kertas yang belum tercatat dikenali dulu: setelah diputar, polanya tidak mirip kertas mana pun.
+                runCatching { PagePaper.sheet(store, id, nb.paper) }
+                val turn = store.meta(id).let { QuarterTurn(degrees, it.width, it.height) }
+                val new = store.turned(id, degrees)
+                moves[id] = PageTurn.Move(new, turn)
+                PageTurn.note(store, id, new, turn)
+            }
+            PageTurn.follow(this, nb, moves)
+        } catch (e: Throwable) {
+            moves.values.forEach { store.delete(it.to) }
+            throw e
+        }
+        val attached = next.outline != nb.outline || next.links != nb.links || next.bookmarks != nb.bookmarks
+        val saved = commit(nb, next.copy(
+            pages = nb.pages.map { moves[it]?.to ?: it },
+            outlineUpdatedAt = if (attached) maxOf(System.currentTimeMillis(), nb.outlineUpdatedAt + 1) else nb.outlineUpdatedAt,
+        ))
+        moves.keys.forEach(store::delete)
+        return saved to moves.mapValues { it.value.to }
+    }
+
     /** Buang halaman [ids] ke Sampah. Buku tidak pernah dibiarkan tanpa halaman. */
     fun deletePages(nb: Notebook, ids: List<String>): Notebook {
         val gone = nb.pages.filter { it in ids.toSet() }
@@ -380,6 +410,20 @@ class NotebookStore(private val store: ArtworkStore) {
         File(dir(nbId), "audio").listFiles().orEmpty().filter { it.name.endsWith(".marks") }.forEach { f ->
             val text = f.readText()
             if (",$old," in text) f.writeText(text.replace(",$old,", ",$new,"))
+        }
+    }
+
+    /** Tanda waktu rekaman mengikuti halaman yang diputar. */
+    internal fun turnMarks(nbId: String, moves: Map<String, PageTurn.Move>) {
+        File(dir(nbId), "audio").listFiles().orEmpty().filter { it.name.endsWith(".marks") }.forEach { f ->
+            val old = f.readLines()
+            val new = old.map { line ->
+                val p = line.split(',')
+                val m = (if (p.size == 6) moves[p[1]] else null) ?: return@map line
+                val b = runCatching { m.turn.box(p[2].toFloat(), p[3].toFloat(), p[4].toFloat(), p[5].toFloat()) }.getOrNull() ?: return@map line
+                "${p[0]},${m.to},${b[0]},${b[1]},${b[2]},${b[3]}"
+            }
+            if (new != old) f.writeText(new.joinToString("") { it + "\n" })
         }
     }
 

@@ -130,6 +130,7 @@ internal fun toolName(id: String): String = when (id) {
     "tidy" -> tr("Rapikan tulisan")
     "summary" -> tr("Ringkas dengan AI")
     "paper" -> tr("Ganti kertas")
+    "turnpage" -> tr("Putar halaman")
     "focus" -> tr("Timer fokus")
     "pages" -> tr("Halaman")
     "zoombox" -> tr("Zoom tulis")
@@ -157,6 +158,7 @@ internal fun toolName(id: String): String = when (id) {
 internal fun toolIcon(id: String): String = when (id) {
     "insert" -> "image_add"
     "paper" -> "template"
+    "turnpage" -> "rotate"
     "summary" -> "sparkle"
     "versions" -> "clock"
     "canvas" -> "crop"
@@ -203,7 +205,7 @@ internal object ToolLayout {
     fun groups(): List<Pair<String, List<String>>> = listOf(
         tr("Tulis & gambar") to listOf("pen", "pencil", "brushpen", "highlighter", "brush", "eraser", "color", "eyedropper", "smudge", "blur", "fill", "gradient", "liquify", "vector", "layers", "adjust", "guides"),
         tr("Pilih & sisipkan") to listOf("select", "transform", "shape", "text", "insert", "image", "stickers", "tape", "paste", "reference"),
-        tr("Olah catatan") to listOf("record", "summary", "totext", "tidy", "paper", "cards", "questions", "focus"),
+        tr("Olah catatan") to listOf("record", "summary", "totext", "tidy", "paper", "turnpage", "cards", "questions", "focus"),
         tr("Tampilan") to listOf("pages", "flow", "zoombox", "split", "present", "laser", "hand", "workspace"),
         tr("Berkas") to listOf("search", "bookmark", "news", "comments", "share", "export", "rename", "versions", "canvas", "settings"),
     )

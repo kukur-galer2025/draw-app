@@ -3,6 +3,7 @@ package com.drawpaint.app.data
 import com.drawpaint.app.engine.LayerType
 import com.drawpaint.app.engine.ObjectMath
 import com.drawpaint.app.engine.RichText
+import com.drawpaint.app.engine.Tables
 import com.drawpaint.app.engine.TextArt
 import com.drawpaint.app.engine.VectorStroke
 
@@ -12,13 +13,13 @@ object TypedText {
     fun of(store: ArtworkStore, pageId: String, rows: Boolean = false): List<TextLine> = runCatching {
         store.meta(pageId).layers.filter { it.type == LayerType.OBJECT && it.visible }
             .flatMap { l -> store.vectors(pageId, l.id) }
-            .filter { it.obj?.text != null }
             .sortedBy { it.quad[1] }
             .flatMap { lines(it, rows) }
     }.getOrDefault(emptyList())
 
-    fun lines(s: VectorStroke, rows: Boolean): List<TextLine> {
-        val own = TextArt.words(s) ?: return emptyList()
+    fun lines(s: VectorStroke, rows: Boolean): List<TextLine> = if (s.obj?.let(Tables::words).isNullOrEmpty()) emptyList() else TextArt.all(s).flatMap { box(it, rows) }
+
+    private fun box(own: VectorStroke, rows: Boolean): List<TextLine> {
         val o = own.obj!!; val spec = o.text!!
         val laid = TextArt.layout(spec)
         val m = ObjectMath.matrix(own.quad, o.width, o.height)

@@ -151,7 +151,7 @@
   .item.comment .meta { color:var(--accent); font-weight:600; }
   .at-name { color:var(--accent); font-weight:600; }
   .toggle { display:flex; gap:10px; align-items:flex-start; padding:0 11px; margin:14px 0; font-size:14px; line-height:1.45; cursor:pointer; }
-  .thumbs { display:grid; grid-template-columns:repeat(2, 1fr); gap:18px 16px; padding:4px; }
+  .thumbs { display:grid; grid-template-columns:repeat(2, 1fr); align-items:end; gap:18px 16px; padding:4px; }
   .thumb { padding:0; border:0; background:none; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; cursor:pointer; text-align:center; }
   .thumb .leaf { display:block; aspect-ratio:1/1.3; margin-bottom:7px; background:#fff; border-radius:6px; box-shadow:0 0 0 1px var(--line), var(--shadow-1); transition:box-shadow .14s; }
   .thumb .leaf > * { display:block; width:100%; height:100%; object-fit:cover; object-position:top; border-radius:inherit; }

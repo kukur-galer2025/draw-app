@@ -1,6 +1,8 @@
 package com.drawpaint.app.data
 
 import android.content.Context
+import com.drawpaint.app.engine.DocMeta
+import com.drawpaint.app.engine.QuarterTurn
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -149,8 +151,14 @@ internal class PdfRow {
  * PDF asli dari halaman yang diimpor. Berkasnya disimpan sekali per dokumen (artworks/pdf_<sidik>/source.pdf); tiap halaman
  * hanya mencatat halaman ke berapa. Dipakai saat ekspor supaya tulisan dokumen tetap tajam dan bisa dipilih.
  */
-class PdfSource(val key: String, val index: Int, val width: Int, val height: Int, val paper: Long) {
-    fun save(dir: File) = File(dir, MARK).writeText(JSONObject().put("pdf", key).put("page", index).put("w", width).put("h", height).put("crc", paper).toString())
+class PdfSource(val key: String, val index: Int, val width: Int, val height: Int, val paper: Long, val turn: Int = 0) {
+    /** [width] x [height] = ukurannya sebelum halamannya diputar [turn] derajat. */
+    val turned get() = QuarterTurn(turn, width, height)
+    fun fits(m: DocMeta) = turned.let { it.outW == m.width && it.outH == m.height }
+
+    // Versi aplikasi yang belum mengenal putaran tidak boleh memakai halaman aslinya: sidiknya dibuat tidak cocok.
+    fun save(dir: File) = File(dir, MARK).writeText(JSONObject().put("pdf", key).put("page", index).put("w", width).put("h", height)
+        .put("crc", paper xor (turn.toLong() shl 32)).apply { if (turn != 0) put("turn", turn) }.toString())
 
     companion object {
         const val MARK = "pdf_page.json"
@@ -162,7 +170,7 @@ class PdfSource(val key: String, val index: Int, val width: Int, val height: Int
         fun of(dir: File): PdfSource? {
             val f = File(dir, MARK)
             if (!f.exists()) return null
-            return runCatching { JSONObject(f.readText()).let { PdfSource(it.getString("pdf"), it.getInt("page"), it.getInt("w"), it.getInt("h"), it.getLong("crc")) } }.getOrNull()
+            return runCatching { JSONObject(f.readText()).let { o -> o.optInt("turn").let { t -> PdfSource(o.getString("pdf"), o.getInt("page"), o.getInt("w"), o.getInt("h"), o.getLong("crc") xor (t.toLong() shl 32), t) } } }.getOrNull()
         }
 
         fun file(store: ArtworkStore, key: String): File? =

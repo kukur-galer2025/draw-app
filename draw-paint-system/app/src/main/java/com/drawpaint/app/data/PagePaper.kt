@@ -11,6 +11,7 @@ import com.drawpaint.app.engine.DocMeta
 import com.drawpaint.app.engine.LayerMeta
 import com.drawpaint.app.engine.LayerType
 import com.drawpaint.app.engine.PaintRenderer
+import com.drawpaint.app.engine.QuarterTurn
 import com.drawpaint.app.engine.TILE
 import com.drawpaint.app.tr
 import org.json.JSONArray
@@ -33,6 +34,9 @@ sealed interface PagePaper : Closeable {
     /** Isi [out] dengan bagian halaman mulai dari ([l], [t]), [scale] piksel per piksel halaman. */
     fun draw(out: Bitmap, l: Float, t: Float, scale: Float)
 
+    /** Gambar seluruh kertasnya sebagai garis dan huruf di [c]; false = hanya ada sebagai gambar. */
+    fun paint(c: Canvas): Boolean = false
+
     override fun close() = Unit
 
     companion object {
@@ -42,8 +46,15 @@ sealed interface PagePaper : Closeable {
         private const val KEPT = 6
 
         /** Catat kertas halaman, baru dibuat atau baru diganti. */
-        fun note(dir: File, used: Used) {
-            val before = noted(dir).filter { it != used }.take(KEPT)
+        fun note(dir: File, used: Used) = write(dir, used, noted(dir).filter { it != used }.take(KEPT))
+
+        /** Catatan halaman [from] untuk salinannya yang diputar [degrees] di [to]. */
+        internal fun turned(from: File, to: File, degrees: Int) {
+            val all = noted(from).map { it.copy(turn = Math.floorMod(it.turn + degrees, 360)) }
+            if (all.isNotEmpty()) write(to, all.first(), all.drop(1))
+        }
+
+        private fun write(dir: File, used: Used, before: List<Used>) {
             File(dir, FILE).writeText(used.toJson().apply { if (before.isNotEmpty()) put("before", JSONArray(before.map { it.toJson() })) }.toString())
         }
 
@@ -64,9 +75,9 @@ sealed interface PagePaper : Closeable {
             val layer = layer(meta) ?: return null
             PdfSource.of(store.dir(id))?.let { s ->
                 val file = PdfSource.file(store, s.key)?.takeIf { it.exists() } ?: return null
-                return if (s.width == meta.width && s.height == meta.height && PdfSource.print(store, id, layer.id) == s.paper) PdfPaper(file, s) else null
+                return if (s.fits(meta) && PdfSource.print(store, id, layer.id) == s.paper) PdfPaper(file, s) else null
             }
-            return made(store, id, meta, layer, paper)?.takeIf { it.used.template.isEmpty() && !it.used.paper.plain }?.let { DrawnPaper(it.used.paper, it.used.month, it.w, it.h) }
+            return made(store, id, meta, layer, paper)?.takeIf { it.used.template.isEmpty() && !it.used.paper.plain }?.let { DrawnPaper(it.used, it.w, it.h) }
         }
 
         /** Kertas halaman [id] sekarang. [book] = kertas bukunya. Membaca berkas: jangan dari thread utama. */
@@ -93,12 +104,12 @@ sealed interface PagePaper : Closeable {
             val kept = KeptPaper(store, id, meta, layer)
             fun fit(u: Used): Made? {
                 if (u.template.isEmpty()) {
-                    if (kept.madeBy(DrawnPaper(u.paper, u.month, meta.width, meta.height))) return Made(u, meta.width, meta.height)
+                    if (kept.madeBy(DrawnPaper(u, meta.width, meta.height))) return Made(u, meta.width, meta.height)
                     // Sampai versi 0.10, papan yang diperluas tetap polos di bagian barunya.
                     val w = u.paper.widthPx; val h = u.paper.heightPx
-                    return if (w <= meta.width && h <= meta.height && kept.madeBy(DrawnPaper(u.paper, u.month, w, h))) Made(u, w, h) else null
+                    return if (w <= meta.width && h <= meta.height && kept.madeBy(DrawnPaper(u, w, h))) Made(u, w, h) else null
                 }
-                val image = own.render(u.template, u.paper, meta.width, meta.height) ?: return null
+                val image = (if (own.get(u.template) != null) u.image(store, meta.width, meta.height) else null) ?: return null
                 return try { if (kept.madeBy(PicturePaper(image))) Made(u, meta.width, meta.height) else null } finally { image.recycle() }
             }
             val made = (noted + guesses).distinct().firstNotNullOfOrNull(::fit)
@@ -111,16 +122,21 @@ sealed interface PagePaper : Closeable {
     /** Kertas yang dikenali, digambar seluas [w]×[h] piksel dari sudut kiri atas halamannya. */
     private class Made(val used: Used, val w: Int, val h: Int)
 
-    /** Kertas sebuah halaman: polanya untuk [month] (kalender), atau [template] buatan pengguna. */
-    data class Used(val paper: PaperSpec, val month: YearMonth = YearMonth.now(), val template: String = "") {
-        fun toJson(): JSONObject = JSONObject().put("paper", paper.toJson()).put("month", month.toString()).apply { if (template.isNotEmpty()) put("template", template) }
+    /** Kertas sebuah halaman: polanya untuk [month] (kalender), atau [template] buatan pengguna. [turn] = halamannya sudah diputar sekian derajat. */
+    data class Used(val paper: PaperSpec, val month: YearMonth = YearMonth.now(), val template: String = "", val turn: Int = 0) {
+        fun toJson(): JSONObject = JSONObject().put("paper", paper.toJson()).put("month", month.toString())
+            .apply { if (template.isNotEmpty()) put("template", template); if (turn != 0) put("turn", turn) }
 
         /** Gambarnya seukuran [w]×[h] piksel. Null = polos. */
-        fun image(store: ArtworkStore, w: Int, h: Int): Bitmap? =
-            if (template.isEmpty()) paper.renderPattern(month, w, h) else PageTemplates(store).render(template, paper, w, h) ?: throw IOException(tr("Template ini sudah dihapus"))
+        fun image(store: ArtworkStore, w: Int, h: Int): Bitmap? {
+            val lying = turn % 180 != 0
+            val a = if (lying) h else w; val b = if (lying) w else h
+            val upright = if (template.isEmpty()) paper.renderPattern(month, a, b) else PageTemplates(store).render(template, paper, a, b) ?: throw IOException(tr("Template ini sudah dihapus"))
+            return if (turn == 0 || upright == null) upright else QuarterTurn.bitmap(upright, turn).also { if (it !== upright) upright.recycle() }
+        }
 
         companion object {
-            fun fromJson(o: JSONObject) = Used(PaperSpec.fromJson(o.getJSONObject("paper")), YearMonth.parse(o.getString("month")), o.optString("template"))
+            fun fromJson(o: JSONObject) = Used(PaperSpec.fromJson(o.getJSONObject("paper")), YearMonth.parse(o.getString("month")), o.optString("template"), o.optInt("turn"))
         }
     }
 
@@ -165,8 +181,10 @@ private class PdfPaper(file: File, private val source: PdfSource) : PagePaper {
         out.eraseColor(Color.WHITE)
         pdf.openPage(source.index).use { p ->
             val m = Matrix()
-            m.setScale(source.width * scale / p.width, source.height * scale / p.height)
-            m.postTranslate(-l * scale, -t * scale)
+            m.setScale(source.width.toFloat() / p.width, source.height.toFloat() / p.height)
+            source.turned.after(m)
+            m.postTranslate(-l, -t)
+            m.postScale(scale, scale)
             p.render(out, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         }
     }
@@ -185,7 +203,10 @@ private class PicturePaper(private val image: Bitmap) : PagePaper {
 }
 
 /** Pola kertas seluas [w]×[h] piksel halaman. */
-private class DrawnPaper(private val spec: PaperSpec, private val month: YearMonth, private val w: Int, private val h: Int) : PagePaper {
+private class DrawnPaper(private val used: PagePaper.Used, private val w: Int, private val h: Int) : PagePaper {
+    private val spec = used.paper
+    /** Halamannya sebelum diputar. */
+    private val turn = if (used.turn % 180 == 0) QuarterTurn(used.turn, w, h) else QuarterTurn(used.turn, h, w)
     override val from = PaintRenderer.SHARP_MIN_SCALE
 
     override fun draw(out: Bitmap, l: Float, t: Float, scale: Float) {
@@ -194,8 +215,18 @@ private class DrawnPaper(private val spec: PaperSpec, private val month: YearMon
         c.scale(scale, scale)
         c.translate(-l, -t)
         c.clipRect(0f, 0f, w.toFloat(), h.toFloat())
+        turn.on(c)
         PaperTextures.draw(c, spec)
-        PaperTemplates.draw(c, spec, w.toFloat(), h.toFloat(), month)
+        PaperTemplates.draw(c, spec, turn.w.toFloat(), turn.h.toFloat(), used.month)
+    }
+
+    override fun paint(c: Canvas): Boolean {
+        if (spec.texture != PaperTexture.SMOOTH) return false
+        c.save()
+        turn.on(c)
+        PaperTemplates.draw(c, spec, turn.w.toFloat(), turn.h.toFloat(), used.month)
+        c.restore()
+        return true
     }
 }
 

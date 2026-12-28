@@ -24,7 +24,7 @@ class OpenQuestion(val book: Notebook, val pageIndex: Int, val pageId: String, v
  */
 object Questions {
     const val MAX_CLEARED = 1000
-    private const val FILE = "questions.json"
+    internal const val FILE = "questions.json"
     /** Naikkan saat aturan pengenalannya berubah, supaya halaman lama dibaca ulang. */
     private const val RULES = 1
 

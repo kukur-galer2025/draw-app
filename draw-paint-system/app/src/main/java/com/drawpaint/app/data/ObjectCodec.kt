@@ -10,6 +10,7 @@ import com.drawpaint.app.engine.Para
 import com.drawpaint.app.engine.RichText
 import com.drawpaint.app.engine.ShapeKind
 import com.drawpaint.app.engine.ShapeSpec
+import com.drawpaint.app.engine.Tables
 import com.drawpaint.app.engine.TextRun
 import com.drawpaint.app.engine.TextSide
 import com.drawpaint.app.engine.TextSpec
@@ -36,9 +37,17 @@ object ObjectCodec {
     /** [head] sebagai teks yang pasti muat di satu catatan; gaya hurufnya yang mengalah bila terlalu banyak. */
     fun line(s: VectorStroke): String {
         val full = head(s).toString()
-        val text = s.obj?.text ?: return full
-        if (full.toByteArray().size <= MAX_LINE) return full
-        return head(s.copy(obj = s.obj.copy(text = text.copy(body = RichText.plain(text.body.text).copy(paras = text.body.paras))))).toString()
+        val o = s.obj ?: return full
+        fun fits(t: String) = t.length * 3 <= MAX_LINE || t.toByteArray().size <= MAX_LINE
+        fun slim(change: (RichText) -> RichText): String {
+            fun one(t: TextSpec) = t.copy(body = change(t.body))
+            return head(s.copy(obj = o.copy(text = o.text?.let(::one), cells = o.cells.map { it?.let(::one) }))).toString()
+        }
+        if (Tables.words(o).isEmpty() && o.text == null || fits(full)) return full
+        slim { RichText.plain(it.text).copy(paras = it.paras) }.let { if (fits(it)) return it }
+        // Hanya dari berkas yang tidak dibuat aplikasi ini: lebih baik terpotong daripada halamannya gagal disimpan.
+        var most = RichText.MAX_LENGTH
+        while (true) { slim { RichText.plain(it.text.take(most)) }.let { if (fits(it) || most == 0) return it }; most /= 2 }
     }
 
     fun brush(head: JSONObject): BrushSettings = if (head.has(KEY)) holder else BrushCodec.fromJson(head)
@@ -49,6 +58,7 @@ object ObjectCodec {
         if (o.crop != Crop.WHOLE) put("c", JSONArray().put(o.crop.l.toDouble()).put(o.crop.t.toDouble()).put(o.crop.r.toDouble()).put(o.crop.b.toDouble()))
         o.text?.let { put("t", text(it)) }
         o.shape?.let { put("q", shape(it)) }
+        if (o.cells.any { it != null }) put("k", JSONArray().apply { o.cells.forEachIndexed { i, t -> if (t != null) put(JSONArray().put(i).put(text(t))) } })
         if (o.group != 0L) put("g", o.group)
         if (o.opacity != 1f) put("a", o.opacity.toDouble())
         if (o.locked) put("x", true)
@@ -65,7 +75,14 @@ object ObjectCodec {
         group = o.optLong("g", 0L),
         opacity = o.optDouble("a", 1.0).toFloat().coerceIn(0f, 1f),
         locked = o.optBoolean("x", false),
-    )
+    ).let { p -> Tables.adopted(o.optJSONArray("k")?.let { cells(p, it) } ?: p) }
+
+    private fun cells(o: PageObject, a: JSONArray): PageObject {
+        val s = o.shape ?: return o
+        val all = arrayOfNulls<TextSpec>(s.rows * s.cols)
+        for (i in 0 until a.length()) a.optJSONArray(i)?.let { c -> val at = c.optInt(0, -1); if (at in all.indices) all[at] = c.optJSONObject(1)?.let(::text) }
+        return if (all.all { it == null }) o else o.copy(cells = all.toList())
+    }
 
     private fun text(t: TextSpec): JSONObject = JSONObject().put("s", t.body.text).put("z", t.size.toDouble()).put("c", t.color).put("w", t.wrap.toDouble()).apply {
         if (t.font.isNotEmpty()) put("f", t.font)
@@ -103,7 +120,10 @@ object ObjectCodec {
         if (s.end != Tip.NONE) put("b", s.end.ordinal)
         if (s.corner != 0f) put("r", s.corner.toDouble())
         if (s.bend != 0f) put("n", s.bend.toDouble())
-        if (s.kind == ShapeKind.TABLE) { put("y", s.rows); put("x", s.cols) }
+        if (s.kind == ShapeKind.TABLE || s.rows != 3 || s.cols != 3) { put("y", s.rows); put("x", s.cols) }
+        if (s.wide.isNotEmpty()) put("W", weights(s.wide))
+        if (s.tall.isNotEmpty()) put("H", weights(s.tall))
+        if (s.head) put("e", true)
     }
 
     /** Bentuk yang belum dikenal versi ini tampil sebagai persegi. */
@@ -116,9 +136,15 @@ object ObjectCodec {
         corner = o.optDouble("r", 0.0).toFloat().coerceIn(0f, 1f),
         bend = o.optDouble("n", 0.0).toFloat().coerceIn(-MAX_BEND, MAX_BEND),
         rows = o.optInt("y", 3).coerceIn(1, MAX_CELLS), cols = o.optInt("x", 3).coerceIn(1, MAX_CELLS),
-    )
+        head = o.optBoolean("e", false),
+    ).let { it.copy(wide = weights(o.optJSONArray("W"), it.cols), tall = weights(o.optJSONArray("H"), it.rows)) }
 
-    const val MAX_CELLS = 20
+    private fun weights(w: List<Float>) = JSONArray().apply { w.forEach { put(it.toDouble()) } }
+    /** Yang jumlahnya tidak cocok atau tidak masuk akal berarti semuanya sama. */
+    private fun weights(a: JSONArray?, n: Int): List<Float> =
+        a?.takeIf { it.length() == n }?.let { List(n) { i -> f(it, i) } }?.takeIf { w -> w.all { it > 0f && it.isFinite() } } ?: emptyList()
+
+    const val MAX_CELLS = Tables.MAX
     const val MAX_BEND = 1.5f
 
     private fun style(s: CharStyle): JSONObject = JSONObject().apply {

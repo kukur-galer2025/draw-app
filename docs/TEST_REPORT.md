@@ -1,6 +1,6 @@
 # Laporan pengujian
 
-Versi 0.13.0, 27 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
+Versi 0.14.0, 28 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 **Belum diuji di perangkat asli.** Tekanan pena, telapak, jeda layar, pemindai, transkrip, proyektor, dan kolaborasi antardua perangkat belum terbukti di sana. Lihat [DEVICE_TEST_CHECKLIST.md](DEVICE_TEST_CHECKLIST.md).
 
@@ -8,12 +8,12 @@ Versi 0.13.0, 27 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 | Pemeriksaan | Hasil |
 |---|---|
-| Tes aplikasi (`testDebugUnitTest`) | 657 tes: 656 lolos, 0 gagal, 1 dilewati. Di putaran pertama satu tes gagal karena server uji lokal sesaat menolak sambungan; tes itu lolos di tiga putaran berikutnya |
-| Tes integrasi dengan server lokal | 17, termasuk dalam angka di atas |
-| Tes server (PHPUnit) | 158 lolos, 0 gagal |
+| Tes aplikasi (`testDebugUnitTest`) | 687 tes: 686 lolos, 0 gagal, 1 dilewati. Setelah itu satu terjemahan bahasa Inggris diperbaiki dan hanya `I18nTest` yang diulang (lolos) |
+| Tes integrasi dengan server lokal | 19, termasuk dalam angka di atas |
+| Tes server (PHPUnit) | 160 lolos, 0 gagal |
 | Gaya kode PHP (Pint) | Bersih |
-| Android Lint | 0 error, 188 peringatan, 1 petunjuk. 159 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
-| Build rilis (R8) | Berhasil, 22,0 MB (0.12.0: 21,6 MB). Tanda tangan dan izinnya sama dengan 0.12.0. Varian emulator dicoba dari pemasangan baru dalam bahasa Inggris: lembar akun dan tombol Google (0.13.0), serta di 0.12.0 buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
+| Android Lint | 0 error, 191 peringatan, 1 petunjuk. 162 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
+| Build rilis (R8) | Berhasil, 22,0 MB. Tanda tangan dan izinnya sama dengan 0.13.0. Varian emulator dicoba dari pemasangan baru dalam bahasa Inggris: tabel, putar halaman, mengetik di tabel yang terputar, pencarian isi sel, serta ekspor PDF, SVG, dan Word (0.14.0), lembar akun dan tombol Google (0.13.0), serta di 0.12.0 buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
 | Memperbarui dari 0.11.0 | Lolos di emulator (build debug, tanpa akun). Dua buku, lima halaman, dan kartu hafalannya tetap ada. Ke-312 berkas data sama persis sebelum dan sesudah |
 | Memperbarui dari 0.10.0 | Lolos di emulator (build debug). Buku dua halaman, rekaman, sketsa empat layer, folder, favorit, dan akun dari 0.10.0 tetap utuh. Berkas isi halaman sama persis sebelum dan sesudah. Goresan yang dibuat offline di 0.10.0 terkirim sekali setelah pembaruan |
 | Tes tampilan otomatis | Tidak ada. Tampilan dicoba langsung di emulator |
@@ -43,6 +43,10 @@ Satu tes yang dilewati adalah konversi PowerPoint dan Word, yang butuh LibreOffi
 | Sejak terakhir kubuka | `NewsTest` |
 | Halaman bercerita | `StoryTest`, di server `StoryTest` |
 | Masuk dengan Google | `GoogleSignInTest`, di server `AuthTest` |
+| Tabel | `TablesTest`, `PageObjectTest` |
+| Putar halaman | `PageTurnTest`, `ServerIntegrationTest`, di server `PageTest` |
+| Tautan balik | `PageLinkTest` |
+| Ekspor SVG | `SvgExportTest` |
 | Terjemahan lengkap | `I18nTest` |
 
 Tema, putaran layar, dan dokumen versi lama diperiksa di emulator, bukan lewat tes otomatis.
@@ -77,9 +81,13 @@ Di emulator: impor PDF 160 halaman ±42 detik, ekspornya ±6 detik.
 - Sejak terakhir kubuka: tulisan dua klien uji, termasuk halaman baru yang dibuat temannya, diputar ulang dengan nama yang benar.
 - Halaman bercerita: link dengan suara dan tanpa suara (satu dan lima halaman), stabilo yang ditimpa tulisan, dibuka di Chrome ukuran laptop dan HP. Hasil akhirnya sama dengan halaman aslinya. Link yang dicabut langsung mati dan isinya hilang dari server; batal di tengah dan tanpa internet tidak meninggalkan sisa. Belum dicoba di Safari dan iPhone.
 - Masuk dengan Google: tombolnya tampil di Chrome dengan Client ID asli dan di aplikasi (tablet, HP, terang, gelap). Alur sesudahnya dicoba dengan jawaban Google tiruan: akun baru, menghubungkan akun lama, kata sandi salah, membuat kata sandi, dan menghapus akun.
+- Tabel: mengetik di sel, menambah dan menghapus baris dan kolom, melebarkan, dua tabel berurutan, di tablet dan HP, terang dan gelap.
+- Putar halaman: empat putaran sama dengan semula. Di buku bersama, komentar ikut pindah ke tempat yang benar, dan halaman yang diputar teman langsung berganti di tablet. Temannya klien uji, bukan aplikasi kedua.
+- Ekspor area dari halaman PDF: teksnya tetap bisa dicari dan terpotong tepat di tepi halaman.
 
 ## Belum pernah terjadi, jadi belum terbukti
 
-- Masuk dengan akun Google sungguhan. Emulatornya tidak punya layanan Google, dan APK rilis serta domain draw.amania.id yang terdaftar di Google hanya bisa dicoba setelah server diperbarui.
+- Masuk dengan akun Google sungguhan. Emulatornya tidak punya layanan Google.
+- Tabel yang diubah bersamaan dari dua aplikasi.
 - Perlindungan saat memori grafis habis sudah dibuat, tetapi kegagalan yang sebenarnya belum pernah muncul saat diuji.
 - TalkBack belum dicoba dari awal sampai akhir.

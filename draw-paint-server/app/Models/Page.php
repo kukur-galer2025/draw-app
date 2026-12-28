@@ -20,6 +20,7 @@ class Page extends Model
             'paper' => 'array',
             'preview' => 'array',
             'text' => 'array',
+            'turned' => 'array',
             'position' => 'integer',
             'snapshot_seq' => 'integer',
             'ops_floor' => 'integer',

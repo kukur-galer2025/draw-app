@@ -1,5 +1,32 @@
 # Catatan perubahan
 
+## 0.14.0 (28 Desember 2026)
+
+### Tabel
+- **Sisipkan → Tabel** menaruh tabel di halaman. Isi selnya dengan ketikan, atau tulis langsung di atasnya dengan pena.
+- Baris dan kolom bisa ditambah, dihapus, dan diatur lebarnya. Baris judul bisa dinyalakan atau dimatikan.
+- Isi sel ikut tersalin ke ekspor PDF, Word, dan SVG.
+- Tabel baru mencari tempat kosong, jadi tidak menumpuk di atas tabel yang sudah ada.
+
+### Tautan balik
+- Panel halaman menampilkan halaman lain yang menautkan halaman ini. Ketuk untuk membukanya.
+
+### Putar halaman
+- Satu halaman, beberapa halaman terpilih, atau halaman PDF bisa diputar 90 derajat. Tulisan, gambar, teks, komentar, dan tautannya ikut berputar, dan empat putaran kembali persis seperti semula.
+- Di buku bersama, halaman teman ikut berganti. Kalau teman sedang membuka halaman itu, aplikasi meminta menunggu dulu.
+- "Ganti kertas" bisa meluruskan garis kertas pada halaman yang sudah diputar.
+
+### Ekspor
+- Ekspor hanya area yang dipilih, sebagai gambar, PDF, atau SVG. Teks PDF di dalam area tetap bisa dicari.
+- Ekspor halaman sebagai **SVG**, yang tetap tajam di ukuran berapa pun.
+
+### Perbaikan
+- Halaman mendatar tampil utuh di kartu beranda dan di daftar halaman web.
+
+### Perlu diketahui
+- Teman yang memakai buku bersama sebaiknya ikut memperbarui. Versi 0.13.0 membuang isi sel kalau tabelnya diubah dari sana.
+- Goresan yang ditulis teman di halaman lama tepat saat halaman itu diputar tertinggal di halaman lama, yang masuk ke tempat sampah.
+
 ## 0.13.0 (27 Desember 2026)
 
 ### Masuk dengan Google

@@ -1,6 +1,8 @@
 package com.drawpaint.app.data.cloud
 
 import android.util.Log
+import com.drawpaint.app.engine.QuarterTurn
+import com.drawpaint.app.data.PageTurn
 import com.drawpaint.app.data.reasonOf
 import com.drawpaint.app.data.storageFull
 import com.drawpaint.app.data.text
@@ -265,6 +267,7 @@ class SyncSession(
             // Halaman yang ditambahkan saat buku tidak dibuka (disalin dari buku lain, dipulihkan dari Sampah).
             if (_role.value.canEdit) notebook.pages.filter { it !in link.pages }.forEach { if (ensureRemotePage(it) != null) needsSend(it) }
             refreshPages()
+            if (outlineWaits) refreshMeta()
             pull()
             pushNow()
             adoptBehind()
@@ -627,11 +630,14 @@ class SyncSession(
     private suspend fun ensureRemotePage(local: String): String? {
         link.pages[local]?.let { return it }
         if (local !in notebook.pages) return null
-        val res = cloud.api.post("/api/v1/notebooks/${link.remoteId}/pages",
-            JSONObject().put("client_ref", local).put("position", notebook.pages.indexOf(local)), socketId())
+        val body = JSONObject().put("client_ref", local).put("position", notebook.pages.indexOf(local)).turnedFrom(store, link, local)
+        val res = cloud.api.post("/api/v1/notebooks/${link.remoteId}/pages", body, socketId())
         val id = res.getJSONObject("data").getString("id")
         link.pages[local] = id
+        PageTurn.told(store, local)
         save()
+        // Komentar di halaman yang diputar dipindahkan server, dan kabarnya hanya dikirim ke anggota lain.
+        if (body.has("turned")) runCatching { loadComments() } else placeComments()
         return id
     }
 
@@ -1091,6 +1097,9 @@ class SyncSession(
         OnlineMember(it.optLong("id"), it.text("name"), it.text("color", "#3949AB"), it.text("role"))
     }
 
+    /** Daftar isi dari server menyebut halaman yang belum ada di sini. */
+    private var outlineWaits = false
+
     private suspend fun refreshMeta() {
         val nb = cloud.api.get("/api/v1/notebooks/${link.remoteId}").getJSONObject("data")
         val role = CloudRole.of(nb.text("role"))
@@ -1105,7 +1114,8 @@ class SyncSession(
         // Rak milik pengguna ini (dari perangkatnya yang lain) dan daftar isi buku (dari anggota mana pun).
         var next = notebook
         ShelfSync.applyShelf(next, nb.optJSONObject("shelf"))?.let { next = it }
-        ShelfSync.applyOutline(next, nb.optJSONObject("settings"), link)?.let { next = it; link.outlineSentAt = it.outlineUpdatedAt; save() }
+        val outline = ShelfSync.applyOutline(next, nb.optJSONObject("settings"), link)?.also { next = it; link.outlineSentAt = it.outlineUpdatedAt; save() }
+        outlineWaits = outline != null && outline.outlineUpdatedAt < (nb.optJSONObject("settings")?.optLong("outline_updated_at") ?: 0L)
         ShelfSync.applySource(next, nb.optJSONObject("settings"))?.let { next = it }
         if (next != notebook) {
             notebook = notebooks.commit(notebook, next, touch = false)
@@ -1128,7 +1138,7 @@ class SyncSession(
             if (link.localPage(rid) != null) return@forEachIndexed
             // Halaman kita sendiri yang dibuat dengan client_ref = id lokal.
             val ref = rp.text("client_ref")
-            if (ref.isNotEmpty() && ref in nb.pages) { link.pages[ref] = rid; return@forEachIndexed }
+            if (ref.isNotEmpty() && ref in nb.pages) { link.pages[ref] = rid; PageTurn.told(store, ref); return@forEachIndexed }
             val local = CloudSync.createLocalPage(cloud, store, notebooks, nb, link.remoteId, rp, i + 1)
             CloudSync.rememberBase(store, link, local, rp)
             val base = rp.optJSONObject("snapshot")?.optLong("seq") ?: 0L
@@ -1138,7 +1148,11 @@ class SyncSession(
             link.pages[local] = rid
             nb = nb.copy(pages = nb.pages + local)
             changed = true
-            if (watch.on && rp.optLong("created_by") != me) noteAdopted(local, withContext(Dispatchers.Default) { watch.content(local) }, emptySet(), null)
+            val mine = rp.optLong("created_by") == me
+            // Pengganti halaman yang diputar: isinya bukan tulisan baru, dan semua yang menempel di halaman lamanya ikut pindah.
+            val old = turnOf(rp, link, nb.pages)
+            if (old != null) nb = PageTurn.follow(notebooks, nb, mapOf(old.from to PageTurn.Move(local, store.meta(old.from).let { QuarterTurn(old.degrees, it.width, it.height) })), mine)
+            else if (watch.on && !mine) noteAdopted(local, withContext(Dispatchers.Default) { watch.content(local) }, emptySet(), null)
         }
         // Isi yang diganti anggota lain, atau perangkat kita yang lain, selama buku ini tidak dibuka.
         for (rp in remote) {
@@ -1163,6 +1177,7 @@ class SyncSession(
         if (newOrder != nb.pages) { nb = nb.copy(pages = newOrder); changed = true }
         lastRemoteOrder = remoteIds
         save()
+        placeComments()
         if (changed) {
             notebook = notebooks.commit(before, nb)
             _updates.tryEmit(notebook)
@@ -1174,13 +1189,18 @@ class SyncSession(
     private val _comments = MutableStateFlow<List<NoteComment>>(emptyList())
     /** Semua komentar buku ini (komentar di halaman yang belum ada di perangkat ini dilewati). */
     val comments: StateFlow<List<NoteComment>> = _comments
+    @Volatile private var commentRows: List<JSONObject> = emptyList()
     val myId get() = me
     private val commentsBase get() = "/api/v1/notebooks/${link.remoteId}/comments"
 
     private suspend fun loadComments() {
         val data = cloud.api.get(commentsBase).getJSONArray("data").objects()
-        _comments.value = data.mapNotNull { o -> NoteComment.from(o) { link.localPage(it) } }
+        commentRows = data
+        placeComments()
     }
+
+    /** Komentar bisa tiba lebih dulu daripada halamannya, jadi dicocokkan lagi setiap daftar halaman berubah. */
+    private fun placeComments() { _comments.value = commentRows.mapNotNull { o -> NoteComment.from(o) { link.localPage(it) } } }
 
     /** Anggota lain yang bisa disebut dengan @ di komentar; tanpa internet, yang sedang online saja. */
     suspend fun mentionable(): List<OnlineMember> = withContext(Dispatchers.IO) {

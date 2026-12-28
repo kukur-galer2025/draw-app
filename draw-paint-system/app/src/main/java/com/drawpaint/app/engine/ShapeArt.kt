@@ -9,6 +9,8 @@ import kotlin.math.max
 
 /** Gambar satu bentuk; bisa digambar berulang kali, pojok kiri atas kotaknya di titik nol kanvas. */
 class ShapeArt(private val s: ShapeSpec, private val w: Float, h: Float) {
+    /** Tinggi baris judul tabel; 0 = tidak ada. */
+    private val head = if (s.kind == ShapeKind.TABLE && s.head) Tables.edges(s.tall, s.rows, h)[1] else 0f
     private val lines = ShapeLines.of(s, w, h)
     private val tip = if (s.kind == ShapeKind.AXES) minOf(ShapeLines.tip(s.line, w), w * 0.2f, h * 0.2f) else ShapeLines.tip(s.line, w)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -27,6 +29,10 @@ class ShapeArt(private val s: ShapeSpec, private val w: Float, h: Float) {
 
     fun draw(c: Canvas) {
         if (s.filled) c.drawPath(path(lines[0], true), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = s.fill })
+        if (head > 0f) c.drawPath(
+            Path().apply { addRect(0f, 0f, w, head, Path.Direction.CW); op(path(lines[0], true), Path.Op.INTERSECT) },
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = s.color; alpha = (alpha * HEAD).toInt() },
+        )
         lines.forEachIndexed { i, p ->
             val start = if (s.straight) s.start else Tip.NONE
             val end = if (s.straight) s.end else if (s.kind == ShapeKind.AXES) Tip.SOLID else Tip.NONE
@@ -40,7 +46,7 @@ class ShapeArt(private val s: ShapeSpec, private val w: Float, h: Float) {
 
     /** Bentuk ini menyentuh kotak ([l], [t], [r], [b]); potongan yang kosong tidak perlu dibuat. */
     fun touches(l: Float, t: Float, r: Float, b: Float): Boolean {
-        if (s.filled) return true
+        if (s.filled || t < head) return true
         val m = s.line / 2 + 1.5f + if (s.kind.closed) 0f else tip
         for (p in lines) for (i in 0 until p.size / 2 - 1) {
             val x0 = p[i * 2]; val y0 = p[i * 2 + 1]; val x1 = p[i * 2 + 2]; val y1 = p[i * 2 + 3]
@@ -92,5 +98,10 @@ class ShapeArt(private val s: ShapeSpec, private val w: Float, h: Float) {
             left -= len
         }
         return p.copyOfRange(p.size - 4, p.size)
+    }
+
+    private companion object {
+        /** Kepekatan latar baris judul terhadap warna garisnya. */
+        const val HEAD = 0.12f
     }
 }

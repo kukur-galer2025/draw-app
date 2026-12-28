@@ -40,6 +40,7 @@ import com.drawpaint.app.engine.PaintEngine
 import com.drawpaint.app.engine.Para
 import com.drawpaint.app.engine.RichText
 import com.drawpaint.app.engine.ShapeLines
+import com.drawpaint.app.engine.Tables
 import com.drawpaint.app.engine.TextArt
 import com.drawpaint.app.engine.TextSide
 import com.drawpaint.app.engine.TextSpec
@@ -60,9 +61,9 @@ import androidx.compose.ui.graphics.Color
  * ketikan berhenti sebentar, jadi tidak ada yang hilang kalau aplikasinya ditutup.
  */
 @Stable
-internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?, private var layerId: String?, first: PageObject, firstQuad: FloatArray, cursor: Int, host: VectorStroke? = null) {
+internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?, private var layerId: String?, first: PageObject, firstQuad: FloatArray, cursor: Int, host: VectorStroke? = null, cell: Int = -1) {
     private val seed = start?.seed ?: engine.newObjectSeed()
-    private val session = System.nanoTime()
+    private var session = System.nanoTime()
     private val main = Handler(Looper.getMainLooper())
 
     var thing by mutableStateOf(first)
@@ -93,14 +94,91 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
     /** Letak dan lebarnya mengikuti bentuknya, jadi tidak diatur sendiri. */
     val inShape get() = host != null
 
+    /** Sel tabel yang sedang diisi; -1 = bukan tabel. */
+    var cell by mutableIntStateOf(cell)
+        private set
+    /** Tabel yang sedang diisi. */
+    var table by mutableStateOf(host?.obj?.takeIf { cell >= 0 })
+        private set
+
     init { hide() }
 
-    private fun hide() { layerId?.let { engine.conceal(it, seed, words = host != null) } }
+    private fun hide() { layerId?.let { engine.conceal(it, seed, words = host != null, cell = cell) } }
+
+    // ---------------------------------------------------------------- tabel
+
+    val row get() = cell / (table?.shape?.cols ?: 1)
+    val col get() = cell % (table?.shape?.cols ?: 1)
+    /** Sudut-sudut sel ini di halaman. */
+    val cellQuad: FloatArray? get() = table?.let { t ->
+        val r = Tables.rect(t, cell); val m = ObjectMath.matrix(host!!.quad, t.width, t.height)
+        FloatArray(8) { i -> val x = r[if (i / 2 == 1 || i / 2 == 2) 2 else 0]; val y = r[if (i / 2 >= 2) 3 else 1]; if (i % 2 == 0) m[0] * x + m[2] * y + m[4] else m[1] * x + m[3] * y + m[5] }
+    }
+    /** Panjang tulisan yang masih boleh di sini. */
+    val limit get() = table?.let { Tables.roomIn(it, cell) } ?: RichText.MAX_LENGTH
+    private val heading get() = table != null && row == 0 && table?.shape?.head == true
+    /** Huruf pertama di baris judul langsung tebal. */
+    private val opening get() = if (heading && body.text.isEmpty()) CharStyle(bold = true) else null
+
+    /** Pindah ke sel [next]; papan ketiknya tetap terbuka. */
+    private fun enter(next: Int, x: Float? = null, y: Float? = null) {
+        val h = host ?: return
+        cell = next; table = h.obj
+        session = System.nanoTime()
+        lastKind = 0; typing = null
+        val w = TextArt.cell(h, next, Tables.text(h.obj!!, next) ?: blankFor(h, next, spec), typing = true)!!
+        thing = w.obj!!; quad = w.quad
+        from = cursorAt(w, x, y); to = from
+        hide()
+        field?.show(fresh = true)
+    }
+
+    /** Sel sesudah atau sebelum ini; di sel terakhir, sesudahnya berarti baris baru. */
+    fun step(by: Int) {
+        if (table == null || closed) return
+        commit()
+        val t = host!!.obj!!
+        val next = cell + by
+        if (next < 0) return
+        if (next < Tables.count(t)) return enter(next)
+        if (t.shape!!.rows < Tables.MAX) reshape(cell + 1) { Tables.insertRow(it, it.shape!!.rows) }
+    }
+
+    /** Ketukan di ([x], [y]) mengenai sel lain di tabel yang sama. */
+    fun tapped(x: Float, y: Float): Boolean {
+        val h = host?.takeIf { table != null } ?: return false
+        if (!ObjectMath.hit(h.quad, x, y, 0f)) return false
+        commit()
+        val s = host!!; val o = s.obj!!
+        val p = ObjectMath.inside(s.quad, o.width, o.height, x, y) ?: return false
+        enter(Tables.at(o, p[0], p[1]), x, y)
+        return true
+    }
+
+    /** Ubah susunan tabelnya ([change]), lalu lanjut mengetik di sel [next]. */
+    fun reshape(next: Int, change: (PageObject) -> PageObject) {
+        if (table == null || closed) return
+        commit()
+        val h = host!!; val o = h.obj!!
+        val n = TextArt.fitted(change(o))
+        if (n == o) return
+        val s = h.with(n, ObjectMath.resized(h.quad, o.width, o.height, n.width, n.height))
+        remember(0)
+        engine.putShape(layerId!!, h, s, System.nanoTime())
+        host = s
+        enter(next.coerceIn(0, Tables.count(n) - 1))
+    }
+
+    fun addRow(below: Boolean) = reshape(if (below) cell + table!!.shape!!.cols else cell) { Tables.insertRow(it, if (below) row + 1 else row) }
+    fun addCol(after: Boolean) = reshape(row * (table!!.shape!!.cols + 1) + col + if (after) 1 else 0) { Tables.insertCol(it, if (after) col + 1 else col) }
+    fun dropRow() = reshape(min(row, table!!.shape!!.rows - 2) * table!!.shape!!.cols + col) { Tables.removeRow(it, row) }
+    fun dropCol() = reshape(row * (table!!.shape!!.cols - 1) + min(col, table!!.shape!!.cols - 2)) { Tables.removeCol(it, col) }
+    fun head(on: Boolean) = reshape(cell) { Tables.headed(it, on) }
 
     // ---------------------------------------------------------------- ketikan
 
     fun typed(start: Int, removed: Int, added: String) {
-        val t = TextTyping.type(body, start, removed, added, typing)
+        val t = TextTyping.type(body, start, removed, added, typing ?: opening)
         remember(if (added.length >= removed) 1 else 2, pause = added.any { it.isWhitespace() })
         typing = null
         put(spec.copy(body = t.body))
@@ -124,13 +202,13 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
     // ---------------------------------------------------------------- gaya
 
     /** Gaya huruf di kursor atau di seluruh pilihan. */
-    val style: CharStyle get() = typing ?: if (from == to) body.typingStyle(from) else body.styleAt(from)
+    val style: CharStyle get() = typing ?: opening ?: if (from == to) body.typingStyle(from) else body.styleAt(from)
     val para: Para get() = body.paras[body.paraAt(from)]
     val font get() = style.font ?: spec.font
     val size get() = style.size ?: spec.size
     val color get() = style.color ?: spec.color
 
-    fun on(test: (CharStyle) -> Boolean) = typing?.let(test) ?: body.all(from, to, test)
+    fun on(test: (CharStyle) -> Boolean) = (typing ?: opening)?.let(test) ?: body.all(from, to, test)
 
     /** Tanpa pilihan, gayanya berlaku untuk huruf berikutnya. */
     fun restyle(change: (CharStyle) -> CharStyle) {
@@ -175,7 +253,9 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
 
     // ---------------------------------------------------------------- urungkan
 
-    private class Snap(val thing: PageObject, val quad: FloatArray, val from: Int, val to: Int)
+    /** [host] dan [cell]: keadaan tabelnya saat itu, supaya baris yang terhapus bisa kembali selagi masih mengetik. */
+    private class Snap(val thing: PageObject, val quad: FloatArray, val from: Int, val to: Int, val host: VectorStroke?, val cell: Int)
+    private fun snap() = Snap(thing, quad, from, to, host, cell)
     private val past = ArrayList<Snap>()
     private val future = ArrayList<Snap>()
     private var lastKind = 0
@@ -189,7 +269,7 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
     private fun remember(kind: Int, pause: Boolean = false) {
         val now = System.currentTimeMillis()
         if (kind == 0 || kind != lastKind || now - lastAt > 1200) {
-            past.add(Snap(thing, quad, from, to))
+            past.add(snap())
             if (past.size > 200) past.removeAt(0)
         }
         lastKind = if (pause) 0 else kind
@@ -202,9 +282,18 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
     fun redo() = travel(future, past)
     private fun travel(a: ArrayList<Snap>, b: ArrayList<Snap>) {
         val s = a.removeLastOrNull() ?: return
-        b.add(Snap(thing, quad, from, to))
+        if (table != null) commit()
+        b.add(snap())
         lastKind = 0; typing = null
-        thing = s.thing; quad = s.quad; from = s.from; to = s.to
+        val h = host; val was = s.host
+        if (table != null && h != null && was != null) {
+            if (was.obj != h.obj) { engine.putShape(layerId!!, h, was, System.nanoTime()); host = was; table = was.obj }
+            val moved = cell != s.cell
+            cell = s.cell
+            put(s.thing.text!!)
+            if (moved) hide()
+        } else { thing = s.thing; quad = s.quad }
+        from = s.from; to = s.to
         canUndo = past.isNotEmpty(); canRedo = future.isNotEmpty()
         field?.show()
         later()
@@ -219,6 +308,14 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
     }
 
     private fun put(next: TextSpec) {
+        host?.takeIf { table != null }?.let { h ->
+            val w = TextArt.cell(h, cell, next, typing = true)!!
+            thing = w.obj!!; quad = w.quad
+            // Tulisannya melewati barisnya: tabelnya tumbuh sekarang juga.
+            val r = Tables.rect(h.obj!!, cell)
+            if (w.obj.height + h.obj.shape!!.line > r[3] - r[1]) commit()
+            return later()
+        }
         host?.let { h ->
             val w = TextArt.words(h, next, typing = true)!!
             thing = w.obj!!; quad = w.quad
@@ -241,6 +338,17 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
         main.removeCallbacks(save)
         if (closed) return
         val clean = body.clean()
+        host?.takeIf { table != null }?.let { h ->
+            val old = h.obj!!
+            val o = TextArt.fitted(Tables.put(old, cell, if (clean.text.isBlank()) null else spec.copy(body = clean)))
+            if (o == old) return
+            val next = h.with(o, ObjectMath.resized(h.quad, old.width, old.height, o.width, o.height))
+            engine.putShape(layerId!!, h, next, session)
+            host = next; table = o
+            val w = TextArt.cell(next, cell, spec, typing = true)!!
+            thing = w.obj!!; quad = w.quad
+            return
+        }
         host?.let { h ->
             var o = h.obj!!.copy(text = if (clean.text.isBlank()) null else spec.copy(body = clean))
             if (o == h.obj) return
@@ -289,11 +397,31 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
         /** Sunting [s] di [layerId]; kursornya di huruf yang diketuk ([x], [y]), atau di akhir. */
         fun open(engine: PaintEngine, layerId: String, s: VectorStroke, x: Float? = null, y: Float? = null): TextEditing {
             val own = TextArt.words(s)!!
-            val o = own.obj!!
-            val spec = o.text!!
-            val at = if (x == null || y == null) null else ObjectMath.inside(own.quad, o.width, o.height, x, y)
-            val cursor = if (at == null) spec.body.length else TextArt.layout(spec).let { l -> l.getOffsetForHorizontal(l.getLineForVertical((at[1] - spec.pad).roundToInt()), at[0] - spec.pad) }
-            return TextEditing(engine, s, layerId, o, own.quad.copyOf(), cursor, s.takeIf { it.obj!!.shape != null })
+            return TextEditing(engine, s, layerId, own.obj!!, own.quad.copyOf(), cursorAt(own, x, y), s.takeIf { it.obj!!.shape != null })
+        }
+
+        /** Isi sel tabel [s] yang diketuk di ([x], [y]), atau sel pertamanya. [size] = px dokumen, untuk tabel yang masih kosong. */
+        fun cell(engine: PaintEngine, layerId: String, s: VectorStroke, x: Float?, y: Float?, size: Float, color: Int, font: String): TextEditing {
+            val o = s.obj!!
+            val p = if (x == null || y == null) null else ObjectMath.inside(s.quad, o.width, o.height, x, y)
+            val cell = if (p == null) 0 else Tables.at(o, p[0], p[1])
+            val first = TextSpec(RichText.plain(""), size / ObjectMath.scaleX(s.quad, o.width), color, font, wrap = 1f)
+            val w = TextArt.cell(s, cell, Tables.text(o, cell) ?: blankFor(s, cell, first), typing = true)!!
+            return TextEditing(engine, s, layerId, w.obj!!, w.quad, cursorAt(w, x, y), s, cell)
+        }
+
+        /** Tulisan kosong untuk sel [cell]: gayanya seperti sel berisi terdekat di atas atau di kirinya, atau seperti [like]. */
+        private fun blankFor(s: VectorStroke, cell: Int, like: TextSpec): TextSpec {
+            val o = s.obj!!; val cols = o.shape!!.cols
+            val near = generateSequence(cell - cols) { it - cols }.takeWhile { it >= 0 }.firstNotNullOfOrNull { Tables.text(o, it) }
+                ?: (cell - 1 downTo 0).firstNotNullOfOrNull { Tables.text(o, it) } ?: like
+            return near.copy(body = RichText.plain("", Para(side = near.body.paras.firstOrNull()?.side ?: TextSide.START)))
+        }
+
+        private fun cursorAt(own: VectorStroke, x: Float?, y: Float?): Int {
+            val o = own.obj!!; val spec = o.text!!
+            val at = (if (x == null || y == null) null else ObjectMath.inside(own.quad, o.width, o.height, x, y)) ?: return spec.body.length
+            return TextArt.layout(spec).let { l -> l.getOffsetForHorizontal(l.getLineForVertical((at[1] - spec.pad).roundToInt()), at[0] - spec.pad) }
         }
 
         /** Mulai menulis di dalam bentuk [s] yang masih kosong. */
@@ -331,7 +459,6 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
-        filters = arrayOf(InputFilter.LengthFilter(RichText.MAX_LENGTH))
         highlightColor = (Accent.toArgbInt() and 0xFFFFFF) or 0x44000000
         pivotX = 0f; pivotY = 0f
         val ink = TextArt.paint(model.spec)
@@ -361,6 +488,7 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
     fun show(fresh: Boolean = false) {
         val spec = model.spec
         own = true
+        if (filters.firstOrNull()?.let { (it as? InputFilter.LengthFilter)?.max } != model.limit) filters = arrayOf(InputFilter.LengthFilter(model.limit))
         setTextSize(TypedValue.COMPLEX_UNIT_PX, spec.size)
         setTextColor(spec.color)
         typeface = TextArt.typeface(spec.font)
@@ -406,7 +534,20 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
     }
 
     /** Fokusnya baru diminta setelah terpasang di jendela: sebelum itu Compose tidak tahu dan tombol papan ketik fisik lari ke tempat lain. */
-    fun open() = run { post { if (!model.closed && isAttachedToWindow) { requestFocus(); input()?.showSoftInput(this, 0) } } }
+    fun open() = run {
+        post {
+            if (model.closed || !isAttachedToWindow) return@post
+            requestFocus()
+            // Selama lembar lain masih menutup, Android mengabaikan permintaan ini: diulang begitu jendelanya aktif lagi.
+            late = !hasWindowFocus()
+            if (!late) input()?.showSoftInput(this, 0)
+        }
+    }
+    private var late = false
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && late) open()
+    }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); open() }
 
     fun leave() { input()?.hideSoftInputFromWindow(windowToken, 0) }
@@ -457,6 +598,7 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
             KeyEvent.KEYCODE_I -> { model.on { it.italic }.let { on -> model.restyle { it.copy(italic = !on) } }; return true }
             KeyEvent.KEYCODE_U -> { model.on { it.underline }.let { on -> model.restyle { it.copy(underline = !on) } }; return true }
         }
+        if (code == KeyEvent.KEYCODE_TAB && model.table != null) { model.step(if (shift) -1 else 1); return true }
         if (code == KeyEvent.KEYCODE_TAB) { model.indent(if (shift) -1 else 1); return true }
         if (code == KeyEvent.KEYCODE_DEL && selectionStart == 0 && selectionEnd == 0 && model.eraseAtStart()) return true
         return super.onKeyDown(code, e)

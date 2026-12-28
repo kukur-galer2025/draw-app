@@ -65,17 +65,20 @@ object ShelfSync {
         val at = settings?.optLong("outline_updated_at") ?: return null
         if (at <= nb.outlineUpdatedAt) return null
         val arr = settings.optJSONArray("outline") ?: return null
+        var whole = true
+        fun local(page: String) = link.localPage(page).also { if (it == null) whole = false }
         val entries = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val local = link.localPage(o.text("page")) ?: return@mapNotNull null
+            val local = local(o.text("page")) ?: return@mapNotNull null
             OutlineEntry(local, o.text("title"), o.optInt("level").coerceIn(0, 1))
         }
         val links = settings.optJSONArray("links")?.let { a ->
-            (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { o -> linkFromJson(o) { link.localPage(it) } } }
+            (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { o -> linkFromJson(o, ::local) } }
         } ?: nb.links
         // Aplikasi versi lama tidak mengenal penanda: kalau tidak dikirim, milik sendiri dipertahankan.
-        val bookmarks = settings.optJSONArray("bookmarks")?.let { a -> (0 until a.length()).mapNotNull { link.localPage(a.optString(it)) } } ?: nb.bookmarks
-        return nb.copy(outline = entries, links = links, bookmarks = bookmarks, outlineUpdatedAt = at)
+        val bookmarks = settings.optJSONArray("bookmarks")?.let { a -> (0 until a.length()).mapNotNull { local(a.optString(it)) } } ?: nb.bookmarks
+        // Halamannya belum terunduh: dibaca sekali lagi nanti, supaya judul dan penandanya tidak hilang.
+        return nb.copy(outline = entries, links = links, bookmarks = bookmarks, outlineUpdatedAt = if (whole) at else maxOf(at - 1, nb.outlineUpdatedAt))
     }
 
     /** Asal buku yang dicatat pembuatnya (mis. hasil impor PDF), supaya di perangkat lain tetap masuk "Dokumen". Null bila tidak berubah. */
@@ -97,8 +100,11 @@ object ShelfSync {
         fun adopt(res: JSONObject): Boolean {
             val at = res.optLong("updated_at")
             if (at <= local.updatedAt) return false
-            val list = Tapes.parse(res.optJSONArray("tapes") ?: JSONArray()) { link.localPage(it) }
-            Tapes.saveState(file, TapeState(list, at, at))
+            var whole = true
+            val list = Tapes.parse(res.optJSONArray("tapes") ?: JSONArray()) { p -> link.localPage(p).also { if (it == null) whole = false } }
+            // Selotip di halaman yang belum terunduh: diambil sekali lagi pada sinkron berikutnya.
+            val now = if (whole) at else maxOf(at - 1, local.updatedAt)
+            Tapes.saveState(file, TapeState(list, now, now))
             return true
         }
         if (remoteAt > local.updatedAt && adopt(api.get(path))) return

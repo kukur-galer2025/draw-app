@@ -99,6 +99,7 @@ import com.drawpaint.app.data.InkTidy
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.PageLinks
 import com.drawpaint.app.data.PagePaper
+import com.drawpaint.app.data.PageTurn
 import com.drawpaint.app.data.PaletteTools
 import com.drawpaint.app.data.PaperColor
 import com.drawpaint.app.data.PaperPattern
@@ -125,6 +126,7 @@ import com.drawpaint.app.data.cloud.SyncSession
 import com.drawpaint.app.data.cloud.WaitingInk
 import com.drawpaint.app.data.quietly
 import com.drawpaint.app.data.reasonOf
+import com.drawpaint.app.data.ObjectCodec
 import com.drawpaint.app.engine.Adjustment
 import com.drawpaint.app.engine.AreaMath
 import com.drawpaint.app.engine.BrushPresets
@@ -154,6 +156,7 @@ import com.drawpaint.app.engine.PageObject
 import com.drawpaint.app.engine.PickKind
 import com.drawpaint.app.engine.Picks
 import com.drawpaint.app.engine.RichText
+import com.drawpaint.app.engine.Tables
 import com.drawpaint.app.engine.TextArt
 import com.drawpaint.app.engine.TextSpec
 import com.drawpaint.app.engine.VectorStroke
@@ -248,7 +251,7 @@ private fun panelOf(t: Tool) = when (t) {
 /** Tombol yang tidak mengubah isi, jadi tetap ada saat membaca dan bagi yang hanya boleh melihat. */
 private val READING_ACTIONS = setOf("gallery", "pages", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "split", "record", "summary", "cards", "tape", "focus", "flow", "settings")
 /** Tombol di luar daftar alat yang bisa diatur pengguna. */
-private val NOTE_EXTRAS = listOf("undo", "redo", "record", "summary", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "flow", "paper", "rename", "versions", "settings")
+private val NOTE_EXTRAS = listOf("undo", "redo", "record", "summary", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "flow", "paper", "turnpage", "rename", "versions", "settings")
 private val DRAW_EXTRAS = listOf("undo", "redo", "export", "workspace", "rename", "versions", "canvas", "settings")
 private val PAGES_WIDTH = 248.dp
 private val PANEL_WIDTH = 360.dp
@@ -395,6 +398,7 @@ fun EditorScreen(
     /** Lembar warna untuk bentuk: true = isinya, false = garisnya. */
     var shapeSheet by remember { mutableStateOf<Boolean?>(null) }
     var showFonts by remember { mutableStateOf(false) }
+    var tableSheet by remember { mutableStateOf(false) }
     /** Pipet dibuka dari alat Teks: warnanya untuk huruf, lalu alatnya kembali ke Teks. */
     var pipetText by remember { mutableStateOf(false) }
     val elements = remember { Elements(store) }
@@ -423,6 +427,14 @@ fun EditorScreen(
         cards = list
         // ioScope: tetap tersimpan walau buku langsung ditutup. Yang ditulis hanya perubahannya, jadi kartu yang baru datang dari perangkat lain aman.
         DrawPaintApp.ioScope.launch(Flashcards.writer) { quietly { Flashcards.commit(s.notebooks.cardsFile(s.notebook.id), before, list) } }
+    }
+    // Halaman diputar, di sini atau oleh teman: selotip dan kartunya pindah ke halaman pengganti.
+    val turns by PageTurn.version.collectAsState()
+    val turnsAtStart = remember { turns }
+    LaunchedEffect(turns) {
+        val s = note?.takeIf { turns != turnsAtStart } ?: return@LaunchedEffect
+        val (t, c) = withContext(Dispatchers.IO) { Tapes.load(s.notebooks.tapesFile(s.notebook.id)) to Flashcards.load(s.notebooks.cardsFile(s.notebook.id)) }
+        tapes = t; cards = c
     }
     // Ringkasan dan kartu buatan AI.
     val noteCloud = remember { Cloud.get(context) }
@@ -1050,13 +1062,17 @@ fun EditorScreen(
     }
 
     // ================================================================ ekspor (FL-04, FL-05, FL-06)
-    fun openExport(picked: List<String>? = null) {
+    /** Kotak yang sedang dipilih; null bila tidak ada pilihan. */
+    fun selectedArea(): FloatArray? = engine?.let { e -> e.pickedBounds() ?: e.selectionSnapshot()?.let { (mask, w, h) -> PageLinks.maskBounds(mask, w, h) } }
+
+    fun openExport(picked: List<String>? = null, onlyArea: Boolean = false) {
         panel = null
+        val area = selectedArea()
         settleMoves()
         val s = note
         exporting = ExportItem(
             name = s?.notebook?.name ?: artworkName, book = s?.notebook, pages = s?.notebook?.pages ?: listOf(artworkId), dpi = s?.paper?.dpi ?: 300,
-            current = s?.pageId, picked = picked,
+            current = s?.pageId, picked = picked, area = area, areaFirst = onlyArea && area != null,
             // Kanvas menghitung layer penyesuaian dan kliping, yang tidak ada di berkas tersimpan.
             canvas = if (s != null) null else ({ clear -> engine?.let { e -> suspendCancellableCoroutine { c -> e.export(clear) { bmp -> c.resume(bmp) } } } }),
             onTimelapse = if (recordFrames) ({ scope.launch { timelapseFrames = withContext(Dispatchers.IO) { store.timelapseFrames(artworkId).size } } }) else null,
@@ -1742,6 +1758,32 @@ fun EditorScreen(
         changeNotebook { nb -> s.notebooks.deletePages(nb, ids) to pageAfter(nb, ids, s.pageId) }
         toast(context, tr("%1\$s halaman dipindah ke Sampah", ids.size))
     }
+    /** Tulisan teman yang belum dimasukkan ke halaman [ids]; yang terbuka baru saja disimpan. */
+    fun settleFriends(s: NoteSession, ids: List<String>) {
+        val waiting = s.notebook.pages.filter { it in ids && it != s.pageId && PendingOps.has(store, it) && !WaitingInk.settle(store, it) }
+        require(waiting.isEmpty()) { tr("Ada tulisan teman yang belum dimuat di hal. %1\$s. Buka halaman itu sekali, lalu ulangi.",
+            waiting.joinToString(", ") { (s.notebook.pages.indexOf(it) + 1).toString() }) }
+    }
+    fun turnPages(ids: List<String>, degrees: Int) {
+        val s = note ?: return
+        if (busy != null) return
+        // Goresan yang sedang ditulis teman akan tertinggal di halaman lama.
+        val there = sync?.let { c -> c.members.value.filter { m -> m.id != c.myId && c.viewing.value[m.id] in ids } }.orEmpty()
+        if (there.isNotEmpty()) {
+            Toast.makeText(context, tr("%1\$s sedang membuka halaman ini. Putar setelah halamannya ditutup, supaya tulisannya tidak tertinggal.", there.joinToString(", ") { it.name }), Toast.LENGTH_LONG).show()
+            return
+        }
+        changeNotebook { nb ->
+            busy = if (ids.size > 1) tr("Memutar %1\$s halaman…", ids.size) else tr("Memutar halaman…")
+            try {
+                settleFriends(s, ids)
+                val (next, new) = s.notebooks.turnPages(nb, ids, degrees)
+                next to (new[s.pageId] ?: s.pageId)
+            } finally {
+                busy = null
+            }
+        }
+    }
     fun sendPages(ids: List<String>, target: PageTarget, move: Boolean) {
         val s = note ?: return
         busy = if (move) tr("Memindahkan halaman…") else tr("Menyalin halaman…")
@@ -1749,9 +1791,7 @@ fun EditorScreen(
             DrawPaintApp.ioScope.launch {
                 val r = runCatching {
                     // Tulisan teman yang belum dimasukkan; tanpa itu, salinannya tidak lengkap. Halaman yang terbuka baru saja disimpan.
-                    val waiting = s.notebook.pages.filter { it in ids && it != s.pageId && PendingOps.has(store, it) && !WaitingInk.settle(store, it) }
-                    require(waiting.isEmpty()) { tr("Ada tulisan teman yang belum dimuat di hal. %1\$s. Buka halaman itu sekali, lalu ulangi.",
-                        waiting.joinToString(", ") { (s.notebook.pages.indexOf(it) + 1).toString() }) }
+                    settleFriends(s, ids)
                     val to = target.notebookId?.let { s.notebooks.load(it) } ?: s.notebooks.createEmpty(target.newName.orEmpty(), s.notebook.paper)
                     val fresh = s.notebooks.load(s.notebook.id)
                     try {
@@ -1918,36 +1958,53 @@ fun EditorScreen(
     /** Centang kotak di titik ini; false = tidak ada kotak centang di sana. */
     fun toggleCheck(x: Float, y: Float): Boolean {
         val e = engine ?: return false
-        val (layer, s) = e.objectAt(x, y) { o -> o.text?.body?.paras?.any { it.list.checkable } == true } ?: return false
-        val o = s.obj!!; val words = o.text!!
-        val own = TextArt.words(s)!!
+        val (layer, s) = e.objectAt(x, y) { o -> Tables.words(o).any { t -> t.body.paras.any { it.list.checkable } } } ?: return false
+        val o = s.obj!!
+        val cell = if (Tables.of(o)) ObjectMath.inside(s.quad, o.width, o.height, x, y)?.let { Tables.at(o, it[0], it[1]) } ?: return false else -1
+        val words = (if (cell >= 0) Tables.text(o, cell) else o.text) ?: return false
+        val own = (if (cell >= 0) TextArt.cell(s, cell) else TextArt.words(s)) ?: return false
         val at = ObjectMath.inside(own.quad, own.obj!!.width, own.obj.height, x, y) ?: return false
         val para = TextArt.checkAt(own.obj, at[0], at[1], words.size * 0.3f)
         if (para < 0) return false
         val start = words.body.paraStart(para)
         val body = words.body.repara(start, start) { it.copy(list = if (it.list == ListKind.DONE) ListKind.CHECK else ListKind.DONE) }
-        e.putObject(layer, s.seed, s.with(o.copy(text = words.copy(body = body)), s.quad), System.nanoTime())
+        val next = words.copy(body = body)
+        e.putObject(layer, s.seed, s.with(if (cell >= 0) Tables.put(o, cell, next) else o.copy(text = next), s.quad), System.nanoTime())
         tick()
         return true
     }
     fun openText(e: PaintEngine, layer: String, s: VectorStroke, x: Float? = null, y: Float? = null) =
-        if (s.obj!!.text != null) TextEditing.open(e, layer, s, x, y) else TextEditing.inside(e, layer, s, textPoints * pxPerPt, textInk, textFont)
+        if (Tables.of(s.obj)) TextEditing.cell(e, layer, s, x, y, textPoints * pxPerPt, textInk, textFont)
+        else if (s.obj!!.text != null) TextEditing.open(e, layer, s, x, y) else TextEditing.inside(e, layer, s, textPoints * pxPerPt, textInk, textFont)
     /** Alat Teks: ketuk teks untuk menyuntingnya, ketuk tempat kosong untuk membuat yang baru. */
     fun textTap(x: Float, y: Float) {
         val e = engine ?: return
-        if (typing != null) return endTyping()
+        typing?.let { if (it.tapped(x, y)) it.field?.open() else endTyping(); return }
         if (x < 0 || y < 0 || x > doc.width || y > doc.height || toggleCheck(x, y)) return
         // Bentuk berwarna langsung ditulisi di dalamnya; di bentuk kosong, ketukan berarti kotak teks baru di titik itu.
-        val hit = e.objectAt(x, y) { !it.locked && (it.text != null || it.shape?.let { s -> s.filled && s.kind.roomy } == true) }
+        val hit = e.objectAt(x, y) { !it.locked && (it.text != null || Tables.of(it) || it.shape?.let { s -> s.filled && s.kind.roomy } == true) }
         typing = if (hit != null) openText(e, hit.first, hit.second, x, y)
         else TextEditing.fresh(e, x, y, doc.width * 0.96f, textPoints * pxPerPt, textInk, textFont)
     }
     fun editPickedText() {
         val e = engine ?: return
         val (layer, s) = picks.objects.singleOrNull() ?: return
-        if (s.obj?.text == null && s.obj?.shape?.kind?.roomy != true) return
+        if (s.obj?.text == null && !Tables.of(s.obj) && s.obj?.shape?.kind?.roomy != true) return
         e.deselect()
         useTool(Tool.TEXT)
+        typing = openText(e, layer, s)
+    }
+    /** Tabel baru di tengah yang sedang terlihat, langsung siap diisi. */
+    fun insertTable(rows: Int, cols: Int, head: Boolean) {
+        val e = engine ?: return
+        e.deselect()
+        useTool(Tool.TEXT)
+        val size = textPoints * pxPerPt
+        val line = pxPerMm?.let { it * 0.3f } ?: (doc.width * 0.0015f)
+        // Lebar kolomnya wajar di kertas lebar maupun papan tulis; tinggi barisnya pas satu baris tulisan.
+        val o = PageObject(minOf(doc.width * 0.86f, size * 14f * cols), size * 1.9f * rows, shape = ShapeSpec(ShapeKind.TABLE, paperInk, line, rows = rows, cols = cols, head = head))
+        val s = VectorStroke(ObjectCodec.holder, ObjectMath.points(e.placeFor(o.width, o.height)), e.newObjectSeed(), obj = o)
+        val layer = e.putObject(null, s.seed, s, System.nanoTime()) ?: return
         typing = openText(e, layer, s)
     }
     val onTextTap by rememberUpdatedState { x: Float, y: Float -> textTap(x, y) }
@@ -2032,7 +2089,11 @@ fun EditorScreen(
         val mm = pxPerMm ?: 1f
         engine?.editPicked(shapeTuning[0]) { s ->
             val o = s.obj!!
-            o.shape?.let { spec -> val r = change(spec.copy(line = spec.line / mm)); s.with(o.copy(shape = r.copy(line = r.line * mm))) } ?: s
+            o.shape?.let { spec -> 
+                val r = change(spec.copy(line = spec.line / mm))
+                val n = TextArt.fitted(Tables.reshaped(o, r.copy(line = r.line * mm)))
+                s.with(n, if (n.height == o.height && n.width == o.width) s.quad else ObjectMath.resized(s.quad, o.width, o.height, n.width, n.height))
+            } ?: s
         }
     }
     fun colorShape(c: Int) = tuneShape({ it.copy(color = if (c == paperInk) QuickPen.PAPER_INK else c) }) { it.copy(color = c) }
@@ -2126,8 +2187,6 @@ fun EditorScreen(
         if (sync != null) scope.launch { runCatching { sync.rename(name) }.onFailure { toast(context, tr("Judul di cloud belum diubah: %1\$s", cloudError(it))) } }
     }
     /** Kotak di sekeliling yang sedang dipilih (px dokumen). */
-    fun selectedArea(): FloatArray? = engine?.let { e -> e.pickedBounds() ?: e.selectionSnapshot()?.let { (mask, w, h) -> PageLinks.maskBounds(mask, w, h) } }
-
     /** Rapikan letak tulisan di seluruh halaman, atau yang terpilih saja. Hurufnya tidak berubah dan bisa diurungkan. */
     fun tidy(onlyPicked: Boolean) {
         val e = engine ?: return
@@ -2215,6 +2274,7 @@ fun EditorScreen(
             // Halaman yang dikirim adalah yang tersimpan, jadi goresan terakhir harus sudah ikut.
             "summary" -> if (aiOffer == null) null else button { saveNow { panel = null; aiTask = AiTask.SUMMARY } }
             "paper" -> if (note == null || readOnly) null else button { saveNow { paperFor = artworkId } }
+            "turnpage" -> if (note == null || readOnly) null else button { turnPages(listOf(artworkId), 90) }
             "focus" -> button(focusState != null) { showFocus = true }
             "pages" -> button(pagesOpen) { pagesOpen = !pagesOpen }
             "zoombox" -> button(zoomOn) { toggleZoom() }
@@ -2348,6 +2408,7 @@ fun EditorScreen(
             onInsertPdf = { insertPdf.launch(DocImport.MIME) },
             onScan = ::scanDocument,
             onPaper = { id -> saveNow { paperFor = id } },
+            onTurn = ::turnPages,
             onExtendBoard = if (readOnly || !s.paper.size.board) null else ::extendBoard,
             selection = PageSelection(
                 canEdit = !readOnly, shared = sync?.shared == true,
@@ -2467,7 +2528,7 @@ fun EditorScreen(
         val done = Action("done", tr("Selesai"), icon = "check") { selectionActions.deselect() }
         if (!writing && !thingMode) return listOf(
             Action("transform", tr("Pindah")) { useTool(Tool.TRANSFORM); engine?.beginTransform() }, copy, cut,
-            Action("fill", tr("Isi")) { selectionActions.fillInside() }, delete, Action("close", tr("Batal")) { selectionActions.deselect() },
+            Action("fill", tr("Isi")) { selectionActions.fillInside() }, delete, Action("export", tr("Ekspor")) { openExport(onlyArea = true) }, Action("close", tr("Batal")) { selectionActions.deselect() },
         )
         val twin = Action("duplicate", tr("Duplikat")) { engine?.duplicateSelected(pxPerMm) }
         val turn = Action("turn", tr("Putar"), icon = "rotate", menu = { close ->
@@ -2479,12 +2540,13 @@ fun EditorScreen(
         }) {}
         val photo = picks.objects.singleOrNull()?.second?.obj?.takeIf { it.image != null }
         val words = picks.objects.isNotEmpty() && picks.objects.all { it.second.obj?.text != null }
+        val told = picks.objects.isNotEmpty() && picks.objects.all { it.second.obj?.let(Tables::words).orEmpty().isNotEmpty() }
         val pickedColor = picks.objects.mapNotNull { it.second.obj?.run { shape?.color ?: text?.color } }.distinct().singleOrNull()
         val grouped = picks.objects.map { it.second.obj?.group ?: 0L }.toSet().let { it.size == 1 && it.first() != 0L }
         /** Dari teks ketikan tulisannya sudah diketahui; dari tulisan tangan dibaca dari halaman yang tersimpan. */
         fun remind() {
             val box = selectedArea() ?: return
-            val typed = if (words) picks.objects.joinToString("\n") { it.second.obj?.text?.body?.text.orEmpty() } else null
+            val typed = if (told) picks.objects.flatMap { Tables.words(it.second.obj!!) }.joinToString("\n") { it.body.text } else null
             saveNow { desk.draft = RemindDraft(artworkId, box, typed, engine?.selectionSnapshot()) }
         }
         fun marked(m: Marking) { selectedArea()?.let { b -> val outline = FrameMath.corners(b); startMarking(m); markArea(outline) } }
@@ -2495,6 +2557,7 @@ fun EditorScreen(
             Action("cards", tr("Jadikan kartu")) { marked(Marking.Card()) },
             if (picked == PickKind.INK && inkIsVector) Action("tidy", toolName("tidy")) { tidy(onlyPicked = true) } else null,
             if (picked == PickKind.INK || picked == PickKind.OBJECT) Action("stickers", tr("Simpan jadi stiker")) { saveAsSticker() } else null,
+            Action("export", tr("Ekspor bagian ini")) { openExport(onlyArea = true) },
         )
         // Yang jarang dipakai dikumpulkan supaya tombol utamanya muat tanpa digeser.
         fun others(list: List<Action>) = Action("others", toolName("more"), icon = "dots", menu = { close ->
@@ -2511,6 +2574,7 @@ fun EditorScreen(
             PickKind.OBJECT -> listOfNotNull(
                 if (photo != null) Action("trim", tr("Pangkas"), icon = "crop") { trimPhoto() } else null,
                 if (words && picks.objects.size == 1) Action("edit", tr("Sunting"), icon = "text") { editPickedText() }
+                else if (pickedShapes.singleOrNull()?.kind == ShapeKind.TABLE) Action("edit", tr("Isi tabel"), icon = "text") { editPickedText() }
                 else if (pickedShapes.singleOrNull()?.kind?.roomy == true) Action("edit", tr("Teks"), icon = "text") { editPickedText() } else null,
                 if (pickedShapes.isNotEmpty() && pickedShapes.none { it.straight }) Action("shape", tr("Bentuk"), menu = { close ->
                     ShapeGrid(shapeNow.kind, { shapeStyling.kind(it); close() }, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), allow = { it != ShapeKind.LINE && it != ShapeKind.ARROW })
@@ -2585,7 +2649,7 @@ fun EditorScreen(
                 ToolDivider(false)
                 EraserOptions(w, eraseTarget, erasePartial, wholeStrokes, { i -> if (i == w.slot) togglePanel(Panel.BRUSH) else saveWidths(QuickPen.ERASER, w.use(i)) }, { eraseTarget = it }, { erasePartial = it })
             }
-            tool == Tool.SHAPE && writing -> ShapeOptions(shapeNow, recolors, shapeStyling, pickedShapes.isNotEmpty(), if (pickedShapes.singleOrNull()?.kind?.roomy == true) ({ editPickedText() }) else null, { engine?.duplicateSelected(pxPerMm) }) { selectionActions.clearInside() }
+            tool == Tool.SHAPE && writing -> ShapeOptions(shapeNow, recolors, shapeStyling, pickedShapes.isNotEmpty(), if (pickedShapes.singleOrNull()?.kind?.let { it.roomy || it == ShapeKind.TABLE } == true) ({ editPickedText() }) else null, { engine?.duplicateSelected(pxPerMm) }) { selectionActions.clearInside() }
             tool == Tool.SHAPE -> {
                 BrushShapes(toolOptions.shape) { toolOptions = toolOptions.copy(shape = it) }
                 ToolDivider(false)
@@ -2692,6 +2756,7 @@ fun EditorScreen(
         tr("Tulisan dan hiasan") to listOfNotNull(
             if (InkClipboard.clip == null) null else MenuItem("paste", tr("Tulisan yang disalin"), onClick = closing { pasteInk() }),
             MenuItem("text", tr("Teks ketikan"), tr("Ketuk halaman, lalu mengetik di sana"), onClick = closing { useTool(Tool.TEXT) }),
+            MenuItem("table", tr("Tabel"), tr("Selnya bisa diketik atau ditulisi pena"), closing { tableSheet = true }),
             MenuItem("stickers", tr("Stiker"), onClick = { panel = Panel.STICKERS }),
             if (note == null) null else MenuItem("tape", tr("Selotip"), tr("Menutup jawaban; ketuk untuk membukanya")) { panel = Panel.TAPE },
         ),
@@ -3208,6 +3273,7 @@ fun EditorScreen(
             onDismiss = { aiTask = null },
         )
     }
+    if (tableSheet) TableSheet({ tableSheet = false }) { r, c, head -> tableSheet = false; insertTable(r, c, head) }
     if (showFonts) FontSheet(typing?.font ?: textFont, { showFonts = false }) { id ->
         showFonts = false
         textFont = id; settings.textFont = id

@@ -92,6 +92,9 @@ data class VectorStroke(
     /** Sudut-sudut benda: kiri atas, kanan atas, kanan bawah, kiri bawah. Hanya untuk goresan yang punya [obj]. */
     val quad: FloatArray get() = ObjectMath.quad(points)
 
+    /** Banyaknya sel bila benda ini tabel, atau 0. */
+    val cellCount get() = if (Tables.of(obj)) Tables.count(obj!!) else 0
+
     fun with(obj: PageObject, quad: FloatArray = this.quad) = copy(points = ObjectMath.points(quad), obj = obj)
 
     /** Bagian goresan (sepanjang garisnya) atau benda (dari luasnya) yang memenuhi [test], 0..1. */
@@ -121,7 +124,8 @@ data class VectorStroke(
     }
 
     /** Benda ini kena ketukan di ([x], [y]). Bentuk yang tidak diisi hanya kena di garisnya, supaya yang ada di dalamnya bisa diketuk. */
-    fun hit(x: Float, y: Float, reach: Float) = if (obj?.shape != null && obj.text == null) onShape(x, y, reach) else ObjectMath.hit(quad, x, y, reach)
+    fun hit(x: Float, y: Float, reach: Float) =
+        if (obj?.shape != null && obj.text == null && !Tables.of(obj)) onShape(x, y, reach) else ObjectMath.hit(quad, x, y, reach)
 
     fun stamps(): StampList {
         if (obj != null) return StampList(1)

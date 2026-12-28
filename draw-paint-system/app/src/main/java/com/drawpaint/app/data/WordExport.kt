@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import com.drawpaint.app.engine.CharStyle
 import com.drawpaint.app.engine.LayerType
 import com.drawpaint.app.engine.ListKind
+import com.drawpaint.app.engine.PageObject
 import com.drawpaint.app.engine.RichText
+import com.drawpaint.app.engine.Tables
 import com.drawpaint.app.engine.TextSide
 import com.drawpaint.app.engine.TextSpec
 import java.io.ByteArrayOutputStream
@@ -19,20 +21,27 @@ class PageWords(val blocks: List<Block>) {
     sealed interface Block { val top: Float }
     /** Kotak teks yang diketik, dengan gayanya. [scale] = perbesaran kotaknya di halaman. */
     class Typed(override val top: Float, val spec: TextSpec, val scale: Float) : Block
+    /** Tabel [table] dengan isi selnya. */
+    class Grid(override val top: Float, val table: PageObject, val scale: Float) : Block {
+        val rows get() = (0 until Tables.count(table)).map { Tables.text(table, it) }.chunked(table.shape!!.cols)
+    }
     /** Paragraf biasa: tulisan tangan yang dikenali atau teks dokumen. */
     class Plain(override val top: Float, val text: String) : Block
 
     val isEmpty get() = blocks.isEmpty()
 
-    fun plain(): String = blocks.joinToString("\n") { b -> when (b) { is Typed -> listed(b.spec.body); is Plain -> b.text } }
+    fun plain(): String = blocks.joinToString("\n") { b -> when (b) { is Typed -> listed(b.spec.body); is Plain -> b.text
+        is Grid -> b.rows.joinToString("\n") { r -> r.joinToString("\t") { it?.body?.let(::listed).orEmpty().replace('\n', ' ') } } } }
 
     companion object {
         /** [ink] = hasil pengenalan tulisan tangan halaman ini, bila ada. */
         fun of(store: ArtworkStore, pageId: String, ink: List<TextLine>): PageWords {
             val typed = runCatching {
                 store.meta(pageId).layers.filter { it.type == LayerType.OBJECT && it.visible }.flatMap { store.vectors(pageId, it.id) }.mapNotNull { s ->
-                    val spec = s.obj?.text?.takeIf { it.body.text.isNotBlank() } ?: return@mapNotNull null
-                    Typed(minOf(s.quad[1], s.quad[3], s.quad[5], s.quad[7]), spec, ObjectMath.scaleY(s.quad, s.obj.height))
+                    val o = s.obj ?: return@mapNotNull null
+                    val top = minOf(s.quad[1], s.quad[3], s.quad[5], s.quad[7]); val scale = ObjectMath.scaleY(s.quad, o.height)
+                    if (Tables.of(o)) return@mapNotNull if (o.cells.isEmpty()) null else Grid(top, o, scale)
+                    Typed(top, o.text?.takeIf { it.body.text.isNotBlank() } ?: return@mapNotNull null, scale)
                 }
             }.getOrDefault(emptyList())
             val doc = DocText(PdfText.load(store.dir(pageId)))
@@ -100,6 +109,31 @@ class WordExport(out: OutputStream) {
             }
             body.append("</w:p>")
         }
+    }
+
+    /** Tabel [o] selebar halaman, dengan perbandingan kolom yang sama. */
+    fun table(o: PageObject, ptPerPx: Float) {
+        val s = o.shape!!; val x = Tables.xs(o)
+        val wide = List(s.cols) { ((x[it + 1] - x[it]) / o.width * PAGE_DXA).roundToInt() }
+        val ink = if (light(s.color)) "808080" else hex(s.color)
+        val line = "w:val=\"single\" w:sz=\"${(s.line * ptPerPx * 8).roundToInt().coerceIn(4, 48)}\" w:space=\"0\" w:color=\"$ink\""
+        body.append("<w:tbl><w:tblPr><w:tblW w:w=\"$PAGE_DXA\" w:type=\"dxa\"/><w:tblBorders>")
+        for (side in listOf("top", "left", "bottom", "right", "insideH", "insideV")) body.append("<w:$side $line/>")
+        body.append("</w:tblBorders><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid>")
+        wide.forEach { body.append("<w:gridCol w:w=\"$it\"/>") }
+        body.append("</w:tblGrid>")
+        for (r in 0 until s.rows) {
+            val head = s.head && r == 0
+            body.append("<w:tr><w:trPr><w:cantSplit/>").append(if (head) "<w:tblHeader/>" else "").append("</w:trPr>")
+            for (c in 0 until s.cols) {
+                body.append("<w:tc><w:tcPr><w:tcW w:w=\"${wide[c]}\" w:type=\"dxa\"/>").append(if (head) "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"E8E8EC\"/>" else "").append("<w:vAlign w:val=\"center\"/></w:tcPr>")
+                Tables.text(o, r * s.cols + c)?.let { rich(it, ptPerPx) } ?: body.append("<w:p/>")
+                body.append("</w:tc>")
+            }
+            body.append("</w:tr>")
+        }
+        // Tanpa paragraf di antaranya, dua tabel berurutan menyatu di Word.
+        body.append("</w:tbl><w:p/>")
     }
 
     /** Gambar selebar [widthMm]. */
@@ -175,6 +209,8 @@ class WordExport(out: OutputStream) {
         private const val SPACES = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"$REL\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" " +
             "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\""
         private const val EMU_MM = 36000f
+        /** Lebar isi halaman A4 dikurangi tepinya, dalam 1/20 poin. */
+        private const val PAGE_DXA = 9638
 
         /** Karakter kendali tidak sah di XML dan membuat Word menolak berkasnya. */
         internal fun esc(s: String): String {

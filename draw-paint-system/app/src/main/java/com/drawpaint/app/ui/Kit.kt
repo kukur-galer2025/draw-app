@@ -451,10 +451,10 @@ private fun RowScope.RowText(title: String, note: String?, enabled: Boolean) {
 }
 
 @Composable
-fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, note: String? = null, icon: String? = null, enabled: Boolean = true) {
+fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, note: String? = null, icon: String? = null, enabled: Boolean = true, inset: Dp = 16.dp) {
     val tick = rememberTick()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(checked, enabled = enabled, role = Role.Switch) { tick(); onChange(it) }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(checked, enabled = enabled, role = Role.Switch) { tick(); onChange(it) }.padding(horizontal = inset, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         icon?.let { Icon(ToolIcons.of(it), null, Modifier.size(22.dp), tint = if (enabled) TextSecondary else TextDisabled) }

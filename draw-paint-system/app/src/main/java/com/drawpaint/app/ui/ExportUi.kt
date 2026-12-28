@@ -94,6 +94,10 @@ internal class ExportItem(
     val current: String? = null,
     /** Halaman yang sudah dipilih sebelumnya. */
     val picked: List<String>? = null,
+    /** Bagian yang sedang dipilih di halaman [current] (atau di sketsanya): kiri, atas, kanan, bawah. */
+    val area: FloatArray? = null,
+    /** Diminta dari pilihan itu, jadi hanya bagian itu yang keluar kecuali diganti. */
+    val areaFirst: Boolean = false,
     /** Gambar sketsa dari kanvasnya; argumennya: tanpa latar. */
     val canvas: (suspend (Boolean) -> Bitmap?)? = null,
     val onTimelapse: (() -> Unit)? = null,
@@ -112,6 +116,7 @@ private fun ExportFormat.label(): String = when (this) {
     ExportFormat.PDF -> "PDF"
     ExportFormat.PNG -> "PNG"
     ExportFormat.JPEG -> "JPEG"
+    ExportFormat.SVG -> "SVG"
     ExportFormat.WORD -> "Word"
     ExportFormat.TEXT -> tr("Teks")
     ExportFormat.BOOK -> "Prima-Notes"
@@ -122,6 +127,7 @@ private fun ExportFormat.label(): String = when (this) {
 private fun ExportFormat.icon(): String = when (this) {
     ExportFormat.PDF -> "pdf"
     ExportFormat.PNG, ExportFormat.JPEG -> "image"
+    ExportFormat.SVG -> "shape"
     ExportFormat.WORD -> "note_add"
     ExportFormat.TEXT -> "text"
     ExportFormat.BOOK -> "book"
@@ -132,6 +138,7 @@ private fun ExportFormat.note(book: Boolean): String = when (this) {
     ExportFormat.PDF -> if (book) tr("Tulisan tetap tajam. Bisa dibuka di GoodNotes, dicetak, dan dikirim ke siapa saja.") else tr("Gambarnya di satu lembar, siap dicetak.")
     ExportFormat.PNG -> if (book) tr("Satu gambar untuk tiap halaman, tanpa penurunan mutu.") else tr("Tanpa penurunan mutu, bisa tanpa latar.")
     ExportFormat.JPEG -> tr("Ukuran berkas kecil, cocok untuk dikirim lewat chat.")
+    ExportFormat.SVG -> tr("Tulisan dan bentuknya jadi garis yang bisa disunting di Figma, Illustrator, atau Inkscape. Foto tetap gambar.")
     ExportFormat.WORD -> tr("Teks yang diketik tetap bisa disunting di Word dan Google Docs.")
     ExportFormat.TEXT -> tr("Hanya kata-katanya, tanpa gambar.")
     ExportFormat.BOOK -> if (book) tr("Seluruh buku beserta rekamannya, tetap bisa disunting di Prima-Notes lain. Buka lewat Buat baru, Impor.") else tr("Semua layernya, tetap bisa disunting di Prima-Notes lain. Buka lewat Buat baru, Impor.")
@@ -142,7 +149,7 @@ private fun ExportFormat.note(book: Boolean): String = when (this) {
 /** Langkah terakhir di layar setelah berkasnya jadi. */
 private fun interface Done { fun run() }
 
-private enum class Span { ALL, CURRENT, RANGE }
+private enum class Span { ALL, CURRENT, RANGE, AREA }
 private enum class Goal { SHARE, GALLERY, PRINT }
 
 /** Satu lembar untuk semua cara mengeluarkan buku, halaman, dan sketsa dari aplikasi. */
@@ -153,11 +160,11 @@ internal fun ExportSheet(store: ArtworkStore, settings: AppSettings, item: Expor
     val book = item.book
     val formats = remember(item) {
         if (book == null) listOf(ExportFormat.PNG, ExportFormat.JPEG, ExportFormat.PDF, ExportFormat.PSD, ExportFormat.ORA, ExportFormat.BOOK)
-        else listOf(ExportFormat.PDF, ExportFormat.PNG, ExportFormat.JPEG, ExportFormat.WORD, ExportFormat.TEXT, ExportFormat.BOOK)
+        else listOf(ExportFormat.PDF, ExportFormat.PNG, ExportFormat.JPEG, ExportFormat.SVG, ExportFormat.WORD, ExportFormat.TEXT, ExportFormat.BOOK)
     }
-    var format by remember { mutableStateOf(formats.firstOrNull { it.name == settings.exportFormat(book != null) && (item.picked == null || it != ExportFormat.BOOK) } ?: formats[0]) }
+    var format by remember { mutableStateOf(formats.firstOrNull { it.name == settings.exportFormat(book != null) && (item.picked == null || it != ExportFormat.BOOK) && (!item.areaFirst || it.framed) } ?: formats[0]) }
     var name by remember { mutableStateOf(item.name) }
-    var span by remember { mutableStateOf(if (item.picked != null) Span.RANGE else Span.ALL) }
+    var span by remember { mutableStateOf(if (item.areaFirst) Span.AREA else if (item.picked != null) Span.RANGE else Span.ALL) }
     var range by remember { mutableStateOf(item.picked?.let { p -> PageSpan.format(p.map(item.pages::indexOf).filter { it >= 0 }) }.orEmpty()) }
     var paper by remember { mutableStateOf(true) }
     var writing by remember { mutableStateOf(true) }
@@ -180,16 +187,18 @@ internal fun ExportSheet(store: ArtworkStore, settings: AppSettings, item: Expor
     }
 
     val whole = format == ExportFormat.BOOK
+    // Teks dan berkas buku tidak punya bidang: dari pilihan, yang keluar halamannya.
+    val area = item.area?.takeIf { span == Span.AREA && format.framed }
     val chosen: List<String>? = when {
         book == null || whole || span == Span.ALL -> item.pages
-        span == Span.CURRENT -> listOfNotNull(item.current)
+        span == Span.CURRENT || span == Span.AREA -> listOfNotNull(item.current)
         else -> PageSpan.parse(range, item.pages.size)?.map { item.pages[it] }
     }
     val waiting by produceState(emptyList<Int>(), ready, chosen) {
         value = withContext(Dispatchers.IO) { chosen.orEmpty().filter { it != item.current && PendingOps.has(store, it) && !WaitingInk.settle(store, it) }.map(item.pages::indexOf) }
     }
-    val plan = ExportPlan(format, name.trim().ifEmpty { item.name }, chosen.orEmpty(), paper, writing, size, scale, quality, pictures)
-    val many = format.image && plan.pages.size > 1
+    val plan = ExportPlan(format, name.trim().ifEmpty { item.name }, chosen.orEmpty(), paper, writing, size, scale, quality, pictures, area)
+    val many = format.single && plan.pages.size > 1
     val can = ready && work == null && !chosen.isNullOrEmpty() && (model == null || model is ModelState.Ready)
 
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
@@ -265,9 +274,17 @@ internal fun ExportSheet(store: ArtworkStore, settings: AppSettings, item: Expor
                     PanelNote(format.note(book != null))
                 }
                 AppField(name, { name = it }, tr("Nama berkas"), max = 80, placeholder = item.name)
-                if (book != null && !whole && item.pages.size > 1) PanelPart(tr("Halaman"), chosen?.size?.let { tr("%1\$s halaman", it) }) {
+                val part = item.area != null && format.framed
+                if (book == null && part) PanelPart(tr("Yang diekspor")) {
+                    Segmented(listOf(Span.ALL to tr("Seluruh gambar"), Span.AREA to tr("Yang dipilih")), if (span == Span.AREA) span else Span.ALL, { span = it }, Modifier.fillMaxWidth())
+                }
+                if (book != null && !whole && (part || item.pages.size > 1)) PanelPart(tr("Halaman"), chosen?.size?.let { tr("%1\$s halaman", it) }.takeIf { area == null }) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Segmented(listOfNotNull(Span.ALL to tr("Semua"), (Span.CURRENT to tr("Halaman ini")).takeIf { item.current != null }, Span.RANGE to tr("Rentang")), span, { span = it }, Modifier.fillMaxWidth())
+                        Segmented(
+                            listOfNotNull(Span.ALL to tr("Semua"), (Span.CURRENT to tr("Halaman ini")).takeIf { item.current != null && item.pages.size > 1 },
+                                (Span.RANGE to tr("Rentang")).takeIf { item.pages.size > 1 }, (Span.AREA to tr("Yang dipilih")).takeIf { part }),
+                            if (span == Span.AREA && !part) (if (item.pages.size > 1) Span.CURRENT else Span.ALL) else span, { span = it }, Modifier.fillMaxWidth(),
+                        )
                         if (span == Span.RANGE) {
                             AppField(range, { range = it }, tr("Nomor halaman"), placeholder = tr("Contoh: 1-3, 5"), keyboard = KeyboardOptions(keyboardType = KeyboardType.Text))
                             if (chosen == null && range.isNotBlank()) Text(tr("Tulis nomor antara 1 dan %1\$s, misalnya 1-3, 5.", item.pages.size), color = Danger, fontSize = 12.sp, lineHeight = 17.sp)
@@ -283,7 +300,7 @@ internal fun ExportSheet(store: ArtworkStore, settings: AppSettings, item: Expor
                 if (format == ExportFormat.JPEG) PanelPart(tr("Ukuran berkas")) {
                     Segmented(listOf(70 to tr("Kecil"), 90 to tr("Sedang"), 97 to tr("Besar")), quality, { quality = it }, Modifier.fillMaxWidth())
                 }
-                if (book != null && (format == ExportFormat.PDF || format.image)) SettingGroup(null) {
+                if (book != null && format.framed) SettingGroup(null) {
                     ToggleRow(tr("Kertas"), paper, { paper = it }, tr("Garis, warna, dan halaman dokumennya"), "book")
                     RowDivider()
                     ToggleRow(tr("Tulisanmu"), writing, { writing = it }, tr("Matikan untuk mendapat halaman yang masih bersih"), "pen")
@@ -305,18 +322,23 @@ internal fun ExportSheet(store: ArtworkStore, settings: AppSettings, item: Expor
             }
         }
         val first = chosen?.firstOrNull()
-        val preview by produceState<Bitmap?>(null, ready, first, paper, writing, format.image || format == ExportFormat.PDF) {
+        val preview by produceState<Bitmap?>(null, ready, first, paper, writing, format.framed, area) {
             if (!ready || first == null) return@produceState
             value = withContext(Dispatchers.IO) {
                 runCatching {
-                    val plain = !(format.image || format == ExportFormat.PDF)
-                    if (book == null && !paper && format == ExportFormat.PNG) item.canvas?.invoke(true)?.shrunkTo(900)
+                    val plain = !format.framed
+                    val clear = !paper && format == ExportFormat.PNG
+                    if (book == null && (clear || area != null)) item.canvas?.invoke(clear)?.let { BookExport.framed(it, area) }?.shrunkTo(900)
                     else if (book == null) BitmapFactory.decodeFile(File(store.dir(first), "thumb.png").path)
-                    else store.meta(first).let { m -> PdfExport.image(store, first, 640f / maxOf(m.width, m.height), PdfExport.Options(book, plain || paper, plain || writing)) }
+                    else {
+                        val look = PdfExport.Options(book, plain || paper, plain || writing, area = area)
+                        val f = look.frame(store.meta(first))
+                        PdfExport.image(store, first, 640f / maxOf(f.width(), f.height()), look)
+                    }
                 }.getOrNull()
             }
         }
-        val caption = when { chosen.isNullOrEmpty() -> ""; chosen.size == 1 -> tr("1 halaman"); else -> tr("%1\$s halaman", chosen.size) }
+        val caption = when { chosen.isNullOrEmpty() -> ""; area != null -> tr("Yang dipilih"); chosen.size == 1 -> tr("1 halaman"); else -> tr("%1\$s halaman", chosen.size) }
         if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Preview(preview, caption.takeIf { book != null }, !paper, Modifier.width(260.dp).height(380.dp))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { options() }

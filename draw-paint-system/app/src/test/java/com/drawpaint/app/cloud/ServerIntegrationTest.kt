@@ -1,5 +1,16 @@
 package com.drawpaint.app.cloud
 
+import org.junit.Assert.assertNull
+import com.drawpaint.app.engine.QuarterTurn
+import com.drawpaint.app.data.cloud.turnedFrom
+import com.drawpaint.app.data.cloud.turnOf
+import com.drawpaint.app.data.Tapes
+import com.drawpaint.app.data.Tape
+import com.drawpaint.app.data.PageTurn
+import com.drawpaint.app.data.OutlineEntry
+import com.drawpaint.app.data.NotebookStore
+import com.drawpaint.app.data.Notebook
+import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.StudyDay
 import com.drawpaint.app.data.StudyStats
 import com.drawpaint.app.data.cloud.AlertKind
@@ -629,6 +640,75 @@ class ServerIntegrationTest {
         // Kolaborator tidak melihat selotip orang lain.
         assertEquals(0L, friend.listRemote().first { it.id == nbId }.tapesUpdatedAt)
         assertEquals(0, friend.api.get("/api/v1/notebooks/$nbId/tapes").getJSONArray("tapes").length())
+    }
+
+    /** Halaman yang diputar dikirim sebagai halaman pengganti; komentar, selotip teman, dan judulnya ikut pindah. */
+    @Test fun aTurnedPageIsFollowedByTheFriendsDevice() = runBlocking<Unit> {
+        val a = newUser("Sari"); val b = newUser("Tono")
+        val (nbId, page) = sharedNotebook(a, b)
+        val base = "/api/v1/notebooks/$nbId"
+        val root = b.api.post("$base/comments", JSONObject().put("page_id", page).put("x", 10).put("y", 20).put("body", "Cek")).getJSONObject("data").getString("id")
+        val dir = File.createTempFile("putar", "").also { it.delete(); it.mkdirs() }
+        try {
+            fun device(name: String, link: CloudLink): Triple<ArtworkStore, NotebookStore, Notebook> {
+                val store = ArtworkStore(File(dir, name).apply { mkdirs() }); val books = NotebookStore(store)
+                val local = store.create("Halaman", 600, 300)
+                val nb = books.createEmpty("Resep", PaperSpec()).copy(pages = listOf(local), outline = listOf(OutlineEntry(local, "Kue"))).also(books::save)
+                link.pages[local] = page
+                return Triple(store, books, books.load(nb.id))
+            }
+            val la = CloudLink(nbId, CloudRole.OWNER); val lb = CloudLink(nbId, CloudRole.EDITOR)
+            val (sa, ba, na) = device("a", la)
+            val (sb, bb, nb) = device("b", lb)
+            Tapes.save(bb.tapesFile(nb.id), listOf(Tape("t1", nb.pages[0], 10f, 20f, 50f, 40f, -1)))
+
+            val (_, new) = ba.turnPages(na, na.pages, 90)
+            val local = new.getValue(na.pages[0])
+            val sent = JSONObject().put("client_ref", local).turnedFrom(sa, la, local)
+            assertEquals(page, sent.getJSONObject("turned").getString("from"))
+            val rid = a.api.post("$base/pages", sent).getJSONObject("data").getString("id")
+
+            val comment = b.api.get("$base/comments").getJSONArray("data").objects().single { it.getString("id") == root }
+            assertEquals(rid, comment.getString("page_id")); assertEquals(280.0, comment.getDouble("x"), .01); assertEquals(10.0, comment.getDouble("y"), .01)
+
+            val rp = b.api.get("$base/pages").getJSONArray("data").objects().single { it.getString("id") == rid }
+            val old = turnOf(rp, lb, nb.pages)!!
+            assertEquals(nb.pages[0], old.from); assertEquals(90, old.degrees)
+            assertNull("halaman biasa bukan pengganti", turnOf(b.api.get("$base/pages").getJSONArray("data").objects().single { it.getString("id") == page }, lb, nb.pages))
+            val theirs = sb.create("Halaman", 300, 600)
+            val next = PageTurn.follow(bb, nb, mapOf(old.from to PageTurn.Move(theirs, sb.meta(old.from).let { QuarterTurn(old.degrees, it.width, it.height) })))
+            assertEquals(theirs, next.outline.single().pageId)
+            Tapes.load(bb.tapesFile(nb.id)).single().let { assertEquals(theirs, it.pageId); assertEquals(listOf(260f, 10f, 280f, 50f), listOf(it.l, it.t, it.r, it.b)) }
+            assertEquals(theirs, PageTurn.replacement(nb.pages[0]))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /** Judul dan selotip di halaman yang belum terunduh dibaca lagi begitu halamannya ada. */
+    @Test fun thingsOnAPageNotDownloadedYetAreReadAgain() = runBlocking<Unit> {
+        val email = "vina-${UUID.randomUUID().toString().take(8)}@test.local"
+        val tablet = Cloud(MemoryAccount(server!!)).also { it.registerPatiently("Vina", email, "rahasia-123456") }
+        val phone = Cloud(MemoryAccount(server)).also { it.loginPatiently(email, "rahasia-123456") }
+        val (nbId, page) = sharedNotebook(tablet, newUser("Wawan"))
+        val f = File.createTempFile("tapes_a", ".json").also { it.delete() }; val g = File.createTempFile("tapes_b", ".json").also { it.delete() }
+        Tapes.save(f, listOf(Tape("t1", "p1", 1f, 2f, 3f, 4f, -1)))
+        ShelfSync.syncTapes(tablet.api, CloudLink(nbId, CloudRole.OWNER).also { it.pages["p1"] = page }, f, 0)
+        val at = phone.listRemote().first { it.id == nbId }.tapesUpdatedAt
+        val link = CloudLink(nbId, CloudRole.OWNER)
+        ShelfSync.syncTapes(phone.api, link, g, at)
+        assertEquals(0, Tapes.load(g).size)
+        link.pages["q1"] = page
+        ShelfSync.syncTapes(phone.api, link, g, at)
+        assertEquals(listOf("q1"), Tapes.load(g).map { it.pageId })
+        assertEquals(at, Tapes.loadState(g).updatedAt)
+
+        val nb = Notebook("nb_1", "Resep", PaperSpec(), listOf("q1"), 0, 0)
+        val settings = JSONObject().put("outline_updated_at", 500L).put("outline", JSONArray().put(JSONObject().put("page", page).put("title", "Kue")))
+        val early = ShelfSync.applyOutline(nb, settings, CloudLink(nbId, CloudRole.OWNER))!!
+        assertEquals(0, early.outline.size); assertEquals(499L, early.outlineUpdatedAt)
+        val later = ShelfSync.applyOutline(early, settings, link)!!
+        assertEquals("Kue", later.outline.single().title); assertEquals(500L, later.outlineUpdatedAt)
     }
 
     @Test fun studyDataMergesAcrossTheUsersDevices() = runBlocking<Unit> {

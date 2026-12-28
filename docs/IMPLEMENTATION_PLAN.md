@@ -20,7 +20,9 @@
 | 16 | Tulisan jadi pengingat, daftar tanda tanya, sejak terakhir kubuka, halaman bercerita | Verified |
 | 17 | Rilis 0.12.0 dan memperbarui server | Verified |
 | 18 | Masuk dengan Google di aplikasi, web, dan server | Implemented |
-| 19 | Rilis 0.13.0 dan memperbarui server | Pending |
+| 19 | Rilis 0.13.0 dan memperbarui server | Verified |
+| 20 | Tautan balik, tabel, putar halaman, ekspor sebagian dan SVG | Verified |
+| 21 | Rilis 0.14.0 dan memperbarui server | In Progress |
 
 ## Keputusan teknis
 

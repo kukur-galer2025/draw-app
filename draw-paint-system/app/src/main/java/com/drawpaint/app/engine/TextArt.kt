@@ -83,6 +83,8 @@ object TextArt {
     fun words(o: PageObject, spec: TextSpec? = o.text, typing: Boolean = false): Words? {
         if (spec == null) return null
         val s = o.shape ?: return Words(o, 0f, 0f)
+        // Tulisan tabel ada di selnya.
+        if (s.kind == ShapeKind.TABLE) return null
         val r = ShapeLines.room(s.kind)
         val inner = max(spec.size, o.width * r[0] - s.line - spec.size * 0.7f)
         val b = fit(spec.copy(wrap = inner, room = 0f, pad = 0f, fill = 0), typing)
@@ -93,6 +95,36 @@ object TextArt {
     fun words(s: VectorStroke, spec: TextSpec? = s.obj?.text, typing: Boolean = false): VectorStroke? {
         val o = s.obj ?: return null
         val w = words(o, spec, typing) ?: return null
+        return placed(s, w)
+    }
+
+    /** Tulisan [spec] di sel ke-[cell] tabel [o]: selebar kolomnya, di tengah tinggi barisnya. */
+    fun cell(o: PageObject, cell: Int, spec: TextSpec? = Tables.text(o, cell), typing: Boolean = false): Words? {
+        if (spec == null) return null
+        val r = Tables.rect(o, cell); val edge = o.shape!!.line / 2
+        val px = edge + spec.size * CELL_X; val py = edge + spec.size * CELL_Y
+        val b = fit(spec.copy(wrap = max(spec.size, r[2] - r[0] - px * 2), room = 0f, pad = 0f, fill = 0), typing)
+        val room = r[3] - r[1] - py * 2
+        // Huruf di perangkat ini bisa lebih besar daripada di perangkat penulisnya: dikecilkan supaya tidak menimpa baris di bawahnya.
+        if (!typing && b.height > room * 1.02f && room > 0f) return Words(b.copy(height = room), r[0] + px, r[1] + py)
+        return Words(b, r[0] + px, max(r[1] + py, (r[1] + r[3] - b.height) / 2))
+    }
+
+    /** Sel ke-[cell] tabel [s] sebagai kotak teks tersendiri di tempatnya di halaman. */
+    fun cell(s: VectorStroke, cell: Int, spec: TextSpec? = Tables.text(s.obj!!, cell), typing: Boolean = false): VectorStroke? =
+        cell(s.obj!!, cell, spec, typing)?.let { placed(s, it) }
+
+    /** Semua tulisan benda [o]: tiap sel yang berisi, atau satu tulisannya. */
+    fun all(o: PageObject): List<Words> = if (Tables.of(o)) (0 until Tables.count(o)).mapNotNull { cell(o, it) } else listOfNotNull(words(o))
+    fun all(s: VectorStroke): List<VectorStroke> = s.obj?.let(::all).orEmpty().map { placed(s, it) }
+
+    /** Tabel [o] yang barisnya cukup tinggi untuk semua isinya. */
+    fun fitted(o: PageObject): PageObject = if (!Tables.of(o) || o.cells.isEmpty()) o else Tables.fitted(o) { i ->
+        Tables.text(o, i)?.let { t -> val w = cell(o, i, t, typing = true)!!; w.box.height + o.shape!!.line + t.size * CELL_Y * 2 } ?: 0f
+    }
+
+    private fun placed(s: VectorStroke, w: Words): VectorStroke {
+        val o = s.obj!!
         if (w.box === o) return s
         val m = ObjectMath.matrix(s.quad, o.width, o.height)
         fun at(x: Float, y: Float) = floatArrayOf(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
@@ -105,6 +137,10 @@ object TextArt {
         val w = words(o) ?: return o.height
         return max(o.height, (w.box.height + s.line + w.box.text!!.size * 0.3f) / ShapeLines.room(s.kind)[1])
     }
+
+    /** Jarak tulisan ke garis selnya, kali ukuran huruf. */
+    private const val CELL_X = 0.35f
+    private const val CELL_Y = 0.2f
 
     fun draw(c: Canvas, o: PageObject) = Drawing(o).draw(c)
 

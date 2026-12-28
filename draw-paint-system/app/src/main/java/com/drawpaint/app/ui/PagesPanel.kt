@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +78,7 @@ import com.drawpaint.app.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 /** Yang bisa dilakukan dari panel halaman. Editor menyimpan halaman yang terbuka dulu sebelum menjalankannya. */
 internal class PagesActions(
@@ -93,6 +95,8 @@ internal class PagesActions(
     val onSaveTemplate: (pageId: String, name: String) -> Unit,
     /** Pilih kertas lain untuk halaman ini. */
     val onPaper: (pageId: String) -> Unit,
+    /** Putar halaman-halaman ini sekian derajat searah jarum jam. */
+    val onTurn: (pages: List<String>, degrees: Int) -> Unit,
     val onInsertPdf: () -> Unit,
     /** null = pemindai tidak tersedia di perangkat ini. */
     val onScan: (() -> Unit)?,
@@ -135,6 +139,8 @@ internal fun PagesPanel(session: NoteSession, store: ArtworkStore, refresh: Int,
                         if (a.canEdit) ShelfOption("add", tr("Sisipkan halaman…")) { adding = i } else null,
                         if (a.canEdit) ShelfOption("copy", tr("Duplikat")) { a.onDuplicate(i) } else null,
                         if (a.canEdit) ShelfOption("template", tr("Ganti kertas…")) { a.onPaper(id) } else null,
+                        if (a.canEdit) ShelfOption("rotate", tr("Putar ke kanan")) { a.onTurn(listOf(id), 90) } else null,
+                        if (a.canEdit) ShelfOption("rotate_left", tr("Putar ke kiri")) { a.onTurn(listOf(id), 270) } else null,
                         ShelfOption("book", tr("Salin ke buku…")) { sending = id },
                         ShelfOption("export", tr("Ekspor")) { a.selection.onExport(listOf(id)) },
                         ShelfOption("present", tr("Presentasi dari sini")) { a.onPresent(i) },
@@ -144,7 +150,7 @@ internal fun PagesPanel(session: NoteSession, store: ArtworkStore, refresh: Int,
                     )
                 }
                 val now = picked
-                if (now != null) PageSelectionBar(nb, now, store, session.notebooks, a.selection, { picked = it }) { picked = null }
+                if (now != null) PageSelectionBar(nb, now, store, session.notebooks, a.selection, a.onTurn, { picked = it }) { picked = null }
                 else PagesFooter(a, onPick = { picked = emptySet() }) { adding = session.pageIndex }
             }
             PagesTab.OUTLINE -> OutlineTab(session, a) { naming = it }
@@ -339,9 +345,14 @@ private fun PageCell(
 private fun PageImage(store: ArtworkStore, id: String, refresh: Int, paper: PaperSpec, strong: Boolean, modifier: Modifier) {
     val image = rememberThumb(File(store.dir(id), "thumb.png"), refresh.toLong())
     val shape = RoundedCornerShape(6.dp)
-    Box(modifier.aspectRatio((paper.widthMm / paper.heightMm).coerceIn(0.4f, 2.5f)).shadow(if (strong) 5.dp else 2.dp, shape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f))
-        .background(Color(paper.color.argb), shape).clip(shape).border(if (strong) 2.5.dp else 1.dp, if (strong) Accent else ChromeBorder, shape)) {
-        image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+    val frame = (paper.widthMm / paper.heightMm).coerceIn(0.4f, 2.5f)
+    // Halaman yang bentuknya berbeda dari kertas bukunya (diputar, atau dari PDF) digambar menurut bentuknya sendiri.
+    val own = image?.let { it.width.toFloat() / it.height }?.coerceIn(0.4f, 2.5f)?.takeIf { abs(it - frame) > 0.02f } ?: frame
+    Box(modifier.aspectRatio(frame), contentAlignment = Alignment.Center) {
+        Box(Modifier.aspectRatio(own, matchHeightConstraintsFirst = own < frame).shadow(if (strong) 5.dp else 2.dp, shape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f))
+            .background(Color(paper.color.argb), shape).clip(shape).border(if (strong) 2.5.dp else 1.dp, if (strong) Accent else ChromeBorder, shape)) {
+            image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        }
     }
 }
 
@@ -364,19 +375,29 @@ private fun ColumnScope.OutlineTab(session: NoteSession, a: PagesActions, onEdit
     val entries = Outline.sorted(nb)
     val here = Outline.sectionOf(nb, session.pageIndex)?.pageId
     val links = PageLinks.on(nb, session.pageId)
-    if (entries.isEmpty() && links.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+    val from = PageLinks.to(nb, session.pageId)
+    if (entries.isEmpty() && links.isEmpty() && from.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
         EmptyState("outline", tr("Belum ada daftar isi"), tr("Beri judul pada halaman awal bab atau topik supaya mudah ditemukan lagi."))
     } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
         items(entries, key = { it.pageId }) { e -> OutlineRow(nb, e, e.pageId == here, a, onEdit) }
-        if (links.isNotEmpty()) item { Text(tr("Tautan di halaman ini"), color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp, top = 16.dp, bottom = 4.dp)) }
+        if (links.isNotEmpty()) item { SideTitle(tr("Tautan di halaman ini")) }
         items(links, key = { it.id }) { l ->
             val at = nb.pages.indexOf(l.target)
             SideRow(Outline.entry(nb, l.target)?.title ?: tr("Halaman %1\$s", at + 1), "${at + 1}", false, 0, "link",
                 if (a.canEdit) listOf(ShelfOption("delete", tr("Hapus tautan"), danger = true) { a.onNotebook(PageLinks.remove(nb, l.id)) }) else emptyList()) { a.onGo(at) }
         }
+        if (from.isNotEmpty()) item { SideTitle(tr("Ditautkan dari")) }
+        items(from, key = { "dari ${it.id}" }) { l ->
+            val at = nb.pages.indexOf(l.pageId)
+            SideRow(Outline.entry(nb, l.pageId)?.title ?: tr("Halaman %1\$s", at + 1), "${at + 1}", false, 0, "link", emptyList()) { a.onGo(at) }
+        }
     }
     if (a.canEdit) FooterButton(if (Outline.entry(nb, session.pageId) == null) tr("Beri judul halaman ini") else tr("Ubah judul halaman ini"), "outline") { onEdit(session.pageId) }
 }
+
+@Composable
+private fun SideTitle(text: String) =
+    Text(text, color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp, top = 16.dp, bottom = 4.dp).semantics { heading() })
 
 @Composable
 private fun OutlineRow(nb: Notebook, e: OutlineEntry, here: Boolean, a: PagesActions, onEdit: (String) -> Unit) {

@@ -52,4 +52,19 @@ class PageLinkTest {
         assertEquals(l, back)
         assertNull(linkFromJson(linkJson(l, "srv_a", "srv_gone")) { toLocal[it] })
     }
+
+    @Test
+    fun backlinksListEachSourcePageOnceInBookOrder() {
+        val box = { t: Float -> floatArrayOf(0f, t, 100f, t + 60f) }
+        var b = PageLinks.add(nb, "c", box(10f), "a")
+        b = PageLinks.add(b, "b", box(500f), "a")
+        b = PageLinks.add(b, "b", box(90f), "a")
+        b = PageLinks.add(b, "a", box(0f), "b")
+        assertEquals(listOf("b", "c"), PageLinks.to(b, "a").map { it.pageId })
+        assertEquals(90f, PageLinks.to(b, "a").first().t, 0f)
+        assertEquals(listOf("a"), PageLinks.to(b, "b").map { it.pageId })
+        assertTrue(PageLinks.to(b, "c").isEmpty())
+        // Halaman asalnya sudah dihapus dari buku.
+        assertEquals(listOf("c"), PageLinks.to(b.copy(pages = listOf("a", "c")), "a").map { it.pageId })
+    }
 }

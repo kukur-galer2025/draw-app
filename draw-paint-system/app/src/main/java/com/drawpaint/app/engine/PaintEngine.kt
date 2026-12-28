@@ -1243,7 +1243,14 @@ class PaintEngine(
     }
 
     /** Benda [seed] tidak digambar di kertas selama disunting di atasnya; [layerId] null = tampil lagi. */
-    fun conceal(layerId: String?, seed: Long = 0L, words: Boolean = false) = post(Command.Conceal(layerId, seed, words))
+    fun conceal(layerId: String?, seed: Long = 0L, words: Boolean = false, cell: Int = -1) = post(Command.Conceal(layerId, seed, words, cell))
+
+    /** Tempat untuk benda baru berukuran [w] x [h] di tengah yang sedang terlihat. */
+    fun placeFor(w: Float, h: Float): FloatArray {
+        val q = ObjectMath.arrange(listOf(floatArrayOf(w, h)), null, seen(), docW.toFloat(), docH.toFloat())[0]
+        val taken = state.value.layers.filter { it.type == LayerType.OBJECT && it.visible }.flatMap { l -> inkOf(l.id).filter { it.obj != null }.map { it.quad } }
+        return ObjectMath.clearOf(q, taken, docW * 0.02f, docW.toFloat(), docH.toFloat())
+    }
 
     /** Ganti bentuk [old] di [layerId] menjadi [next]; garis yang menempel padanya ikut menyesuaikan. */
     fun putShape(layerId: String, old: VectorStroke, next: VectorStroke, session: Long) {
@@ -1560,6 +1567,11 @@ class PaintEngine(
                 if (back[0] != 0f || back[1] != 0f) aligner?.now = null
                 s.with(o, FloatArray(8) { at[it] + back[it % 2] })
             }
+            grip >= Tables.COL -> {
+                val at = ObjectMath.inside(q, o.width, o.height, x, y) ?: return
+                val n = TextArt.fitted(Tables.moved(o, grip, at[0], at[1], MIN_FRAME_DP * density * docPerPx() / 2 / max(1e-4f, ObjectMath.scaleX(q, o.width))))
+                s.with(n, ObjectMath.resized(q, o.width, o.height, n.width, n.height))
+            }
             spec.straight -> {
                 val e = ShapeLines.ends(spec, q)
                 when (grip - ShapeLines.LINE) {
@@ -1571,7 +1583,14 @@ class PaintEngine(
             else -> {
                 val at = ShapeLines.stretched(q, grip, x - grabX, y - grabY, MIN_FRAME_DP * density * docPerPx() / 2)
                 val sx = ObjectMath.scaleX(q, o.width); val sy = ObjectMath.scaleY(q, o.height)
-                s.with(o.copy(width = ObjectMath.scaleX(at, 1f) / sx, height = ObjectMath.scaleY(at, 1f) / sy), at)
+                val n = o.copy(width = ObjectMath.scaleX(at, 1f) / sx, height = ObjectMath.scaleY(at, 1f) / sy)
+                val f = TextArt.fitted(n)
+                if (f === n) s.with(n, at) else {
+                    // Isi tabelnya tidak muat sependek itu: tumbuh ke sisi yang sedang ditarik.
+                    val r = ObjectMath.resized(at, n.width, n.height, f.width, f.height)
+                    val top = grip == 0 || grip == 1 || grip == ShapeLines.SIDES
+                    s.with(f, if (top) FloatArray(8) { r[it] + at[6 + it % 2] - r[6 + it % 2] } else r)
+                }
             }
         }
         sketch(layer to next)
@@ -1682,6 +1701,10 @@ class PaintEngine(
         val g = FrameMath.grip(x, y, s.quad, renderer.frame?.knob, reach)
         if (g in 0..FrameMath.KNOB) return g
         if (dot >= 0) return ShapeLines.SIDES + dot
+        if (Tables.of(s.obj)) ObjectMath.inside(s.quad, s.obj.width, s.obj.height, x, y)?.let { p ->
+            val near = Tables.divider(s.obj, p[0], p[1], reach / 2 / ObjectMath.scaleX(s.quad, s.obj.width), reach / 2 / ObjectMath.scaleY(s.quad, s.obj.height))
+            if (near != FrameMath.NONE) return near
+        }
         return if (!drawing) g else if (s.onShape(x, y, reach / 2, inside = false)) FrameMath.INSIDE else FrameMath.NONE
     }
 

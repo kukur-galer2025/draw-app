@@ -30,6 +30,11 @@ data class ShapeSpec(
     val bend: Float = 0f,
     val rows: Int = 3,
     val cols: Int = 3,
+    /** Perbandingan lebar kolom dan tinggi baris tabel; kosong = semuanya sama. */
+    val wide: List<Float> = emptyList(),
+    val tall: List<Float> = emptyList(),
+    /** Baris pertama tabel adalah judulnya. */
+    val head: Boolean = false,
 ) {
     /** Garis dan panah: diatur dari kedua ujungnya, bukan dari kotaknya. */
     val straight get() = kind == ShapeKind.LINE || kind == ShapeKind.ARROW
@@ -58,8 +63,10 @@ object ShapeLines {
             val d = min(w, h) * 0.26f
             listOf(shut(floatArrayOf(0f, d, d, 0f, w, 0f, w, h - d, w - d, h, 0f, h)), floatArrayOf(0f, d, w - d, d, w - d, h), floatArrayOf(w - d, d, w, 0f))
         }
-        ShapeKind.TABLE -> listOf(body(s, w, h)) +
-            (1 until s.rows).map { floatArrayOf(0f, h * it / s.rows, w, h * it / s.rows) } + (1 until s.cols).map { floatArrayOf(w * it / s.cols, 0f, w * it / s.cols, h) }
+        ShapeKind.TABLE -> {
+            val x = Tables.edges(s.wide, s.cols, w); val y = Tables.edges(s.tall, s.rows, h)
+            listOf(body(s, w, h)) + (1 until s.rows).map { floatArrayOf(0f, y[it], w, y[it]) } + (1 until s.cols).map { floatArrayOf(x[it], 0f, x[it], h) }
+        }
         else -> listOf(body(s, w, h))
     }
 

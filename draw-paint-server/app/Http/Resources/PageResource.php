@@ -14,6 +14,7 @@ class PageResource extends JsonResource
             'position' => (int) $this->position,
             'paper' => $this->paper,
             'client_ref' => $this->client_ref,
+            'turned' => $this->turned ?? [],
             'snapshot' => $this->snapshot_asset_id ? [
                 'asset_id' => $this->snapshot_asset_id,
                 'seq' => (int) $this->snapshot_seq,

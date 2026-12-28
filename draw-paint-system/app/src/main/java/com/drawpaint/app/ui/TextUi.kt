@@ -136,8 +136,15 @@ internal fun TextOverlay(editing: TextEditing, engine: PaintEngine, reserve: Dp,
         val w = editing.thing.width; val h = editing.thing.height
         val gap = with(density) { 7.dp.toPx() } / Matrix().let { FloatArray(9).also(m::getValues) }.let { kotlin.math.hypot(it[0], it[3]) }.coerceAtLeast(1e-3f)
         val p = floatArrayOf(-gap, -gap, w + gap, -gap, w + gap, h + gap, -gap, h + gap, w + gap, h / 2, w / 2, -gap).also(m::mapPoints)
-        if (editing.inShape) return@Box
         val line = Accent
+        val cell = editing.cellQuad
+        if (cell != null) {
+            val c = cell.copyOf().also(engine.viewTransform()::mapPoints)
+            Canvas(Modifier.fillMaxSize()) {
+                drawPath(Path().apply { moveTo(c[0], c[1]); lineTo(c[2], c[3]); lineTo(c[4], c[5]); lineTo(c[6], c[7]); close() }, line, style = Stroke(2.dp.toPx()))
+            }
+        }
+        if (editing.inShape) return@Box
         Canvas(Modifier.fillMaxSize()) {
             drawPath(Path().apply { moveTo(p[0], p[1]); lineTo(p[2], p[3]); lineTo(p[4], p[5]); lineTo(p[6], p[7]); close() }, line, style = Stroke(1.5.dp.toPx()))
         }
@@ -200,6 +207,14 @@ internal fun TextOptions(
         last[0] = null to 0L
     }
 
+    editing?.table?.let { table ->
+        Box {
+            IconAction("table", tr("Baris dan kolom"), selected = menu == "table") { toggle("table") }
+            TextMenu(menu == "table", close) { TableMenu(editing, table, close) }
+        }
+        IconAction("next", tr("Sel berikutnya")) { editing.step(1) }
+        ToolDivider(false)
+    }
     Label(fonts.label(font), tr("Huruf: %1\$s", fonts.label(font)), Modifier.width(100.dp), onFont)
     Box {
         val shown = if (points == points.roundToInt().toFloat()) points.roundToInt().toString() else String.format(I18n.locale, "%.1f", points)

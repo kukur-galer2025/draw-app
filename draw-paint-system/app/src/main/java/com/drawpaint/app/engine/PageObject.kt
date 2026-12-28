@@ -22,6 +22,8 @@ data class PageObject(
     val locked: Boolean = false,
     /** Benda dengan angka yang sama terpilih bersama; 0 = berdiri sendiri. */
     val group: Long = 0L,
+    /** Isi sel tabel per baris, lihat [Tables]; kosong = belum ada yang ditulis. */
+    val cells: List<TextSpec?> = emptyList(),
 ) {
     /** Sejauh apa gambarnya melewati kotaknya: tebal garis dan ujung panah. */
     val outset get() = shape?.let { ShapeLines.outset(it, width) } ?: 0f
@@ -271,6 +273,26 @@ object ObjectMath {
         val u = w * s / wide / 2; val v = h * s / high / 2
         fun at(a: Float, b: Float) = floatArrayOf(cx + m[0] * a + m[2] * b, cy + m[1] * a + m[3] * b)
         return at(-u, -v) + at(u, -v) + at(u, v) + at(-u, v)
+    }
+
+    /**
+     * [quad] yang tegak digeser ke tempat kosong terdekat di bawah atau di atas benda [taken], berjarak [gap]. Kalau halamannya
+     * penuh, digeser miring secukupnya supaya tidak menutupi benda lain tepat di tempat yang sama.
+     */
+    fun clearOf(quad: FloatArray, taken: List<FloatArray>, gap: Float, docW: Float, docH: Float): FloatArray {
+        val l = quad[0]; val t = quad[1]; val w = quad[2] - quad[0]; val h = quad[5] - quad[1]
+        class Box(q: FloatArray) {
+            val l = minOf(q[0], q[2], minOf(q[4], q[6])); val r = maxOf(q[0], q[2], maxOf(q[4], q[6]))
+            val t = minOf(q[1], q[3], minOf(q[5], q[7])); val b = maxOf(q[1], q[3], maxOf(q[5], q[7]))
+        }
+        val boxes = taken.map { Box(it) }.filter { it.l < l + w && it.r > l }
+        fun free(y: Float) = boxes.none { it.t < y + h && it.b > y }
+        if (free(t)) return quad
+        val y = boxes.flatMap { listOf(it.b + gap, it.t - gap - h) }.filter { it >= 0f && it + h <= docH && free(it) }.minByOrNull { kotlin.math.abs(it - t) }
+        if (y != null) return upright(l, y, w, h)
+        var n = 0
+        while (n < 20 && taken.any { kotlin.math.abs(it[0] - l - n * gap) < gap / 2 && kotlin.math.abs(it[1] - t - n * gap) < gap / 2 }) n++
+        return upright((l + n * gap).coerceIn(0f, max(0f, docW - w)), (t + n * gap).coerceIn(0f, max(0f, docH - h)), w, h)
     }
 
     /**

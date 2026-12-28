@@ -76,7 +76,7 @@ internal fun ShapeGlyph(kind: ShapeKind, color: Color, modifier: Modifier = Modi
 
 /** [spec] sebesar tempatnya; ketebalannya untuk ukuran ikon. */
 @Composable
-private fun SpecGlyph(spec: ShapeSpec, color: Color, modifier: Modifier, slanted: Boolean = true, thick: Dp = 1.7.dp) {
+internal fun SpecGlyph(spec: ShapeSpec, color: Color, modifier: Modifier, slanted: Boolean = true, thick: Dp = 1.7.dp) {
     Canvas(modifier) {
         val pad = 2.dp.toPx(); val w = size.width - pad * 2; val h = size.height - pad * 2
         val s = spec.copy(color = color.toArgb(), line = thick.toPx())
@@ -156,6 +156,7 @@ internal fun LineControls(spec: ShapeSpec, onChange: ((ShapeSpec) -> ShapeSpec) 
         if (spec.kind == ShapeKind.TABLE) {
             Stepper(tr("Baris"), spec.rows) { d -> onChange { it.copy(rows = (it.rows + d).coerceIn(1, ObjectCodec.MAX_CELLS)) } }
             Stepper(tr("Kolom"), spec.cols) { d -> onChange { it.copy(cols = (it.cols + d).coerceIn(1, ObjectCodec.MAX_CELLS)) } }
+            ToggleRow(tr("Baris judul"), spec.head, { v -> onChange { it.copy(head = v) } }, inset = 0.dp)
         }
     }
 }
@@ -179,7 +180,7 @@ private fun Tips(title: String, current: Tip, atStart: Boolean, onPick: (Tip) ->
 }
 
 @Composable
-private fun Stepper(label: String, value: Int, onStep: (Int) -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+internal fun Stepper(label: String, value: Int, onStep: (Int) -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Text(label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
     IconBtn("minus", tr("Kurangi %1\$s", label.lowercase()), { onStep(-1) }, enabled = value > 1)
     Text("$value", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)

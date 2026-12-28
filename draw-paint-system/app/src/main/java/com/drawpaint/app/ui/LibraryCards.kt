@@ -239,7 +239,10 @@ internal fun ContinueCard(nb: Notebook, index: Int, openedAt: Long?, store: Artw
         Box(Modifier.fillMaxHeight().fillMaxWidth(0.38f).background(ChromeRaised), contentAlignment = Alignment.BottomCenter) {
             // Bagian atas halaman terakhir, seperti buku yang terbuka di meja. Digambar sendiri supaya ukuran gambarnya tidak menentukan tinggi kartu.
             val sheet = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
-            Box(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp).fillMaxSize().shadow(4.dp, sheet).background(Color(nb.paper.color.argb), sheet).clip(sheet).drawBehind {
+            // Halaman mendatar tampil utuh dari tepi bawah, bukan sebagai kertas tegak yang separuhnya kosong.
+            val lying = thumb?.takeIf { !nb.locked && it.width > it.height }
+            Box(Modifier.padding(start = if (lying != null) 12.dp else 20.dp, end = if (lying != null) 12.dp else 20.dp, top = 18.dp).fillMaxWidth()
+                .then(if (lying != null) Modifier.aspectRatio(lying.width / lying.height.toFloat()) else Modifier.fillMaxHeight()).shadow(4.dp, sheet).background(Color(nb.paper.color.argb), sheet).clip(sheet).drawBehind {
                 val t = thumb.takeIf { !nb.locked } ?: return@drawBehind
                 drawImage(t, dstSize = IntSize(size.width.roundToInt(), (size.width * t.height / t.width).roundToInt()), filterQuality = FilterQuality.Medium)
             }, contentAlignment = Alignment.Center) { if (nb.locked) Icon(ToolIcons.of("lock"), tr("Terkunci"), Modifier.size(28.dp), tint = Palette.Neutral500) }

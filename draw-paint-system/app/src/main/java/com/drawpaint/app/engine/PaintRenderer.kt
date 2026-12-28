@@ -101,7 +101,7 @@ sealed interface Command {
     /** Urutan benda yang terpilih terhadap benda lain dan tulisan. */
     class ObjectsOrder(val to: Stacking) : Command
     /** Benda yang sedang disunting di layar tidak digambar di kertasnya; [layerId] null = semuanya tampil lagi. */
-    class Conceal(val layerId: String?, val seed: Long = 0L, /** Hanya tulisannya; bentuk di sekelilingnya tetap tampil. */ val words: Boolean = false) : Command
+    class Conceal(val layerId: String?, val seed: Long = 0L, /** Hanya tulisannya; bentuk di sekelilingnya tetap tampil. */ val words: Boolean = false, /** Hanya tulisan di sel tabel ini. */ val cell: Int = -1) : Command
     /**
      * Bentuk yang sedang ditarik di layar, per id layer; yang sudah ada di kertas (seed sama) tidak digambar dua kali. Kosong =
      * tidak ada lagi.
@@ -330,6 +330,8 @@ class PaintRenderer(
     /** Benda yang sedang disunting di atas kanvas: id layer dan penandanya. */
     private var concealed: Pair<String, Long>? = null
     private var concealWords = false
+    /** Sel tabel yang disembunyikan; -1 = seluruh tulisannya. */
+    private var concealCell = -1
     /** Bentuk yang sedang ditulisi, tanpa tulisannya; [wordlessOf] = aslinya. */
     private var wordless: VectorStroke? = null
     private var wordlessOf: VectorStroke? = null
@@ -1207,7 +1209,14 @@ class PaintRenderer(
             is Command.Sketch -> showSketch(cmd.items)
             is Command.SketchCommit -> sketchCommit(cmd.items)
             is Command.Conceal -> {
-                if (cmd.layerId == null) { wordless?.obj?.let(objects::drop); wordless = null; wordlessOf = null } else concealWords = cmd.words
+                if (cmd.layerId == null) { wordless?.obj?.let(objects::drop); wordless = null; wordlessOf = null } else {
+                    concealWords = cmd.words
+                    if (concealCell != cmd.cell) {
+                        concealCell = cmd.cell
+                        wordless?.obj?.let(objects::drop); wordless = null; wordlessOf = null
+                        concealed?.let { redrawThings(listOf(it)) }
+                    }
+                }
                 conceal(cmd.layerId?.let { it to cmd.seed })
             }
             Command.ObjectsReady -> {
@@ -1817,7 +1826,7 @@ class PaintRenderer(
         if (sketch.any { it.second.seed == s.seed && it.first == layer.id }) return null
         if (concealed?.let { it.second == s.seed && it.first == layer.id } != true) return s
         if (!concealWords) return null
-        if (wordlessOf !== s) { wordless?.obj?.let(objects::drop); wordlessOf = s; wordless = s.with(s.obj.copy(text = null)) }
+        if (wordlessOf !== s) { wordless?.obj?.let(objects::drop); wordlessOf = s; wordless = s.with(if (concealCell in 0 until s.cellCount) Tables.put(s.obj, concealCell, null) else s.obj.copy(text = null)) }
         return wordless
     }
 

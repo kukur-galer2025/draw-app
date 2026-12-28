@@ -52,9 +52,11 @@ Arti status: **Verified** = dibuat, lolos tes, dan dicoba di emulator. **Impleme
 | Penampil web | Verified | Membaca dan berkomentar |
 | Bantuan AI (ringkasan, kartu otomatis) | Verified | Gemini, dengan Groq dan OpenRouter sebagai cadangan. Dicoba dengan kunci asli dan catatan contoh |
 | Menulis dari browser | Pending | |
-| Ekspor SVG dan ekspor sebagian halaman | Pending | |
+| Ekspor SVG dan ekspor sebagian halaman | Verified | |
+| Tabel | Verified | Sel diisi ketikan atau tulisan pena |
+| Tautan balik | Verified | |
 | Kartu hafalan yang diketik | Verified | |
-| Memutar satu halaman | Pending | |
+| Memutar satu halaman | Verified | Per 90 derajat |
 
 Sengaja tidak dibuat: format `.goodnotes` (tertutup), ekspor Anki, langganan, dan notifikasi lewat Firebase.
 

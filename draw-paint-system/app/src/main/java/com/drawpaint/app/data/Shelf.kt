@@ -45,6 +45,12 @@ object PageLinks {
     fun on(nb: Notebook, pageId: String): List<PageLink> =
         nb.links.filter { it.pageId == pageId && it.target in nb.pages }
 
+    /** Halaman lain yang menautkan ke [pageId], urut letaknya di buku; satu tautan (yang teratas) untuk tiap halaman. */
+    fun to(nb: Notebook, pageId: String): List<PageLink> {
+        val by = nb.links.filter { it.target == pageId && it.pageId != pageId }.groupBy { it.pageId }
+        return nb.pages.mapNotNull { p -> by[p]?.minBy { it.t } }
+    }
+
     fun add(nb: Notebook, pageId: String, bounds: FloatArray, target: String): Notebook {
         if (pageId !in nb.pages || target !in nb.pages || target == pageId) return nb
         var (l, t, r, b) = listOf(bounds[0], bounds[1], bounds[2], bounds[3])

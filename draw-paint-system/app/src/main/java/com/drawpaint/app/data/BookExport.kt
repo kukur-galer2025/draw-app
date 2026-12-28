@@ -18,6 +18,7 @@ enum class ExportFormat(val ext: String, val mime: String) {
     PDF("pdf", "application/pdf"),
     PNG("png", "image/png"),
     JPEG("jpg", "image/jpeg"),
+    SVG("svg", "image/svg+xml"),
     WORD("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
     TEXT("txt", "text/plain"),
     /** Semua isinya dan masih bisa disunting; dibuka lewat Impor. */
@@ -26,6 +27,10 @@ enum class ExportFormat(val ext: String, val mime: String) {
     ORA("ora", "image/openraster");
 
     val image get() = this == PNG || this == JPEG
+    /** Satu berkas untuk tiap halaman. */
+    val single get() = image || this == SVG
+    /** Bisa hanya sebagian halaman. */
+    val framed get() = single || this == PDF
     val layered get() = this == PSD || this == ORA
     val words get() = this == WORD || this == TEXT
 }
@@ -49,6 +54,8 @@ data class ExportPlan(
     val quality: Int = 90,
     /** Gambar halaman ikut di Word. */
     val pictures: Boolean = true,
+    /** Hanya bagian halaman ini, bila formatnya [ExportFormat.framed]; lihat [PdfExport.Options.area]. */
+    val area: FloatArray? = null,
 )
 
 /** Pesan yang langsung bisa ditampilkan. */
@@ -68,8 +75,8 @@ object BookExport {
         val step = { p: Float -> job.ensureActive(); onProgress(p) }
         Exporter.tidy(context)
         val f = Exporter.exportFile(context, plan.name, plan.format.ext)
-        val look = PdfExport.Options(book, plan.paper, plan.writing, plan.size)
-        suspend fun picture(clear: Boolean) = canvas?.invoke(clear) ?: throw ExportException(tr("Gambarnya belum siap. Coba lagi sebentar."))
+        val look = PdfExport.Options(book, plan.paper, plan.writing, plan.size, plan.area.takeIf { plan.format.framed })
+        suspend fun picture(clear: Boolean) = canvas?.invoke(clear)?.let { framed(it, look.area) } ?: throw ExportException(tr("Gambarnya belum siap. Coba lagi sebentar."))
         try {
             when (plan.format) {
                 ExportFormat.PDF ->
@@ -83,6 +90,13 @@ object BookExport {
                     val bmp = if (canvas != null) picture(clear) else PdfExport.image(store, id, plan.scale, look)
                     to.outputStream().buffered().use { Exporter.encode(bmp, plan.format == ExportFormat.JPEG, plan.quality, it) }
                     bmp.recycle()
+                    to
+                }
+                ExportFormat.SVG -> return@withContext plan.pages.mapIndexed { i, id ->
+                    step(i / plan.pages.size.toFloat())
+                    val name = if (plan.pages.size == 1) plan.name else numbered(plan.name, i, plan.pages.size)
+                    val to = if (plan.pages.size == 1) f else Exporter.exportFile(context, name, plan.format.ext)
+                    to.outputStream().use { SvgExport.write(store, id, dpi, name, look, it) }
                     to
                 }
                 ExportFormat.TEXT -> f.writeText(text(store, book, plan, rec, step))
@@ -106,6 +120,12 @@ object BookExport {
         }
         step(1f)
         listOf(f)
+    }
+
+    /** Bagian [area] gambar [b]. */
+    internal fun framed(b: Bitmap, area: FloatArray?): Bitmap {
+        val f = PdfExport.frame(area ?: return b, b.width, b.height)
+        return Bitmap.createBitmap(b, f[0], f[1], f[2] - f[0], f[3] - f[1]).also { if (it !== b) b.recycle() }
     }
 
     /** Layer penyesuaian tidak punya padanan di PSD dan ORA. */
@@ -153,6 +173,7 @@ object BookExport {
             if (plan.pages.size > 1) doc.heading(title(book, id), fresh = filled && plan.pictures)
             for (b in words.blocks) when (b) {
                 is PageWords.Typed -> doc.rich(b.spec, b.scale * 72f / dpi)
+                is PageWords.Grid -> doc.table(b.table, b.scale * 72f / dpi)
                 is PageWords.Plain -> b.text.split('\n').forEach(doc::paragraph)
             }
             if (picture) {

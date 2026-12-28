@@ -50,15 +50,14 @@ object ObjectArt {
     fun pen(o: PageObject): Pen? = when {
         o.shape != null -> {
             val a = ShapeArt(o.shape, o.width, o.height)
-            val w = TextArt.words(o); val label = w?.let { TextArt.Drawing(it.box) }
+            val labels = TextArt.all(o).map { it to TextArt.Drawing(it.box) }
             object : Pen {
                 override fun draw(c: Canvas) {
                     a.draw(c)
-                    if (w == null || label == null) return
-                    c.save(); c.translate(w.x, w.y); label.draw(c); c.restore()
+                    for ((w, label) in labels) { c.save(); c.translate(w.x, w.y); label.draw(c); c.restore() }
                 }
                 override fun touches(l: Float, t: Float, r: Float, b: Float) =
-                    a.touches(l, t, r, b) || w != null && r >= w.x && l <= w.x + w.box.width && b >= w.y && t <= w.y + w.box.height
+                    a.touches(l, t, r, b) || labels.any { (w, _) -> r >= w.x && l <= w.x + w.box.width && b >= w.y && t <= w.y + w.box.height }
             }
         }
         o.text != null -> TextArt.Drawing(o).let { d -> object : Pen { override fun draw(c: Canvas) = d.draw(c) } }

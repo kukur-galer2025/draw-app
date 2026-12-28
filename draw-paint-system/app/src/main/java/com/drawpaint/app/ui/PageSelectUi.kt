@@ -48,7 +48,7 @@ class PageSelection(
 @Composable
 internal fun PageSelectionBar(
     nb: Notebook, picked: Set<String>, store: ArtworkStore, notebooks: NotebookStore, actions: PageSelection,
-    onPick: (Set<String>) -> Unit, onDone: () -> Unit,
+    onTurn: (List<String>, Int) -> Unit, onPick: (Set<String>) -> Unit, onDone: () -> Unit,
 ) {
     var sending by remember { mutableStateOf<Boolean?>(null) } // true = pindah, false = salin
     var deleting by remember { mutableStateOf(false) }
@@ -71,6 +71,7 @@ internal fun PageSelectionBar(
                     if (canRemove) ShelfOption("swap", tr("Pindah ke buku…")) { sending = true } else null,
                 )) { sendMenu = false }
             }
+            if (actions.canEdit) IconBtn("rotate", tr("Putar ke kanan"), { onTurn(ids, 90); onDone() }, enabled = any)
             IconBtn("export", tr("Ekspor"), { actions.onExport(ids) }, enabled = any)
             if (actions.canEdit) IconBtn("delete", tr("Hapus %1\$s halaman", ids.size), { deleting = true }, enabled = canRemove, tint = if (canRemove) Danger else null)
         }

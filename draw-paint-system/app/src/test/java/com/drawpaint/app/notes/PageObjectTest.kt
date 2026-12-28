@@ -175,4 +175,16 @@ class PageObjectTest {
         assertArrayEquals(quad, back.strokes["Objek"]!![0].quad, 0.001f)
         assertEquals(1, back.strokes["Tinta"]!!.size)
     }
+
+    /** Tabel kedua tidak menumpuk tepat di atas tabel pertama. */
+    @Test fun aNewObjectFindsAFreePlace() {
+        fun at(x: Float, y: Float) = ObjectMath.upright(x, y, 400f, 100f)
+        assertArrayEquals("kosong: tetap", at(100f, 450f), ObjectMath.clearOf(at(100f, 450f), listOf(at(550f, 450f)), 10f, 1000f, 1000f), 0.01f)
+        val second = ObjectMath.clearOf(at(100f, 450f), listOf(at(100f, 450f)), 10f, 1000f, 1000f)
+        assertArrayEquals(at(100f, 560f), second, 0.01f)
+        assertArrayEquals("di atas kalau lebih dekat", at(100f, 340f), ObjectMath.clearOf(at(100f, 450f), listOf(at(100f, 450f), second), 10f, 1000f, 1000f), 0.01f)
+        val full = ObjectMath.upright(0f, 0f, 1000f, 1000f)
+        assertArrayEquals("halaman penuh, tempatnya belum dipakai", at(100f, 450f), ObjectMath.clearOf(at(100f, 450f), listOf(full), 10f, 1000f, 1000f), 0.01f)
+        assertArrayEquals("halaman penuh: miring sedikit", at(110f, 460f), ObjectMath.clearOf(at(100f, 450f), listOf(full, at(100f, 450f)), 10f, 1000f, 1000f), 0.01f)
+    }
 }

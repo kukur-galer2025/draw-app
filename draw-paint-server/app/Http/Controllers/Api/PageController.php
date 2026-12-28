@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Collab\Activity;
 use App\Collab\AssetUsage;
+use App\Collab\PageTurn;
 use App\Collab\Realtime;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PageResource;
@@ -14,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 
 class PageController extends Controller
 {
@@ -31,6 +33,11 @@ class PageController extends Controller
             'position' => ['sometimes', 'integer', 'min:0'],
             'paper' => ['sometimes', 'nullable', 'array'],
             'client_ref' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'turned' => ['sometimes', 'array'],
+            'turned.from' => ['required_with:turned', 'string', 'size:26'],
+            'turned.turn' => ['required_with:turned', 'integer', Rule::in([0, 90, 180, 270])],
+            'turned.width' => ['required_with:turned', 'integer', 'min:1', 'max:200000'],
+            'turned.height' => ['required_with:turned', 'integer', 'min:1', 'max:200000'],
         ]);
 
         if (! empty($data['client_ref'])) {
@@ -40,23 +47,31 @@ class PageController extends Controller
             }
         }
 
-        $page = DB::transaction(function () use ($notebook, $data, $request) {
+        [$page, $moved] = DB::transaction(function () use ($notebook, $data, $request): array {
             Notebook::whereKey($notebook->id)->lockForUpdate()->first();
             $count = $notebook->pages()->count();
             abort_if($count >= config('collab.limits.pages_per_notebook'), 422, 'Batas jumlah halaman tercapai.');
             $position = min($data['position'] ?? $count, $count);
             $notebook->pages()->where('position', '>=', $position)->increment('position');
 
-            return $notebook->pages()->create([
+            $page = $notebook->pages()->create([
                 'position' => $position,
                 'paper' => $data['paper'] ?? null,
                 'client_ref' => $data['client_ref'] ?? null,
                 'created_by' => $request->user()->id,
             ]);
+
+            return [$page, isset($data['turned']) ? PageTurn::follow($notebook, $page, $data['turned']) : ['comments' => [], 'recordings' => []]];
         });
 
         Activity::log($notebook, $request->user(), 'page.created', ['page_id' => $page->id, 'position' => $page->position]);
         $this->announce($notebook, $request);
+        if ($moved['comments']) {
+            Realtime::notebook($notebook, 'comment.changed', ['comment_id' => $moved['comments'][0], 'page_id' => $page->id, 'deleted' => false], $request->user());
+        }
+        foreach ($moved['recordings'] as $id) {
+            Realtime::notebook($notebook, 'recording.changed', ['recording_id' => $id], $request->user());
+        }
 
         return (new PageResource($page))->response()->setStatusCode(201);
     }

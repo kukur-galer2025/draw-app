@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Enums\Role;
 use App\Events\NotebookChanged;
+use App\Models\Comment;
 use App\Models\Page;
+use App\Models\Recording;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
 use Tests\TestCase;
@@ -175,5 +177,59 @@ class PageTest extends TestCase
         $this->as($viewer)->getJson("/api/v1/notebooks/{$nb->id}/pages")
             ->assertOk()->assertJsonPath('data.0.preview.asset_id', $second)->assertJsonPath('data.0.preview.width', 1654);
         $this->putJson($url, ['asset_id' => $second, 'width' => 1, 'height' => 1, 'updated_at' => 9000])->assertForbidden();
+    }
+
+    public function test_a_turned_page_takes_its_comments_and_recording_marks_along(): void
+    {
+        $owner = $this->user();
+        $nb = $this->notebookOf($owner, ['pages' => 2]);
+        [$old, $other] = $nb->pages()->pluck('id')->all();
+        $base = "/api/v1/notebooks/{$nb->id}";
+        $root = $this->as($owner)->postJson("$base/comments", ['page_id' => $old, 'x' => 10, 'y' => 20, 'body' => 'Cek ini'])->assertCreated()->json('data.id');
+        $reply = $this->postJson("$base/comments", ['parent_id' => $root, 'body' => 'Sudah'])->assertCreated()->json('data.id');
+        $away = $this->postJson("$base/comments", ['page_id' => $other, 'x' => 1, 'y' => 2, 'body' => 'Lain'])->assertCreated()->json('data.id');
+        $rec = $this->postJson("$base/recordings", ['title' => 'Rapat', 'client_ref' => 'r1', 'marks' => [
+            ['page_id' => $old, 't' => 100, 'bounds' => [10, 20, 50, 40]], ['page_id' => $old, 't' => 200], ['page_id' => $other, 't' => 300, 'bounds' => [1, 2, 3, 4]],
+        ]])->assertCreated()->json('data.id');
+        $written = Comment::find($root)->updated_at;
+
+        $this->travel(1)->hours();
+        $body = ['client_ref' => 'putar-1', 'position' => 0, 'turned' => ['from' => $old, 'turn' => 90, 'width' => 600, 'height' => 300]];
+        $new = $this->postJson("$base/pages", $body)->assertCreated()->assertJsonPath('data.turned', [['from' => $old, 'turn' => 90]])->json('data.id');
+
+        $comment = Comment::find($root);
+        $this->assertSame([$new, 280.0, 10.0], [$comment->page_id, (float) $comment->x, (float) $comment->y]);
+        $this->assertTrue($written->equalTo($comment->updated_at));
+        $this->assertSame([$new, null], [Comment::find($reply)->page_id, Comment::find($reply)->x]);
+        $this->assertSame($other, Comment::find($away)->page_id);
+        $this->assertEquals([
+            ['page_id' => $new, 't' => 100, 'bounds' => [260, 10, 280, 50]], ['page_id' => $new, 't' => 200], ['page_id' => $other, 't' => 300, 'bounds' => [1, 2, 3, 4]],
+        ], Recording::find($rec)->marks);
+        Event::assertDispatched(NotebookChanged::class, fn ($e) => $e->kind === 'comment.changed' && $e->data['page_id'] === $new);
+        Event::assertDispatched(NotebookChanged::class, fn ($e) => $e->kind === 'recording.changed' && $e->data['recording_id'] === $rec);
+
+        // Sent again after a lost answer: nothing moves twice.
+        $this->postJson("$base/pages", $body)->assertOk()->assertJsonPath('data.id', $new);
+        $this->assertSame(280.0, (float) Comment::find($root)->x);
+
+        // Turned once more: whoever still has the very first page can follow as well.
+        $this->deleteJson("$base/pages/$old")->assertOk();
+        $this->postJson("$base/pages", ['client_ref' => 'putar-2', 'turned' => ['from' => $new, 'turn' => 270, 'width' => 300, 'height' => 600]])
+            ->assertCreated()->assertJsonPath('data.turned', [['from' => $new, 'turn' => 270], ['from' => $old, 'turn' => 0]]);
+        $this->assertSame([10.0, 20.0], [(float) Comment::find($root)->x, (float) Comment::find($root)->y]);
+    }
+
+    public function test_a_turn_of_a_page_from_another_book_moves_nothing(): void
+    {
+        $owner = $this->user();
+        $mine = $this->notebookOf($owner);
+        $theirs = $this->notebookOf($this->user());
+        $page = $this->firstPageId($theirs);
+
+        $this->as($owner)->postJson("/api/v1/notebooks/{$mine->id}/pages", ['turned' => ['from' => $page, 'turn' => 90, 'width' => 6, 'height' => 3]])
+            ->assertCreated()->assertJsonPath('data.turned', []);
+        $this->postJson("/api/v1/notebooks/{$mine->id}/pages", ['turned' => ['from' => $page, 'turn' => 45, 'width' => 6, 'height' => 3]])
+            ->assertUnprocessable()->assertJsonValidationErrors('turned.turn');
+        $this->postJson("/api/v1/notebooks/{$mine->id}/pages", ['turned' => ['turn' => 90]])->assertUnprocessable();
     }
 }

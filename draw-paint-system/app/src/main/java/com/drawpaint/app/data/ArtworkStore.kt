@@ -17,6 +17,7 @@ import com.drawpaint.app.engine.FilterType
 import com.drawpaint.app.engine.LayerGroup
 import com.drawpaint.app.engine.LayerMeta
 import com.drawpaint.app.engine.LayerType
+import com.drawpaint.app.engine.QuarterTurn
 import com.drawpaint.app.engine.ObjectArt
 import com.drawpaint.app.engine.ObjectLayer
 import com.drawpaint.app.engine.Pictures
@@ -27,7 +28,9 @@ import com.drawpaint.app.engine.TileData
 import com.drawpaint.app.engine.VectorStroke
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -45,6 +48,7 @@ import java.util.zip.DeflaterOutputStream
 import java.util.zip.InflaterInputStream
 import kotlin.concurrent.read
 import kotlin.concurrent.write
+import kotlin.math.max
 import kotlin.math.min
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -561,7 +565,7 @@ class ArtworkStore(val root: File) {
 
     fun duplicate(id: String, name: String = tr("%1\$s (salinan)", readMeta(id).name)): String {
         val newId = UUID.randomUUID().toString()
-        copyTo(newId, id, setOf("versions", "timelapse", "sync_base.zip"))
+        copyTo(newId, id, setOf("versions", "timelapse", "sync_base.zip", PageTurn.MARK))
         writeMeta(newId, readMeta(newId).copy(name = name, createdAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis()))
         return newId
     }
@@ -578,9 +582,136 @@ class ArtworkStore(val root: File) {
     /** Salin halaman buku ke buku [notebookId]: isi sama, tanpa riwayat, timelapse, dan data sinkron buku asal. */
     fun copyPage(id: String, notebookId: String): String {
         val newId = UUID.randomUUID().toString()
-        copyTo(newId, id, setOf("versions", "timelapse", "sync_base.zip", "remote_ops.jsonl"))
+        copyTo(newId, id, setOf("versions", "timelapse", "sync_base.zip", "remote_ops.jsonl", PageTurn.MARK))
         File(dir(newId), PAGE_MARK).writeText(notebookId)
         return newId
+    }
+
+    // ---------------------------------------------------------------- putar halaman
+
+    /**
+     * Salinan [id] yang diputar [degrees] searah jarum jam, lengkap dengan riwayat versinya. Yang bisa dihitung lagi dari
+     * tulisannya (teks yang terbaca, tanda tanya) tidak ikut: tulisan yang tadinya miring sekarang bisa dibaca.
+     */
+    fun turned(id: String, degrees: Int): String {
+        val newId = UUID.randomUUID().toString()
+        copyTo(newId, id, setOf("layers", "versions", "strokes.bin", META, "thumb.png", PageText.FILE, Questions.FILE, PdfText.FILE, PagePaper.FILE, PdfSource.MARK,
+            "sync_base.zip", "remote_ops.jsonl", PageTurn.MARK))
+        try {
+            reading(id) {
+                val from = dir(id); val to = dir(newId).apply { mkdirs() }
+                val t = turnState(from, to, degrees)
+                turnLog(File(from, "strokes.bin"), File(to, "strokes.bin"), t)
+                PdfText.save(to, PdfText.load(from).map { TextLine(it.candidates, t.box(it.bounds), it.edges, Math.floorMod(it.turn - degrees, 360)) })
+                PagePaper.turned(from, to, degrees)
+                PdfSource.of(from)?.let { s ->
+                    val paper = parseMeta(File(from, META).readText()).layers.firstOrNull { it.name == NotebookStore.PAPER_LAYER }?.id
+                    val same = paper != null && PdfSource.print(this, id, paper) == s.paper
+                    PdfSource(s.key, s.index, s.width, s.height, if (same) PdfSource.print(this, newId, paper!!) else 0L, Math.floorMod(s.turn + degrees, 360)).save(to)
+                }
+                for (v in versionDirs(id)) {
+                    val copy = File(to, "versions/${v.name}")
+                    // Versi yang rusak memang sudah tidak bisa dipulihkan; halamannya tetap bisa diputar.
+                    runCatching {
+                        copy.mkdirs()
+                        turnState(v, copy, degrees)
+                        v.listFiles().orEmpty().filter { it.extension == "txt" }.forEach { it.copyTo(File(copy, it.name)) }
+                    }.onFailure { copy.deleteRecursively(); if (it is IOException) throw it }
+                }
+                val m = parseMeta(File(to, META).readText())
+                File(to, META).writeText(metaJson(m.copy(updatedAt = System.currentTimeMillis())).toString())
+            }
+        } catch (e: Throwable) {
+            dir(newId).deleteRecursively()
+            throw e
+        }
+        return newId
+    }
+
+    /** Isi satu keadaan halaman (sekarang, atau sebuah versi) di folder [from], diputar ke folder [to]. */
+    private fun turnState(from: File, to: File, degrees: Int): QuarterTurn {
+        val m = parseMeta(File(from, META).readText())
+        val t = QuarterTurn(degrees, m.width, m.height)
+        for (l in m.layers) {
+            val a = File(from, "layers/${l.id}"); val b = File(to, "layers/${l.id}")
+            if (l.type != LayerType.OBJECT) turnTiles(a, b, m, t, false)
+            if (l.hasMask) turnTiles(File(a, "mask"), File(b, "mask"), m, t, true)
+            a.listFiles().orEmpty().filter { it.isFile && it.extension == PICTURE }.forEach { it.copyTo(File(b, it.name)) }
+            val ink = File(a, VECTOR)
+            // Berkas yang tidak terbaca menggagalkan semuanya, supaya tulisannya tidak hilang diam-diam.
+            if (ink.exists()) { b.mkdirs(); VectorFile.write(FileOutputStream(File(b, VECTOR)), VectorFile.read(ink.inputStream()).map(t::stroke)) }
+        }
+        File(from, "thumb.png").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.let { old ->
+            val new = QuarterTurn.bitmap(old, t.degrees)
+            FileOutputStream(File(to, "thumb.png")).use { new.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (new !== old) new.recycle()
+            old.recycle()
+        }
+        File(to, META).writeText(metaJson(m.copy(width = t.outW, height = t.outH)).toString())
+        return t
+    }
+
+    /** Tile demi tile, dengan dua baris tile asal di memori: papan yang sangat lebar tidak muat seluruhnya. */
+    private fun turnTiles(from: File, to: File, m: DocMeta, t: QuarterTurn, mask: Boolean) {
+        if (from.listFiles().orEmpty().none { it.isFile && it.extension == "bin" }) return
+        val room = 2 * ((max(m.width, m.height) - 1) / TILE + 1) + 2
+        val near = object : LinkedHashMap<Int, IntArray>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, IntArray>?) = size > room
+        }
+        val none = IntArray(0)
+        fun source(tx: Int, ty: Int) = near.getOrPut(ty * 4096 + tx) {
+            val size = min(TILE, m.width - tx * TILE) * min(TILE, m.height - ty * TILE)
+            val bytes = File(from, "${tx}_$ty.bin").takeIf { it.exists() }?.let { f -> runCatching { InflaterInputStream(f.inputStream()).use { it.readBytes() } }.getOrNull() }
+            if (bytes == null || bytes.size != size * 4) none else IntArray(size).also { ByteBuffer.wrap(bytes).asIntBuffer().get(it) }
+        }
+        fun one(tx: Int, ty: Int) {
+            val w = min(TILE, t.outW - tx * TILE); val h = min(TILE, t.outH - ty * TILE)
+            val out = IntArray(w * h)
+            val blank = if (mask) -1 else 0
+            if (mask) Arrays.fill(out, blank)
+            var any = false
+            var lastX = -1; var lastY = -1; var px = none; var pw = 0; var ph = 0
+            for (r in 0 until h) for (c in 0 until w) {
+                // Baris pertama tile adalah yang terbawah.
+                val ox = tx * TILE + c; val oy = ty * TILE + h - 1 - r
+                val sx = t.fromX(ox, oy); val sy = t.fromY(ox, oy)
+                val stx = sx / TILE; val sty = sy / TILE
+                if (stx != lastX || sty != lastY) {
+                    lastX = stx; lastY = sty; px = source(stx, sty)
+                    pw = min(TILE, m.width - stx * TILE); ph = min(TILE, m.height - sty * TILE)
+                }
+                if (px.isEmpty()) continue
+                val v = px[(ph - 1 - (sy - sty * TILE)) * pw + sx - stx * TILE]
+                out[r * w + c] = v
+                if (v != blank) any = true
+            }
+            if (any) writeTile(File(to, "${tx}_$ty.bin"), ByteArray(out.size * 4).also { ByteBuffer.wrap(it).asIntBuffer().put(out) })
+        }
+        val cols = 0..(t.outW - 1) / TILE; val rows = 0..(t.outH - 1) / TILE
+        // Urutannya menelusuri halaman asal baris demi baris.
+        if (t.degrees % 180 != 0) for (tx in cols) for (ty in rows) one(tx, ty) else for (ty in rows) for (tx in cols) one(tx, ty)
+    }
+
+    private fun turnLog(from: File, to: File, t: QuarterTurn) {
+        if (!from.exists()) return
+        DataInputStream(from.inputStream().buffered()).use { i ->
+            DataOutputStream(FileOutputStream(to).buffered()).use { o ->
+                try {
+                    while (i.readInt() == STROKE_MAGIC) {
+                        val layer = i.readUTF(); val brush = i.readUTF()
+                        val color = i.readInt(); val size = i.readFloat(); val flow = i.readFloat(); val erase = i.readBoolean()
+                        val n = i.readInt()
+                        if (n !in 0..200_000) break
+                        val p = t.points(FloatArray(n * Stroke.POINT_STRIDE) { i.readFloat() })
+                        o.writeInt(STROKE_MAGIC); o.writeUTF(layer); o.writeUTF(brush); o.writeInt(color); o.writeFloat(size); o.writeFloat(flow); o.writeBoolean(erase)
+                        o.writeInt(n)
+                        for (v in p) o.writeFloat(v)
+                    }
+                } catch (_: EOFException) {
+                    // Goresan terakhir terpotong, atau memang sudah habis.
+                }
+            }
+        }
     }
 
     /** Hapus permanen. Untuk hapus oleh pengguna pakai [Trash]. */

@@ -1429,6 +1429,9 @@
       el('label', { class: 'toggle' }, marksBox, 'Tampilkan semua tulisan yang bisa diklik'),
       transcriptBox);
 
+    /** Halaman mendatar tampil utuh; halaman yang sangat panjang dipotong setinggi kertas biasa. */
+    const shapeLeaf = (leaf, preview) => { if (preview?.width && preview?.height) leaf.style.aspectRatio = String(Math.max(preview.width / preview.height, 1 / 1.3)); };
+
     // Gambar kecil halaman; dimuat hanya saat terlihat di samping.
     const seenThumbs = new Set();
     async function drawThumb(pid) {
@@ -1437,6 +1440,7 @@
       try {
         const url = await assetUrl(id, preview.asset_id);
         const leaf = pageButtons.get(pid).querySelector('.leaf');
+        shapeLeaf(leaf, preview);
         leaf.replaceChildren(await shrunk(url, leaf.clientWidth * devicePixelRatio));
       } catch { /* tetap tampil sebagai kertas kosong */ }
     }
@@ -1450,6 +1454,7 @@
     const thumbs = el('div', { class: 'thumbs' }, pages.map((p, i) => {
       const btn = el('button', { class: 'thumb', 'data-page': p.id, 'aria-label': `Buka halaman ${i + 1}`, onclick: () => goTo(p.id) },
         el('span', { class: 'leaf' }), String(i + 1));
+      shapeLeaf(btn.firstChild, p.preview);
       pageButtons.set(p.id, btn);
       return btn;
     }));

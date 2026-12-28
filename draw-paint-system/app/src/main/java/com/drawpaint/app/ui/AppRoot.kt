@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.drawpaint.app.data.PageTurn
 import com.drawpaint.app.ClassReminders
 import com.drawpaint.app.CommentAlerts
 import com.drawpaint.app.CommentTarget
@@ -178,7 +179,8 @@ fun DrawPaintRoot(
             // Tetap di halaman yang sama walau urutan berubah.
             val currentPage = cur.pages.getOrNull(pageIndex)
             openNotebook = u
-            pageIndex = u.pages.indexOf(currentPage).takeIf { it >= 0 } ?: pageIndex.coerceIn(0, u.pages.lastIndex)
+            pageIndex = u.pages.indexOf(currentPage).takeIf { it >= 0 }
+                ?: currentPage?.let(PageTurn::replacement)?.let(u.pages::indexOf)?.takeIf { it >= 0 } ?: pageIndex.coerceIn(0, u.pages.lastIndex)
         }
     }
 

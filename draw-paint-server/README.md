@@ -82,7 +82,7 @@ DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/
 | GET/POST/DELETE | `/notebooks/{id}/invites[/{inviteId}]` | Link undangan (token hanya muncul sekali saat dibuat) |
 | GET | `/invites/{token}` | Pratinjau undangan (publik) |
 | POST | `/invites/{token}/accept` | Gabung |
-| GET/POST | `/notebooks/{id}/pages` | Halaman |
+| GET/POST | `/notebooks/{id}/pages` | Halaman. Halaman yang diputar dikirim sebagai halaman baru dengan `turned` (opsional) `{from, turn, width, height}`: `from` = halaman lama, `turn` = 0, 90, 180, atau 270, ukuran = sebelum diputar. Komentar dan penanda rekaman dari halaman lama ikut pindah. Di jawaban, `turned` berisi daftar `[{from, turn}]` |
 | PUT | `/notebooks/{id}/pages/order` | Urutan lengkap `{order:[...]}` |
 | PATCH/DELETE | `/notebooks/{id}/pages/{pageId}`, POST `.../restore` | Ubah / hapus / pulihkan |
 | PUT | `/notebooks/{id}/pages/{pageId}/preview` | Gambar halaman untuk penampil web `{asset_id,width,height,updated_at,text?}`. `text` (opsional, maks. 3.000 baris) = baris teks halaman `[{t, b:[l,t,r,b]}]` untuk pencarian; disimpan di kolom `pages.text` dan tidak ikut di daftar halaman. Aset berjenis `thumbnail`; `width`/`height` = ukuran halaman dalam piksel (untuk menskalakan kotak tanda rekaman dan tautan). Versi yang lebih lama dari yang tersimpan diabaikan; gambar lama dihapus bila tidak dipakai lagi. Muncul sebagai `preview` di daftar halaman |

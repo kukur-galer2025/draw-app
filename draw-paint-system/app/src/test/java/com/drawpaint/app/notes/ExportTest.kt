@@ -102,6 +102,19 @@ class ExportTest {
         d.getValue("word/_rels/document.xml.rels").all("Relationship").forEach { assertTrue(it.getAttribute("Target"), "word/" + it.getAttribute("Target") in d.keys) }
     }
 
+    @Test fun tablesBecomeWordTables() {
+        fun cell(t: String) = TextSpec(RichText.plain(t), 40f, 0xFF000000.toInt(), wrap = 1f)
+        val o = com.drawpaint.app.engine.PageObject(300f, 100f, shape = com.drawpaint.app.engine.ShapeSpec(com.drawpaint.app.engine.ShapeKind.TABLE, 0xFF000000.toInt(), 3f, rows = 2, cols = 2, wide = listOf(1f, 2f), head = true))
+            .let { com.drawpaint.app.engine.Tables.put(it, 0, cell("Barang")) }.let { com.drawpaint.app.engine.Tables.put(it, 3, cell("dua\nbaris")) }
+        val d = docx { table(o, 0.36f) }.getValue("word/document.xml")
+        assertEquals(2, d.all("tr").size); assertEquals(4, d.all("tc").size)
+        assertEquals(listOf(3213, 6425), d.all("gridCol").map { it.w("w").toInt() })
+        // Word menolak sel tanpa paragraf.
+        d.all("tc").forEach { c -> assertTrue(c.getElementsByTagNameNS("*", "p").length > 0) }
+        assertEquals(listOf("Barang", "dua", "baris"), d.all("t").map { it.textContent })
+        assertEquals("Barang\t\n\tdua baris", com.drawpaint.app.data.PageWords(listOf(com.drawpaint.app.data.PageWords.Grid(0f, o, 1f))).plain())
+    }
+
     @Test fun eachNumberedListStartsAgainAtOne() {
         val n = Para(list = ListKind.NUMBER); val deep = n.copy(level = 1); val plain = Para()
         val spec = TextSpec(body("satu" to n, "satu a" to deep, "dua" to n, "jeda" to plain, "satu lagi" to n), 40f, 0xFF000000.toInt(), wrap = 500f)

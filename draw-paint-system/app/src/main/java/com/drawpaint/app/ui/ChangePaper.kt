@@ -90,7 +90,8 @@ internal fun ChangePaperScreen(store: ArtworkStore, nb: Notebook, pageId: String
     }
     val template = templates.firstOrNull { it.id == templateId }
     val name = template?.name ?: paper.pattern.label
-    val changed = used == null || !drawn.whole || paper != used.paper || templateId != used.template
+    // Kertas yang ikut terputar bisa ditegakkan lagi tanpa mengganti polanya.
+    val changed = used == null || !drawn.whole || used.turn != 0 || paper != used.paper || templateId != used.template
 
     PreviewScreen(
         tr("Ganti kertas"), onDismiss,
