@@ -1,12 +1,12 @@
 {
-  "version_code": 13,
-  "version_name": "0.14.0",
-  "size": 22033792,
-  "sha256": "141fa0729f3c12c985c846466de2ce5bc70fc050a30504432213d89423f99960",
+  "version_code": 14,
+  "version_name": "0.15.0",
+  "size": 22099328,
+  "sha256": "8d9d1a6b9c878058c9a6415c0ca932bb761f08ab68308a764fbc7e8fbdac1963",
   "notes": [
-    "Tabel di halaman, diisi ketikan atau tulisan pena",
-    "Putar halaman, juga di buku bersama. Minta teman ikut memperbarui",
-    "Panel halaman menampilkan halaman lain yang menautkannya",
-    "Ekspor SVG, dan ekspor hanya area yang dipilih"
+    "Papan tulis luas dengan kertas tempel, panah penghubung, dan peta kecil",
+    "Ketuk alat yang aktif sekali lagi untuk melepasnya, lalu gulir tanpa mencoret",
+    "Tambah halaman di atas atau di bawah lewat tombol +",
+    "Layar tidak lagi berkedip saat menggulir"
   ]
 }
