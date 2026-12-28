@@ -10,6 +10,7 @@ import java.nio.FloatBuffer
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.sin
 
 private const val TAG = "DrawPaintGl"
@@ -294,16 +295,25 @@ class StampProgram(private val grainTexture: Int, private val fineTexture: Int, 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
         val aspect = brush.aspect.coerceIn(0.05f, 1f)
+        val least = if (brush.px < 1f) 0.5f / pxOn(mvp) else 0f
         var count = 0
         vertices.clear()
         for (i in from until to) {
-            val x = stamps.x(i); val y = stamps.y(i); val r = stamps.r(i)
+            val x = stamps.x(i); val y = stamps.y(i); val r = max(stamps.r(i), least)
             if (clip != null && (x + r < clip[0] || x - r > clip[2] || y + r < clip[1] || y - r > clip[3])) continue
-            putQuad(x, y, r, r * aspect, stamps.angle(i), stamps.a(i), stamps.p(i))
+            putQuad(x, y, r, max(r * aspect, least), stamps.angle(i), stamps.a(i), stamps.p(i))
             count++
             if (count == CHUNK) { flush(count); count = 0 }
         }
         if (count > 0) flush(count)
+    }
+
+    private val viewport = IntArray(4)
+
+    /** Piksel sasaran per piksel dokumen: goresan papan yang lebih tipis dari satu piksel layar tetap tergambar utuh, tidak putus-putus. */
+    private fun pxOn(mvp: FloatArray): Float {
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, viewport, 0)
+        return max(0.01f, kotlin.math.hypot(mvp[0] * viewport[2], mvp[1] * viewport[3]) / 2f)
     }
 
     private fun bind(unit: Int, tex: Int, loc: Int) {

@@ -1,9 +1,11 @@
 package com.drawpaint.app.data.cloud
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.Flatten
 import com.drawpaint.app.data.HandwritingIndex
+import com.drawpaint.app.data.OpenBoard
 import com.drawpaint.app.data.PageText
 import com.drawpaint.app.data.PdfText
 import com.drawpaint.app.data.TypedText
@@ -47,8 +49,10 @@ object PagePreview {
         }
     }
 
-    fun render(store: ArtworkStore, pageId: String, out: File) {
-        val full = Flatten.page(store, pageId)
+    /** [board] = bagian papan tulis yang terisi; null = halaman biasa. */
+    fun render(store: ArtworkStore, pageId: String, out: File, board: Rect? = null) {
+        val full = if (board != null) OpenBoard.picture(store, pageId, boardSide(board), board) else Flatten.page(store, pageId)
+        if (board != null) return try { out.outputStream().use { full.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }; Unit } finally { full.recycle() }
         val img = full.shrunkTo(MAX_SIDE)
         try {
             out.outputStream().use { img.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
@@ -58,15 +62,20 @@ object PagePreview {
         }
     }
 
+    /** Isi papan yang luas perlu gambar yang lebih besar supaya tulisannya tetap terbaca. */
+    internal fun boardSide(board: Rect): Int = (max(board.width(), board.height()) * 3).coerceIn(MAX_SIDE, 2 * MAX_SIDE)
+
     /** Render dan kirim pratinjau [localPage] (versi [updatedAt]) ke halaman server [remotePage]. */
     suspend fun upload(cloud: Cloud, store: ArtworkStore, remoteNb: String, localPage: String, remotePage: String, updatedAt: Long, cacheDir: File) {
         val meta = store.meta(localPage)
         val file = File(cacheDir, "preview_${UUID.randomUUID()}.jpg")
         try {
-            render(store, localPage, file)
+            val board = OpenBoard.frame(store, localPage, meta)
+            render(store, localPage, file, board)
             val asset = cloud.api.uploadFile(remoteNb, file, "thumbnail", "image/jpeg")
             cloud.api.put("/api/v1/notebooks/$remoteNb/pages/$remotePage/preview", JSONObject()
-                .put("asset_id", asset.getString("id")).put("width", meta.width).put("height", meta.height).put("updated_at", updatedAt)
+                .put("asset_id", asset.getString("id")).put("width", board?.width() ?: meta.width).put("height", board?.height() ?: meta.height).put("updated_at", updatedAt)
+                .apply { if (board != null) put("left", board.left).put("top", board.top) }
                 .put("text", textLines(TypedText.of(store, localPage) + PdfText.load(store.dir(localPage)), HandwritingIndex.fresh(store, localPage)?.lines.orEmpty())))
         } finally {
             file.delete()

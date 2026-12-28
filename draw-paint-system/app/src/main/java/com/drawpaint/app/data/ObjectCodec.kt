@@ -124,6 +124,7 @@ object ObjectCodec {
         if (s.wide.isNotEmpty()) put("W", weights(s.wide))
         if (s.tall.isNotEmpty()) put("H", weights(s.tall))
         if (s.head) put("e", true)
+        if (s.px != 1f) put("q", s.px.toDouble())
     }
 
     /** Bentuk yang belum dikenal versi ini tampil sebagai persegi. */
@@ -137,6 +138,7 @@ object ObjectCodec {
         bend = o.optDouble("n", 0.0).toFloat().coerceIn(-MAX_BEND, MAX_BEND),
         rows = o.optInt("y", 3).coerceIn(1, MAX_CELLS), cols = o.optInt("x", 3).coerceIn(1, MAX_CELLS),
         head = o.optBoolean("e", false),
+        px = o.optDouble("q", 1.0).toFloat().takeIf { it > 0f && it <= 1f } ?: 1f,
     ).let { it.copy(wide = weights(o.optJSONArray("W"), it.cols), tall = weights(o.optJSONArray("H"), it.rows)) }
 
     private fun weights(w: List<Float>) = JSONArray().apply { w.forEach { put(it.toDouble()) } }

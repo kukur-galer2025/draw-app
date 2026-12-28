@@ -1,6 +1,7 @@
 package com.drawpaint.app.ui
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -70,6 +71,7 @@ import com.drawpaint.app.data.CardSide
 import com.drawpaint.app.data.Flashcard
 import com.drawpaint.app.data.Flashcards
 import com.drawpaint.app.data.Flatten
+import com.drawpaint.app.data.OpenBoard
 import com.drawpaint.app.data.Grade
 import com.drawpaint.app.data.StudyStats
 import com.drawpaint.app.data.quietly
@@ -448,6 +450,14 @@ internal class PageCache(private val store: ArtworkStore) {
     /** Potongan [area] (dihitung dari lebar dan tinggi halamannya). */
     @Synchronized
     fun crop(pageId: String, maxSide: Int, area: (Int, Int) -> FloatArray): Bitmap {
+        store.meta(pageId).let { m ->
+            if (OpenBoard.has(m)) {
+                val a = area(m.width, m.height); val pad = 2
+                val f = Rect((a[0].roundToInt() - pad).coerceIn(0, m.width - 1), (a[1].roundToInt() - pad).coerceIn(0, m.height - 1), 0, 0)
+                f.right = (a[2].roundToInt() + pad).coerceIn(f.left + 1, m.width); f.bottom = (a[3].roundToInt() + pad).coerceIn(f.top + 1, m.height)
+                return OpenBoard.picture(store, pageId, maxSide, f)
+            }
+        }
         val full = if (id == pageId && page?.isRecycled == false) page!! else {
             page?.recycle()
             Flatten.page(store, pageId).also { page = it; id = pageId }

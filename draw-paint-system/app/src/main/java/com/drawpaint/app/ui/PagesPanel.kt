@@ -465,17 +465,21 @@ private fun ColumnScope.MarksTab(session: NoteSession, store: ArtworkStore, refr
 @Composable
 internal fun AddPageSheet(nb: Notebook, at: Int, store: ArtworkStore, onDismiss: () -> Unit, onAdd: (PaperSpec, PageTemplate?, after: Int) -> Unit) {
     var where by remember { mutableIntStateOf(1) }
-    var paper by remember { mutableStateOf(nb.paper) }
+    var board by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(nb.paper.forPage(true)) }
+    var paper by remember { mutableStateOf(nb.paper.forPage(false)) }
     val templates by produceState(emptyList<PageTemplate>()) { value = withContext(Dispatchers.IO) { PageTemplates(store).list() } }
     // "" = memakai pola kertas; awalnya template buku ini kalau ada.
     var templateId by remember { mutableStateOf(nb.template) }
     val template = templates.firstOrNull { it.id == templateId }
     AppSheet(tr("Halaman baru"), onDismiss, width = 640.dp, footer = {
         AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
-        AppButton(tr("Tambah halaman"), { onAdd(paper, template, when (where) { 0 -> at - 1; 1 -> at; else -> nb.pages.lastIndex }) }, icon = "add")
+        AppButton(tr("Tambah halaman"), { onAdd(if (board) open else paper, template.takeIf { !board }, when (where) { 0 -> at - 1; 1 -> at; else -> nb.pages.lastIndex }) }, icon = "add")
     }) {
         val last = at == nb.pages.lastIndex
         Segmented(listOfNotNull(0 to tr("Sebelum hal. %1\$s", at + 1), 1 to tr("Sesudah hal. %1\$s", at + 1), if (last) null else 2 to tr("Paling akhir")), where, { where = it }, Modifier.fillMaxWidth())
+        Segmented(listOf(false to tr("Halaman"), true to tr("Papan tulis")), board, { board = it }, Modifier.fillMaxWidth())
+        if (board) { BoardPaper(open) { open = it }; return@AppSheet }
         PartTitle(tr("Kertas"), template?.name ?: paper.pattern.label)
         // Dibangun setelah daftar templatenya terbaca, supaya kelompok yang terbuka sesuai pilihannya.
         if (templateId.isEmpty() || templates.isNotEmpty()) PaperChooser(paper, template, templates, store, { paper = paper.copy(pattern = it, gap = 0f); templateId = "" }) { templateId = it.id }

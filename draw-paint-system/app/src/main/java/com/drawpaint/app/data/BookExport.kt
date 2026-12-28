@@ -87,7 +87,7 @@ object BookExport {
                     val to = if (plan.pages.size == 1) f else Exporter.exportFile(context, numbered(plan.name, i, plan.pages.size), plan.format.ext)
                     // JPEG tidak punya tembus pandang.
                     val clear = !plan.paper && plan.format == ExportFormat.PNG
-                    val bmp = if (canvas != null) picture(clear) else PdfExport.image(store, id, plan.scale, look)
+                    val bmp = if (canvas != null) picture(clear) else PdfExport.image(store, id, plan.scale * PdfExport.natural(store.meta(id)), look)
                     to.outputStream().buffered().use { Exporter.encode(bmp, plan.format == ExportFormat.JPEG, plan.quality, it) }
                     bmp.recycle()
                     to
@@ -177,7 +177,7 @@ object BookExport {
                 is PageWords.Plain -> b.text.split('\n').forEach(doc::paragraph)
             }
             if (picture) {
-                val bmp = PdfExport.image(store, id, 1f, PdfExport.Options(book))
+                val bmp = PdfExport.image(store, id, PdfExport.natural(store.meta(id)), PdfExport.Options(book))
                 doc.picture(bmp, min(170f, 225f * bmp.width / bmp.height))
                 bmp.recycle()
             }

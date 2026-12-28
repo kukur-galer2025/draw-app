@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import com.drawpaint.app.engine.shrunkBy
 import com.drawpaint.app.tr
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.Flatten
+import com.drawpaint.app.data.OpenBoard
 import com.drawpaint.app.data.Tape
 import com.drawpaint.app.data.Tapes
 import kotlinx.coroutines.Dispatchers
@@ -110,7 +112,7 @@ fun PresentationScreen(store: ArtworkStore, pages: List<String>, start: Int, tit
     /** Selotip yang sudah dibuka selama presentasi ini. */
     var revealed by remember { mutableStateOf(emptySet<String>()) }
     /** Ukuran halaman (piksel dokumen), untuk menempatkan selotip. */
-    var docSizes by remember { mutableStateOf(emptyMap<String, Pair<Int, Int>>()) }
+    var docSizes by remember { mutableStateOf(emptyMap<String, Rect>()) }
     var useExternal by remember { mutableStateOf(true) }
     val focus = remember { FocusRequester() }
     val density = LocalDensity.current
@@ -126,8 +128,8 @@ fun PresentationScreen(store: ArtworkStore, pages: List<String>, start: Int, tit
         if (i != index) { index = i; laser.clear() }
     }
     fun coversOf(page: String?): List<Tape> {
-        val (w, h) = docSizes[page ?: return emptyList()] ?: return emptyList()
-        return Tapes.fractions(tapes, page, w, h)
+        val f = docSizes[page ?: return emptyList()] ?: return emptyList()
+        return Tapes.fractions(tapes.map { it.copy(l = it.l - f.left, t = it.t - f.top, r = it.r - f.left, b = it.b - f.top) }, page, f.width(), f.height())
     }
     val pageTapes = coversOf(shownPage)
     val covers = pageTapes.filter { it.id !in revealed }
@@ -166,7 +168,7 @@ fun PresentationScreen(store: ArtworkStore, pages: List<String>, start: Int, tit
             // Disiapkan ulang kalau layar kedua baru tersambung dan lebih besar dari ukuran saat gambar dibuat.
             if (have == null || (renderedFor[id] ?: 0L) < tw.toLong() * th) {
                 // Ukuran dulu, baru gambarnya: halaman tidak pernah sempat tampil tanpa selotip.
-                if (id !in docSizes) withContext(Dispatchers.IO) { runCatching { store.meta(id).let { it.width to it.height } }.getOrNull() }
+                if (id !in docSizes) withContext(Dispatchers.IO) { runCatching { store.meta(id).let { m -> OpenBoard.frame(store, id, m) ?: Rect(0, 0, m.width, m.height) } }.getOrNull() }
                     ?.let { docSizes = docSizes + (id to it) }
                 val bmp = withContext(Dispatchers.IO) { runCatching { renderForScreen(store, id, tw, th) }.getOrNull() }
                 if (bmp != null) {
@@ -404,8 +406,11 @@ private fun TapeCovers(tapes: List<Tape>, revealed: Set<String>, bw: Int, bh: In
 
 /** Halaman digabung seperti ekspor PDF, lalu diperkecil seukuran layar supaya hemat memori. */
 private fun renderForScreen(store: ArtworkStore, pageId: String, screenW: Int, screenH: Int): Bitmap {
-    val full = Flatten.page(store, pageId)
     val sw = max(1, screenW); val sh = max(1, screenH)
+    OpenBoard.frame(store, pageId)?.let { f ->
+        return OpenBoard.picture(store, pageId, (max(f.width(), f.height()) * min(sw.toFloat() / f.width(), sh.toFloat() / f.height()) * 1.25f).toInt().coerceIn(1, 4096), f)
+    }
+    val full = Flatten.page(store, pageId)
     val s = min(1f, min(sw.toFloat() / full.width, sh.toFloat() / full.height) * 1.25f)
     return full.shrunkBy(s).also { if (it !== full) full.recycle() }
 }

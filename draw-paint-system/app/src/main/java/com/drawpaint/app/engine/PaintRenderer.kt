@@ -8,6 +8,8 @@ import android.util.Log
 import androidx.graphics.lowlatency.BufferInfo
 import androidx.graphics.lowlatency.GLFrontBufferedRenderer
 import androidx.graphics.opengl.egl.EGLManager
+import com.drawpaint.app.data.NotebookStore
+import com.drawpaint.app.data.PdfExport
 import com.drawpaint.app.tr
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -2326,7 +2328,7 @@ class PaintRenderer(
         when (cmd.op.kind) {
             VectorOpKind.DELETE -> layer.strokes.removeAt(idx)
             VectorOpKind.RECOLOR -> layer.strokes[idx] = s.copy(brush = s.brush.copy(color = cmd.op.color))
-            VectorOpKind.RESIZE -> layer.strokes[idx] = s.copy(brush = s.brush.copy(size = (s.brush.size * cmd.op.scale).coerceIn(1f, 2000f)))
+            VectorOpKind.RESIZE -> layer.strokes[idx] = s.copy(brush = s.brush.copy(size = (s.brush.size * cmd.op.scale).coerceIn(s.brush.px, 2000f)))
         }
         rasterize(layer)
         revision++
@@ -2969,7 +2971,7 @@ class PaintRenderer(
         val p = FloatArray(2)
         val moved = s.mapPoints { q -> mesh.map(q[0], q[1], p); q[0] = p[0]; q[1] = p[1] }
         if (s.obj != null) return moved
-        return moved.let { it.copy(brush = it.brush.copy(size = (it.brush.size * mesh.areaScale()).coerceIn(0.5f, 2000f)).turned(mesh::turn)) }
+        return moved.let { it.copy(brush = it.brush.copy(size = (it.brush.size * mesh.areaScale()).coerceIn(0.5f * it.brush.px, 2000f)).turned(mesh::turn)) }
     }
 
     private fun releaseFloat() {
@@ -3008,7 +3010,7 @@ class PaintRenderer(
                 val some = pickedIn(layer).filter { it.obj?.shape != null || it.obj?.text != null && cmd.color != null }
                 swapObjects(layer, some.associateWith { s ->
                     var o = cmd.color?.let { ObjectArt.recolored(s.obj!!, it) } ?: s.obj!!
-                    o.shape?.let { o = o.copy(shape = it.copy(line = (it.line * cmd.scale).coerceIn(MIN_STYLED, 400f))) }
+                    o.shape?.let { o = o.copy(shape = it.copy(line = (it.line * cmd.scale).coerceIn(min(MIN_STYLED, it.line), 400f))) }
                     if (o == s.obj) s else s.with(o)
                 }, 0L)?.let { edits.add(it); revision++; count += some.size }
                 continue
@@ -3017,7 +3019,7 @@ class PaintRenderer(
             val next = HashMap<VectorStroke, VectorStroke>()
             for (s in pickedIn(layer)) if (!s.erase) {
                 val b = s.brush
-                next[s] = s.copy(brush = b.copy(color = cmd.color ?: b.color, size = (b.size * cmd.scale).coerceIn(MIN_STYLED, 2000f)))
+                next[s] = s.copy(brush = b.copy(color = cmd.color ?: b.color, size = (b.size * cmd.scale).coerceIn(MIN_STYLED * b.px, 2000f)))
             }
             if (next.isEmpty()) continue
             edits.add(VectorEdit(layer.id, ArrayList(layer.strokes)))
@@ -3299,7 +3301,7 @@ class PaintRenderer(
         }
         // Baru dianggap tersimpan setelah semuanya terbaca; kalau ada yang gagal, simpanan berikutnya membawa semuanya lagi.
         for (layer in kept) { layer.dirtyTiles.clear(); layer.dirtyMaskTiles.clear(); layer.strokesDirty = false }
-        val thumb = runCatching { readTexture(ensureComposite().texture, THUMB_SIDE) }.getOrNull()
+        val thumb = runCatching { ensureComposite().texture.let { t -> boardFrame()?.let { readTexture(t, THUMB_SIDE, it) } ?: readTexture(t, THUMB_SIDE) } }.getOrNull()
         val wasResized = resized
         resized = false
         savedHead = head
@@ -3340,14 +3342,31 @@ class PaintRenderer(
         return bmp
     }
 
-    /** Baca tekstur seukuran dokumen menjadi bitmap dengan sisi terpanjang [maxSide]. */
-    private fun readTexture(tex: Int, maxSide: Int): Bitmap {
-        val scale = min(1f, maxSide.toFloat() / max(docW, docH))
-        val tw = max(1, (docW * scale).roundToInt())
-        val th = max(1, (docH * scale).roundToInt())
+    /** Bagian papan tulis yang terisi, untuk gambar mininya; null = halaman biasa atau karya. */
+    private fun boardFrame(): IntArray? {
+        if (docW != BoardFrame.SIDE || docH != BoardFrame.SIDE || layers.none { it.name == NotebookStore.PAPER_LAYER || NotebookStore.holdsInk(it.name, it.type) }) return null
+        var content: FloatArray? = null
+        for (l in layers) {
+            if (!l.visible || l.name == NotebookStore.PAPER_LAYER || l.type == LayerType.ADJUST) continue
+            if (l.type.listed) { l.strokes.forEach { s -> if (!s.erase) s.box?.let { content = BoardFrame.join(content, it) } }; continue }
+            val small = readTexture(l.gl.texture, 256)
+            val px = ByteArray(small.byteCount).also { small.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(it)) }
+            val k = docW / small.width.toFloat()
+            PdfExport.bounds(px, small.width, small.height)?.let { b -> content = BoardFrame.join(content, FloatArray(4) { b[it] * k }) }
+            small.recycle()
+        }
+        return BoardFrame.of(content)
+    }
+
+    /** Baca [part] (kiri, atas, kanan, bawah) tekstur seukuran dokumen menjadi bitmap dengan sisi terpanjang [maxSide]. */
+    private fun readTexture(tex: Int, maxSide: Int, part: IntArray = intArrayOf(0, 0, docW, docH)): Bitmap {
+        val w = part[2] - part[0]; val h = part[3] - part[1]
+        val scale = min(1f, maxSide.toFloat() / max(w, h))
+        val tw = max(1, (w * scale).roundToInt())
+        val th = max(1, (h * scale).roundToInt())
         val target = GlLayer(tw, th)
         val mvp = FloatArray(16)
-        Matrix.orthoM(mvp, 0, 0f, docW.toFloat(), 0f, docH.toFloat(), -1f, 1f)
+        Matrix.orthoM(mvp, 0, part[0].toFloat(), part[2].toFloat(), part[1].toFloat(), part[3].toFloat(), -1f, 1f)
         target.bind()
         GLES20.glDisable(GLES20.GL_BLEND)
         if (scale < 1f) shrink.draw(tex, mvp, docW.toFloat(), docH.toFloat(), 1f / scale)

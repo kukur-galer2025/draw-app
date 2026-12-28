@@ -28,6 +28,9 @@ import com.drawpaint.app.data.ArtworkSummary
 import com.drawpaint.app.data.Covers
 import com.drawpaint.app.data.Folders
 import com.drawpaint.app.data.Notebook
+import com.drawpaint.app.data.PaperPattern
+import com.drawpaint.app.data.PaperSize
+import com.drawpaint.app.data.PaperSpec
 import com.drawpaint.app.data.Shelf
 import com.drawpaint.app.data.cloud.CloudLink
 import com.drawpaint.app.data.cloud.CloudRole
@@ -161,6 +164,32 @@ internal fun DeleteSheet(books: List<Notebook>, sketches: List<ArtworkSummary>, 
         }
         if (member) Text(tr("Buku milik orang lain hanya hilang dari perangkat ini. Kamu tetap anggota dan bisa mengunduhnya lagi dari cloud."), color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
     }
+}
+
+/** Papan tulis baru: nama, pola, dan warna latarnya. */
+@Composable
+internal fun NewBoardSheet(name: String, onDismiss: () -> Unit, onCreate: (String, PaperSpec) -> Unit) {
+    var text by remember { mutableStateOf(name) }
+    var paper by remember { mutableStateOf(PaperSpec.board()) }
+    AppSheet(tr("Papan tulis baru"), onDismiss, width = 540.dp, note = tr("Ruang bebas 2,5 × 2,5 meter untuk menulis, menempel gambar, dan menyambung ide. Tidak ada tepi halaman."), footer = {
+        AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
+        AppButton(tr("Buat papan"), { onCreate(text.trim(), paper) }, enabled = text.isNotBlank())
+    }) {
+        AppField(text, { text = it }, tr("Nama"))
+        BoardPaper(paper) { paper = it }
+    }
+}
+
+/** Pola dan warna latar papan tulis. */
+@Composable
+internal fun BoardPaper(paper: PaperSpec, onChange: (PaperSpec) -> Unit) {
+    PartTitle(tr("Pola latar"), paper.pattern.label)
+    val patterns = PaperSpec.BOARD_PATTERNS
+    CardGrid(96.dp, patterns.size) { i, cell ->
+        val p = patterns[i]
+        PaperCard(p.label, paper.pattern == p, { onChange(PaperSpec.board(paper.color, p)) }, cell) { PaperPreview(PaperSpec(PaperSize.A5, landscape = true, pattern = p, color = paper.color, gap = if (p == PaperPattern.BLANK) 0f else 16f, margin = 0f, lineStrength = 1.6f)) }
+    }
+    PaperColors(paper.color) { onChange(paper.copy(color = it)) }
 }
 
 /** Kanvas sketsa baru: nama dan ukuran. */

@@ -37,9 +37,14 @@
     return out;
   }
 
+  /** Kotak di halaman dalam piksel pratinjaunya; pratinjau papan tulis tidak mulai dari sudut halamannya. */
+  const inView = ([l, t, r, b], { left = 0, top = 0 }) => [l - left, t - top, r - left, b - top];
+
   /** Letak sorotan di atas halaman, sedikit lebih longgar daripada tulisannya. */
-  function softBox([l, t, r, b], { width, height }) {
-    const p = 5 + Math.min(b - t, 120) * 0.1;
+  function softBox(bounds, preview) {
+    const { width, height } = preview;
+    const [l, t, r, b] = inView(bounds, preview);
+    const p = Math.min(5, (b - t) * 0.4) + Math.min(b - t, 120) * 0.1;
     return { left: `${((l - p) / width) * 100}%`, top: `${((t - p) / height) * 100}%`, width: `${((r - l + 2 * p) / width) * 100}%`, height: `${((b - t + 2 * p) / height) * 100}%` };
   }
 
@@ -919,7 +924,7 @@
       if (!node || !node.preview) return;
       const { width, height } = node.preview;
       node.linkLayer.replaceChildren(...links.filter((l) => l.page === pageId).map((l) => {
-        const [x0, y0, x1, y1] = l.b;
+        const [x0, y0, x1, y1] = inView(l.b, node.preview);
         const n = pageIndex.get(l.target) + 1;
         return el('button', {
           class: 'link', title: `Buka halaman ${n}`, 'aria-label': `Tautan ke halaman ${n}`,
@@ -1059,7 +1064,7 @@
       node.box.classList.toggle('marks', showMarks);
       const { width, height } = node.preview;
       marks.filter((m) => m.page_id === pageId && Array.isArray(m.bounds) && m.bounds.length === 4).forEach((m) => {
-        const [l, t, r, b] = m.bounds;
+        const [l, t, r, b] = inView(m.bounds, node.preview);
         const btn = el('button', {
           class: 'mark', title: `Putar dari ${formatTime(Math.max(0, m.t - SEEK_LEAD_MS))}`,
           'aria-label': `Putar rekaman dari ${formatTime(Math.max(0, m.t - SEEK_LEAD_MS))}`,
@@ -1143,10 +1148,10 @@
     function drawPins(pageId) {
       const node = pageNodes.get(pageId);
       if (!node || !node.preview || !node.img) return;
-      const { width, height } = node.preview;
+      const { width, height, left = 0, top = 0 } = node.preview;
       node.pinLayer.replaceChildren(...threads().filter((t) => t.root.page_id === pageId && (showResolved || !t.root.resolved_at)).map((t) => el('button', {
         class: `pin${t.root.resolved_at ? ' done' : ''}`, title: t.root.body, 'aria-label': `Komentar dari ${t.root.user?.name || 'anggota'}: ${t.root.body}`,
-        style: { left: `${((t.root.x ?? 0) / width) * 100}%`, top: `${((t.root.y ?? 0) / height) * 100}%` },
+        style: { left: `${(((t.root.x ?? 0) - left) / width) * 100}%`, top: `${(((t.root.y ?? 0) - top) / height) * 100}%` },
         onclick: (e) => { e.stopPropagation(); openThread(t.root.id); },
       }, String(t.replies.length + 1))));
     }
@@ -1161,8 +1166,8 @@
       const node = pageNodes.get(pageId);
       if (!node || !node.preview || !node.img) { alert('Halaman ini belum punya pratinjau, jadi belum bisa diberi komentar.'); return; }
       const r = node.img.getBoundingClientRect();
-      const x = ((e.clientX - r.left) / r.width) * node.preview.width;
-      const y = ((e.clientY - r.top) / r.height) * node.preview.height;
+      const x = ((e.clientX - r.left) / r.width) * node.preview.width + (node.preview.left || 0);
+      const y = ((e.clientY - r.top) / r.height) * node.preview.height + (node.preview.top || 0);
       setPlacing(false);
       composeDialog({
         title: 'Komentar baru', action: 'Kirim', mention: true, hint: people.length > 1 ? 'Ketik @ untuk menyebut anggota. Mereka mendapat notifikasi.' : null,
@@ -1326,9 +1331,7 @@
       goTo(h.page_id);
       const node = pageNodes.get(h.page_id);
       if (!node || !node.preview || !Array.isArray(h.bounds) || h.bounds.length !== 4) return;
-      const [l, t, r, b] = h.bounds;
-      const { width, height } = node.preview;
-      const box = el('div', { class: 'word hit', style: softBox([l, t, r, b], { width, height }) });
+      const box = el('div', { class: 'word hit', style: softBox(h.bounds, node.preview) });
       node.box.append(box);
       setTimeout(() => box.remove(), 4000);
     }

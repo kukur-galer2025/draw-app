@@ -1,5 +1,28 @@
 # Catatan perubahan
 
+## 0.15.0 (28 Desember 2026)
+
+### Papan tulis
+- **Papan tulis** di beranda membuka ruang kosong 2,5 × 2,5 meter tanpa tepi halaman. Pilih nama, pola latar (titik, kotak, garis, polos), dan warnanya.
+- Geser ke segala arah dan perbesar sampai tulisan kecil tetap tajam. Peta kecil di pojok menunjukkan posisimu dan bisa disembunyikan. Ketuk angka zoom untuk melihat semua isi atau kembali ke ukuran asli.
+- **Kertas tempel** enam warna: ketuk warnanya, lalu langsung mengetik.
+- **Panah penghubung**: tarik dari satu kertas ke kertas lain. Panahnya ikut saat kertasnya digeser.
+- Satu buku boleh berisi halaman biasa dan papan sekaligus. Papan juga bisa ditambahkan ke buku PDF.
+- Ekspor, presentasi, pratinjau web, dan kartu beranda hanya mengambil bagian papan yang terisi.
+- Menulis bersama, komentar, dan laser bekerja seperti di halaman biasa.
+
+### Menulis dan membaca
+- Alat bisa dilepas: ketuk alat yang sedang aktif sekali lagi. Selama tidak ada alat yang aktif, jari dan pena hanya menggeser halaman.
+- Tombol **+** di samping nomor halaman menambah halaman di atas atau di bawah halaman yang terbuka, juga di HP.
+
+### Perbaikan
+- Layar tidak lagi berkedip saat menggulir dari satu halaman ke halaman berikutnya.
+- Buku yang dibuka selagi unggahan pertamanya masih berjalan langsung tersinkron. Sebelumnya tulisannya baru terkirim pada perubahan berikutnya setelah buku ditutup dan dibuka lagi.
+
+### Perlu diketahui
+- Papan tulis luas, tetapi tetap berbatas. Itu bukan kanvas tak terhingga.
+- Teman yang ikut menulis di papan sebaiknya memperbarui aplikasinya. Server juga perlu diperbarui supaya komentar dari web jatuh di tempat yang tepat.
+
 ## 0.14.0 (28 Desember 2026)
 
 ### Tabel

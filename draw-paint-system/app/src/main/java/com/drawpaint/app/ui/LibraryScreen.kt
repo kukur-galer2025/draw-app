@@ -106,6 +106,7 @@ private sealed interface Ask {
     data object Create : Ask
     data object Today : Ask
     data object Sketch : Ask
+    class Board(val name: String) : Ask
     class Book(val draft: BookDraft) : Ask
     class Rename(val nb: Notebook) : Ask
     class RenameSketch(val s: ArtworkSummary) : Ask
@@ -150,8 +151,14 @@ private class Shell(val lib: Library) {
         ask = Ask.Book(BookDraft(name, template?.paper ?: paper, template = template, folder = folder))
     }
 
+    fun newBoard() {
+        val names = data.books.mapTo(HashSet()) { it.name }
+        ask = Ask.Board(generateSequence(1) { it + 1 }.map { tr("Papan %1\$s", it) }.first { it !in names })
+    }
+
     fun createOptions() = listOf(
         ShelfOption("book", tr("Buku baru")) { newBook() },
+        ShelfOption("whiteboard", tr("Papan tulis"), note = tr("Ruang bebas tanpa tepi halaman")) { newBoard() },
         ShelfOption("note_add", tr("Catatan cepat")) { lib.actions.quickNote() },
         ShelfOption("sketchbook", tr("Sketsa baru")) { ask = Ask.Sketch },
         ShelfOption("folder_add", tr("Folder baru")) { ask = Ask.NewFolder(folder) },
@@ -628,12 +635,12 @@ private fun HomePane(sh: Shell, d: LibraryData, form: Form, width: Dp, unread: I
 private fun QuickStart(sh: Shell, cols: Int) {
     val tiles = listOf<Triple<String, String, () -> Unit>>(
         Triple("book", tr("Buku baru")) { sh.newBook() },
+        Triple("whiteboard", tr("Papan tulis")) { sh.newBoard() },
         Triple("note_add", tr("Catatan cepat")) { sh.lib.actions.quickNote() },
         Triple("sketchbook", tr("Sketsa baru")) { sh.ask = Ask.Sketch },
         Triple("pdf", tr("Impor PDF")) { sh.importDoc() },
         Triple("image_add", tr("Impor gambar")) { sh.importImage() },
         Triple("scan", tr("Pindai")) { sh.scan() },
-        Triple("folder_add", tr("Folder baru")) { sh.ask = Ask.NewFolder("") },
         Triple("link", tr("Gabung buku")) { sh.lib.actions.join() },
     )
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -724,6 +731,7 @@ private fun Sheets(sh: Shell) {
         }
         Ask.Today -> TodayScreen(lib.store, lib.notebooks, d.books, onOpen = { close(); lib.actions.openBook(it, null) }, onPlace = { close(); lib.actions.openPlace(it) }) { close(); lib.refresh() }
         Ask.Sketch -> NewSketchSheet(tr("Sketsa %1\$s", d.sketches.size + 1), ::close) { name, w, h -> close(); lib.newSketch(name, w, h) }
+        is Ask.Board -> NewBoardSheet(a.name, ::close) { name, paper -> close(); lib.create(name, paper, "", Covers.auto(name).code(), sh.folder) }
         is Ask.Book -> NewBookScreen(a.draft, lib.store, d.folderPaths, ::close) { b -> close(); lib.create(b.name.trim(), b.paper, b.template?.id.orEmpty(), b.shownCover.code(), b.folder) }
         is Ask.Rename -> NameSheet(tr("Ganti nama buku"), a.nb.name, tr("Simpan"), ::close) { close(); lib.rename(a.nb, it) }
         is Ask.RenameSketch -> NameSheet(tr("Ganti nama sketsa"), a.s.name, tr("Simpan"), ::close) { close(); lib.rename(a.s, it) }

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.Flatten
+import com.drawpaint.app.data.OpenBoard
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.engine.shrunkBy
@@ -129,6 +130,10 @@ fun SidePageViewer(
         failed = false
         val bmp = withContext(Dispatchers.IO) {
             runCatching {
+                OpenBoard.frame(store, pageId)?.let { f ->
+                    val fit = minOf(pane.width / f.width().toFloat(), pane.height / f.height().toFloat())
+                    return@runCatching OpenBoard.picture(store, pageId, (maxOf(f.width(), f.height()) * fit * 2f).toInt().coerceIn(1, 4096), f)
+                }
                 val full = Flatten.page(store, pageId)
                 full.shrunkBy(SplitView.renderScale(full.width, full.height, pane.width, pane.height)).also { if (it !== full) full.recycle() }
             }.getOrNull()

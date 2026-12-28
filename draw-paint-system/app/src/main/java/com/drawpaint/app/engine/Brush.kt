@@ -12,6 +12,9 @@ import kotlin.math.sqrt
 /** [HAND] = pen dan jari sama-sama menggeser halaman; [LASER] = menunjuk tanpa meninggalkan tinta. */
 enum class Tool { BRUSH, ERASER, EYEDROPPER, SMUDGE, BLUR, SELECT, FILL, GRADIENT, SHAPE, TRANSFORM, LIQUIFY, VECTOR_EDIT, HAND, LASER, TEXT }
 
+/** [BrushSettings.px] untuk halaman berkerapatan [pxPerMm]. Patokannya 200 dpi; yang di atas sepertiganya dianggap halaman biasa. */
+fun finePx(pxPerMm: Float): Float = (pxPerMm / (200f / 25.4f)).let { if (it > 0f && it < 0.35f) it else 1f }
+
 /** Jenis operasi langsung ke layer (tanpa front buffer). */
 enum class DirectKind { ERASE, PAINT, SMUDGE, BLUR, WET }
 
@@ -69,18 +72,37 @@ data class BrushSettings(
     val opacity: Float = 1f,
     /** Pengaruh pen yang direbahkan (arsiran pensil): goresan melebar dan memudar. 0 = kemiringan diabaikan. */
     val tilt: Float = 0f,
+    /**
+     * Besar satu piksel halaman biasa dalam piksel dokumen ini. 1 = halaman biasa; di papan tulis satu piksel mewakili
+     * hampir satu milimeter, jadi batas "setipis satu piksel" ikut mengecil dan tulisan tetap mulus saat diperbesar.
+     */
+    val px: Float = 1f,
 ) {
+    /** Kuas ini di halaman berkerapatan [pxPerMm]: garis dan teksturnya sama halusnya dengan di halaman biasa. */
+    fun onPage(pxPerMm: Float): BrushSettings {
+        val f = finePx(pxPerMm)
+        if (px != 1f || f == 1f) return this
+        return copy(px = f, grainScale = grainScale * f, dualScale = dualScale * f)
+    }
+
+    /** Kuas ini setelah goresannya dibesarkan [s] kali dan dipindah ke halaman berkerapatan [pxPerMm] (null = tidak diketahui). */
+    fun movedTo(pxPerMm: Float?, s: Float): BrushSettings {
+        val plain = if (px == 1f) this else copy(px = 1f, grainScale = grainScale / px, dualScale = dualScale / px)
+        val here = if (pxPerMm == null) this else plain.onPage(pxPerMm)
+        return here.copy(size = (size * s).coerceIn(0.5f * here.px, 2000f))
+    }
+
     fun radiusFor(p: Float, lean: Float = 0f): Float {
         val base = size * 0.5f
         val r = if (sizePressure) base * (minSizeRatio + (1f - minSizeRatio) * p) else base
-        return max(0.5f, r * (1f + TILT_WIDEN * leaning(lean)))
+        return max(0.5f * px, r * (1f + TILT_WIDEN * leaning(lean)))
     }
 
     fun alphaFor(p: Float, lean: Float = 0f): Float =
         (if (pressureOpacity) flow * (minOpacity + (1f - minOpacity) * p) else flow) * (1f - TILT_FADE * leaning(lean))
 
     /** Alat tulis yang tipis dan tegas: ketukan singkat harus menjadi titik yang terbaca, bukan bekas samar seperti pada lukisan. */
-    val dots: Boolean get() = size <= 26f && hardness >= 0.5f && scatter == 0f && wet == 0f
+    val dots: Boolean get() = size <= 26f * px && hardness >= 0.5f && scatter == 0f && wet == 0f
 
     /** 0 = pen dipegang biasa, 1 = rebah penuh. [lean] = AXIS_TILT dalam radian (0 = tegak lurus dengan layar). */
     private fun leaning(lean: Float) = if (tilt <= 0f) 0f else tilt * ((lean - TILT_FROM) / (TILT_TO - TILT_FROM)).coerceIn(0f, 1f)
@@ -314,7 +336,7 @@ class StrokeBuilder(private val brush: BrushSettings, seed: Long) {
             return
         }
         val last = if (knots == 1) b else c
-        if (kotlin.math.hypot(x - last[0], y - last[1]) < MERGE) {
+        if (kotlin.math.hypot(x - last[0], y - last[1]) < MERGE * brush.px) {
             // Pen diam: tekanan yang naik menebalkan titiknya, supaya titik dan koma tidak setipis sentuhan pertamanya.
             if (pressure > last[2]) {
                 if (knots == 1 && pressure > lastP + PRESS_STEP) { lastP = pressure; emit(lastX, lastY, pressure, lean, out) }
@@ -349,7 +371,7 @@ class StrokeBuilder(private val brush: BrushSettings, seed: Long) {
     private fun curveTo(nx: Float, ny: Float, out: StampList) {
         moved = true
         InkCurve.controls(a[0], a[1], b[0], b[1], c[0], c[1], nx, ny, handles)
-        val n = InkCurve.pieces(b[0], b[1], c[0], c[1], handles)
+        val n = InkCurve.pieces(b[0], b[1], c[0], c[1], handles, brush.px)
         for (i in 1..n) {
             if (i == n) { lineTo(c[0], c[1], c[2], c[3], out); break }
             val t = i / n.toFloat(); val u = 1f - t
@@ -372,7 +394,7 @@ class StrokeBuilder(private val brush: BrushSettings, seed: Long) {
         val dx = x - lastX
         val dy = y - lastY
         val dist = sqrt(dx * dx + dy * dy)
-        if (dist < 1e-3f) { lastP = pressure; lastT = lean; return }
+        if (dist < 1e-3f * brush.px) { lastP = pressure; lastT = lean; return }
 
         var d = distanceToNext
         while (d <= dist) {
@@ -409,7 +431,7 @@ class StrokeBuilder(private val brush: BrushSettings, seed: Long) {
         if (brush.angleJitter > 0f) {
             angle += (rand() - 0.5f) * 2f * Math.toRadians(brush.angleJitter.toDouble()).toFloat()
         }
-        out.add(sx, sy, max(0.5f, r), a, angle, p)
+        out.add(sx, sy, max(0.5f * brush.px, r), a, angle, p)
     }
 
     /** xorshift64*, hasil 0..1. */
@@ -420,7 +442,7 @@ class StrokeBuilder(private val brush: BrushSettings, seed: Long) {
         return ((s ushr 40).toFloat() / (1L shl 24).toFloat())
     }
 
-    private fun spacingFor(p: Float, lean: Float) = max(0.5f, brush.radiusFor(p, lean) * 2f * brush.spacing)
+    private fun spacingFor(p: Float, lean: Float) = max(0.5f * brush.px, brush.radiusFor(p, lean) * 2f * brush.spacing)
 
     private companion object {
         /** Titik yang lebih rapat dari ini (piksel dokumen) dianggap pen yang diam. */

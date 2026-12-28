@@ -142,6 +142,26 @@ internal fun ChangePaperScreen(store: ArtworkStore, nb: Notebook, pageId: String
     }
 }
 
+/** Ganti latar papan tulis [pageId]. */
+@Composable
+internal fun BoardPaperSheet(store: ArtworkStore, nb: Notebook, pageId: String, onDismiss: () -> Unit, onChange: (PagePaper.Used, adapt: Boolean) -> Unit) {
+    val now by produceState<PaperSpec?>(null, pageId) {
+        value = withContext(Dispatchers.IO) { runCatching { (PagePaper.sheet(store, pageId, nb.paper) as? PagePaper.Sheet.Drawn)?.used?.paper }.getOrNull() } ?: nb.paper.forPage(true)
+    }
+    val old = now ?: return
+    var paper by remember(old) { mutableStateOf(old) }
+    var adapt by remember { mutableStateOf(true) }
+    AppSheet(tr("Latar papan tulis"), onDismiss, width = 540.dp, footer = {
+        AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
+        AppButton(tr("Terapkan"), { onChange(PagePaper.Used(paper), adapt) }, enabled = paper.pattern != old.pattern || paper.color != old.color)
+    }) {
+        BoardPaper(paper) { paper = it }
+        if (old.color.flipTo(paper.color) != null) SettingGroup(null, Modifier.padding(top = 12.dp)) {
+            ToggleRow(tr("Sesuaikan warna tulisan"), adapt, { adapt = it }, tr("Tinta yang sulit dibaca di kertas ini dibalik terang-gelapnya. Foto dan lukisan tidak berubah."))
+        }
+    }
+}
+
 /** Kertas ini dengan ukuran sebenarnya halaman [w]×[h] piksel: papan yang diperluas tidak lagi seukuran kertasnya. */
 private fun PaperSpec.sized(w: Int, h: Int): PaperSpec =
     if (widthPx == w && heightPx == h) this else copy(size = PaperSize.CUSTOM, landscape = false, customW = w / pxPerMm, customH = h / pxPerMm)

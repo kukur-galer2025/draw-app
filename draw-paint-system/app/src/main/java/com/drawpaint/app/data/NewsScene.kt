@@ -108,6 +108,12 @@ class NewsScene(val page: News.Page, val before: Bitmap, private val after: Bitm
         /** Baca kedua keadaan halamannya. Lama; panggil di luar thread utama. */
         fun of(store: ArtworkStore, page: News.Page): NewsScene {
             val meta = store.meta(page.id)
+            OpenBoard.frame(store, page.id, meta)?.let { f ->
+                val after = OpenBoard.picture(store, page.id, SIDE.toInt(), f)
+                val before = OpenBoard.picture(store, page.id, SIDE.toInt(), f, page.found.mapTo(HashSet()) { it.ink.id })
+                val placed = page.found.map { News.Found(it.ink, OpenBoard.fine(it.stroke, f.left.toFloat(), f.top.toFloat()), it.layer) }
+                return NewsScene(News.Page(page.id, page.number, placed), before, after, after.width / (f.width() * OpenBoard.FINE))
+            }
             val k = min(1f, SIDE / max(meta.width, meta.height))
             fun fit(b: Bitmap) = b.shrunkBy(k).also { if (it !== b) b.recycle() }
             val after = fit(Flatten.page(store, page.id))

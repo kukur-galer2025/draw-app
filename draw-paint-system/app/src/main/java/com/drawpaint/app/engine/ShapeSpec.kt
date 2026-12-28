@@ -35,6 +35,8 @@ data class ShapeSpec(
     val tall: List<Float> = emptyList(),
     /** Baris pertama tabel adalah judulnya. */
     val head: Boolean = false,
+    /** Lihat [BrushSettings.px]: ujung panah dan putus-putusnya sama besarnya di papan tulis. */
+    val px: Float = 1f,
 ) {
     /** Garis dan panah: diatur dari kedua ujungnya, bukan dari kotaknya. */
     val straight get() = kind == ShapeKind.LINE || kind == ShapeKind.ARROW
@@ -219,12 +221,12 @@ object ShapeLines {
     // ---------------------------------------------------------------- ujung garis
 
     /** Panjang ujung panah untuk garis setebal [line] sepanjang [length]. */
-    fun tip(line: Float, length: Float) = min(line * 4f + 13f, max(line, length * 0.45f))
+    fun tip(line: Float, length: Float, px: Float = 1f) = min(line * 4f + 13f * px, max(line, length * 0.45f))
 
     /** Sejauh apa gambarnya melewati kotak [w] x [h]. */
     fun outset(s: ShapeSpec, w: Float): Float {
         val tips = s.start != Tip.NONE || s.end != Tip.NONE || s.kind == ShapeKind.AXES
-        return s.line / 2 + 1.5f + (if (tips) tip(s.line, w) * 0.6f else 0f) + (if (s.straight) abs(s.bend) * w else 0f)
+        return s.line / 2 + 1.5f + (if (tips) tip(s.line, w, s.px) * 0.6f else 0f) + (if (s.straight) abs(s.bend) * w else 0f)
     }
 
     // ---------------------------------------------------------------- garis dari dua ujungnya

@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.drawpaint.app.data.OpenBoard
 import com.drawpaint.app.data.PageTurn
 import com.drawpaint.app.ClassReminders
 import com.drawpaint.app.CommentAlerts
@@ -166,8 +168,14 @@ fun DrawPaintRoot(
         if (book == null || cloudUser == null) null
         else CloudLink.load(store, book.id)?.let { SyncSession(context, store, notebooks, cloud, book, it) }
     }
+    val currentSession by rememberUpdatedState(session)
+    /** Halaman yang terbuka saat bukunya baru tersambung: tulisan sebelum itu belum tercatat di sesi mana pun. */
+    var writtenBefore by remember { mutableStateOf<String?>(null) }
+    fun linked() { writtenBefore = openNotebook?.pages?.getOrNull(pageIndex); linkVersion++ }
     DisposableEffect(session) {
         session?.start()
+        writtenBefore?.let { session?.onPagesChanged(listOf(it)) }
+        writtenBefore = null
         onDispose { session?.stop() }
     }
     LaunchedEffect(session) {
@@ -198,6 +206,8 @@ fun DrawPaintRoot(
             // Tab dari perangkat lain (buku yang sedang dibuka tetap jadi tab).
             tabs = settings.openTabs.let { t -> openNotebook?.id?.let { Tabs.opened(t, it) } ?: t }
             shelfVersion++
+            // Buku yang dibuka selagi unggahan pertamanya berjalan baru tersambung sekarang.
+            openNotebook?.let { b -> if (currentSession == null && cloudUser != null && CloudLink.load(store, b.id) != null) linked() }
             r.onSuccess { res ->
                 if (res.alarmsChanged) DrawPaintApp.ioScope.launch { runCatching { ClassReminders.rescheduleAll(context) } }
                 if (force || res.downloaded > 0) {
@@ -390,6 +400,7 @@ fun DrawPaintRoot(
     }
     if (nb != null && current == null) {
         val idx = pageIndex.coerceIn(0, nb.pages.lastIndex)
+        val board = remember(nb.pages[idx]) { runCatching { OpenBoard.has(store.meta(nb.pages[idx])) }.getOrDefault(nb.paper.size.open) }
         // Di HP mendatar tingginya terlalu sedikit untuk tab; kertasnya yang didahulukan.
         val short = shortScreen()
         Column(Modifier.fillMaxSize()) {
@@ -438,15 +449,15 @@ fun DrawPaintRoot(
                             request = request?.takeIf { it.bookId == nb.id },
                             onPlace = { openPlace(it) },
                             onRequestDone = { request = null },
+                            board = board,
                         ),
                         closeRequest = closeRequest,
                         onSettings = { settingsOver = it },
                         onFocus = { focused = it },
                     )
                 }
-                // Transisi: buka buku / pindah tab memudar pelan, pindah halaman lebih cepat.
+                // Hanya saat membuka buku atau pindah tab. Nomor halaman juga berubah selama digulir, jadi tirai di sini membuat layar berkedip.
                 RevealScrim(nb.id)
-                RevealScrim(idx, PAGE_FADE_MS)
                 if (nb.locked) LockGuard(nb, onLeave = { closeRequest++ })
             }
         }
@@ -491,7 +502,7 @@ fun DrawPaintRoot(
         }
     }
     sharing?.let { book ->
-        ShareSheet(cloud, store, notebooks, book, onLinkChanged = { linkVersion++; shelfVersion++ }, onNeedAccount = { accountOpen = true }, onDismiss = { sharing = null })
+        ShareSheet(cloud, store, notebooks, book, onLinkChanged = { linked(); shelfVersion++ }, onNeedAccount = { accountOpen = true }, onDismiss = { sharing = null })
     }
     searching?.let { query ->
         val books by produceState(emptyList<Notebook>(), shelfVersion) {

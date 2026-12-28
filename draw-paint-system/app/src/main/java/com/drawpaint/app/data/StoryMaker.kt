@@ -57,13 +57,17 @@ object StoryMaker {
         return Bundle(files, plan.pages.size, plan.length, voice != null)
     }
 
-    private fun page(store: ArtworkStore, id: String, steps: List<Story.Step>, before: File, after: File, w: Writer) {
+    private fun page(store: ArtworkStore, id: String, all: List<Story.Step>, before: File, after: File, w: Writer) {
         val meta = store.meta(id)
+        val board = OpenBoard.frame(store, id, meta)
+        val steps = if (board == null) all else all.map { Story.Step(it.page, OpenBoard.fine(it.stroke, board.left.toFloat(), board.top.toFloat()), it.start, it.end) }
+        val pw = if (board == null) meta.width else (board.width() * OpenBoard.FINE).roundToInt(); val ph = if (board == null) meta.height else (board.height() * OpenBoard.FINE).roundToInt()
         val k = min(1f, SIDE / max(meta.width, meta.height))
         fun fit(b: Bitmap) = b.shrunkBy(k).also { if (it !== b) b.recycle() }
-        val end = fit(Flatten.page(store, id))
-        val start = fit(Flatten.without(store, id, steps.mapTo(HashSet()) { it.stroke.inkId }))
-        w.write("""{"w":${meta.width},"h":${meta.height},"strokes":[""")
+        val written = all.mapTo(HashSet()) { it.stroke.inkId }
+        val end = if (board != null) OpenBoard.picture(store, id, SIDE.toInt(), board) else fit(Flatten.page(store, id))
+        val start = if (board != null) OpenBoard.picture(store, id, SIDE.toInt(), board, written) else fit(Flatten.without(store, id, written))
+        w.write("""{"w":$pw,"h":$ph,"strokes":[""")
         var first = true
         steps.forEachIndexed { n, step ->
             val o = InkOutline.of(step.stroke) ?: return@forEachIndexed
@@ -72,7 +76,7 @@ object StoryMaker {
             val grow = if (InkOutline.solid(step.stroke.brush)) 0.8f else step.stroke.brush.size * 0.3f + 2f
             w.write("""{"t":${step.start},"d":${max(1, step.end - step.start)},"g":${tenth(grow)}""")
             if (o.angle != 0f || o.aspect != 1f) w.write(""","a":${tenth(o.angle)},"e":${(o.aspect * 1000).roundToInt() / 1000f}""")
-            tint(step.stroke, steps.drop(n + 1), start, end, end.width / meta.width.toFloat())?.let { (color, multiply) -> w.write(""","c":"#%06x","m":%d""".format(color and 0xFFFFFF, if (multiply) 1 else 0)) }
+            tint(step.stroke, steps.drop(n + 1), start, end, end.width / pw.toFloat())?.let { (color, multiply) -> w.write(""","c":"#%06x","m":%d""".format(color and 0xFFFFFF, if (multiply) 1 else 0)) }
             w.write(""","p":[""")
             for (i in o.path.indices) { if (i > 0) w.write(","); w.write(tenth(o.path[i])) }
             w.write("]}")

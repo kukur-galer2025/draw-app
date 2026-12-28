@@ -147,13 +147,13 @@ internal object InkCurve {
     private fun corner(px: Float, py: Float, x: Float, y: Float, tx: Float, ty: Float, b: Float, d: Float) =
         ((x - px) * (tx - x) + (y - py) * (ty - y)) / (b * d) < CORNER_COS
 
-    /** Banyak potongan lurus yang cukup untuk ruas ini. */
-    fun pieces(x1: Float, y1: Float, x2: Float, y2: Float, c: FloatArray): Int {
+    /** Banyak potongan lurus yang cukup untuk ruas ini. [px] = [BrushSettings.px]. */
+    fun pieces(x1: Float, y1: Float, x2: Float, y2: Float, c: FloatArray, px: Float = 1f): Int {
         val d = hypot(x2 - x1, y2 - y1)
-        if (d < 1e-3f) return 1
+        if (d < 1e-3f * px) return 1
         // Jarak pegangan dari garis lurusnya = seberapa melengkung ruasnya.
         val bend = max(abs((c[0] - x1) * (y2 - y1) - (c[1] - y1) * (x2 - x1)), abs((c[2] - x1) * (y2 - y1) - (c[3] - y1) * (x2 - x1))) / d
-        return if (bend < 0.05f) 1 else (2f + kotlin.math.sqrt(bend) * 3f + d / 24f).toInt().coerceIn(2, 24)
+        return if (bend < 0.05f * px) 1 else (2f + kotlin.math.sqrt(bend / px) * 3f + d / px / 24f).toInt().coerceIn(2, 24)
     }
 
     /** Belokan lebih dari 100 derajat adalah sudut yang disengaja, bukan lengkungan. */

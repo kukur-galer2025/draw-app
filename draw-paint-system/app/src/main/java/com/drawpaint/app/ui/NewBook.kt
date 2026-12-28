@@ -82,6 +82,7 @@ data class BookDraft(
         val high = paper.dpi > 200
         val p = when {
             s.board -> paper.copy(size = s, landscape = false, dpi = PaperSize.BOARD_DPI)
+            s.open -> paper.copy(size = s, landscape = false, dpi = PaperSize.OPEN_DPI)
             s == PaperSize.TABLET -> PaperSize.screenMm(screenW, screenH).let { (w, h) -> paper.copy(size = s, customW = w, customH = h, dpi = if (high) 300 else 200) }
             s == PaperSize.CUSTOM -> paper.copy(size = s, customW = paper.widthMmTall.coerceIn(PaperSize.MIN_MM, PaperSize.MAX_MM), customH = paper.heightMmTall.coerceIn(PaperSize.MIN_MM, PaperSize.MAX_MM), dpi = 200)
             else -> paper.copy(size = s, landscape = paper.landscape && s != PaperSize.SQUARE, dpi = if (high && s != PaperSize.A3) 300 else 200)
@@ -90,8 +91,8 @@ data class BookDraft(
     }
 
     /** Kualitas tinggi hanya kalau sisi terpanjangnya masih muat di batas halaman. */
-    val canBeSharper get() = !paper.size.board && maxOf(paper.widthMm, paper.heightMm) / 25.4f * 300 <= MAX_CANVAS
-    val hasOrientation get() = !paper.size.board && paper.size != PaperSize.SQUARE
+    val canBeSharper get() = !paper.size.board && !paper.size.open && maxOf(paper.widthMm, paper.heightMm) / 25.4f * 300 <= MAX_CANVAS
+    val hasOrientation get() = !paper.size.board && !paper.size.open && paper.size != PaperSize.SQUARE
 }
 
 private val PaperSpec.widthMmTall get() = if (landscape) heightMm else widthMm
@@ -281,7 +282,7 @@ private fun ColumnScope.PaperOptions(draft: BookDraft, onChange: (BookDraft) -> 
 
     Column {
         PartTitle(tr("Ukuran"), if (paper.size.fixed) "${(paper.widthMm / 10).trim()} × ${(paper.heightMm / 10).trim()} cm" else paper.sizeLabel)
-        val sizes = listOf(PaperSize.A3, PaperSize.A4, PaperSize.A5, PaperSize.A6, PaperSize.LETTER, PaperSize.SQUARE, PaperSize.TABLET, PaperSize.BOARD, PaperSize.CUSTOM)
+        val sizes = listOf(PaperSize.A3, PaperSize.A4, PaperSize.A5, PaperSize.A6, PaperSize.LETTER, PaperSize.SQUARE, PaperSize.TABLET, PaperSize.OPEN, PaperSize.CUSTOM) + listOfNotNull(PaperSize.BOARD.takeIf { paper.size == it })
         CardGrid(92.dp, sizes.size) { i, cell ->
             sizes[i].let { s ->
                 val on = paper.size == s
@@ -299,6 +300,7 @@ private fun ColumnScope.PaperOptions(draft: BookDraft, onChange: (BookDraft) -> 
                 }
             }
         }
+        if (paper.size.open) Text(tr("Ruang bebas 2,5 × 2,5 meter, seluas kira-kira seratus lembar A4. Dibuka di tengahnya."), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
         if (paper.size.board) Text(tr("Papan persegi 42 × 42 cm. Bisa diperluas ke kanan dan ke bawah dari panel halaman."), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
         if (paper.size == PaperSize.CUSTOM) CustomSize(paper) { w, h -> paper { copy(customW = w, customH = h) } }
         if (draft.hasOrientation) Segmented(listOf(false to tr("Tegak"), true to tr("Mendatar")), paper.landscape, { v -> paper { copy(landscape = v) } }, Modifier.padding(top = 14.dp).widthIn(min = 240.dp))

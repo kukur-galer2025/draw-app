@@ -42,6 +42,14 @@ data class LastPage(val pageId: String, val index: Int, val at: Long) {
 class AppSettings(context: Context) : TabPrefs {
     private val prefs = context.getSharedPreferences("draw_paint", Context.MODE_PRIVATE)
 
+    /** Tempat terakhir di papan tulis [page] (x, y, zoom) di perangkat ini. */
+    fun boardSpot(page: String): FloatArray? = prefs.getString("spot_$page", null)?.split(' ')?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
+    fun setBoardSpot(page: String, at: FloatArray) = prefs.edit().putString("spot_$page", at.joinToString(" ")).apply()
+    /** Peta kecil papan tulis ditampilkan. */
+    var boardMap: Boolean
+        get() = prefs.getBoolean("board_map", true)
+        set(v) = prefs.edit().putBoolean("board_map", v).apply()
+
     /** Siapa yang menulis di kanvas. Sebelum 0.11 hanya ada sakelar "jari ikut menggambar"; pilihan lamanya tetap berlaku. */
     var inputMode: InputMode
         get() = InputMode.entries.firstOrNull { it.name == prefs.getString("input_mode", null) } ?: when {
@@ -280,6 +288,11 @@ class AppSettings(context: Context) : TabPrefs {
     /** Susunan awal tidak disimpan, supaya pengguna yang tidak pernah mengubahnya ikut susunan versi berikutnya. */
     private fun saveTools(key: String, old: String, v: List<String>, note: Boolean) =
         prefs.edit().remove(old).apply { if (v == Tools.default(note)) remove(key) else putString(key, v.joinToString(",")) }.apply()
+
+    /** Warna kertas tempel yang terakhir dipakai. */
+    var stickyColor: Int
+        get() = prefs.getInt("sticky_color", 0xFFFFF1A6.toInt())
+        set(v) = prefs.edit().putInt("sticky_color", v).apply()
 
     /** Alat di bar alat saat menulis di buku, urut. */
     var noteTools: List<String>

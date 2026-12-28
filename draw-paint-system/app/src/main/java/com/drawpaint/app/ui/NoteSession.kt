@@ -59,9 +59,12 @@ class NoteSession(
     /** Buka tempat lain, di buku ini atau buku mana pun. */
     val onPlace: (NoteRequest.Place) -> Unit = {},
     val onRequestDone: () -> Unit = {},
+    /** Halaman yang terbuka papan tulis. Satu buku bisa berisi keduanya. */
+    val board: Boolean = notebook.paper.size.open,
 ) {
-    val paper get() = notebook.paper
-    val pxPerMm get() = notebook.paper.pxPerMm
+    /** Kertas halaman yang terbuka. */
+    val paper = notebook.paper.forPage(board)
+    val pxPerMm get() = paper.pxPerMm
     val pageId get() = notebook.pages[pageIndex.coerceIn(0, notebook.pages.lastIndex)]
 }
 

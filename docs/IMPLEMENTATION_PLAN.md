@@ -22,7 +22,9 @@
 | 18 | Masuk dengan Google di aplikasi, web, dan server | Implemented |
 | 19 | Rilis 0.13.0 dan memperbarui server | Verified |
 | 20 | Tautan balik, tabel, putar halaman, ekspor sebagian dan SVG | Verified |
-| 21 | Rilis 0.14.0 dan memperbarui server | In Progress |
+| 21 | Rilis 0.14.0 dan memperbarui server | Verified |
+| 22 | Papan tulis luas, alat yang bisa dilepas, tambah halaman di atas atau bawah, gulir tanpa kedip | Implemented |
+| 23 | Rilis 0.15.0 dan memperbarui server | In Progress |
 
 ## Keputusan teknis
 
@@ -41,4 +43,3 @@
 - Goresan yang diurungkan di layer piksel bisa tertinggal di perangkat lain kalau perangkat itu punya perubahan yang belum terkirim.
 - Goresan teman di halaman lama berlayer piksel baru digambar saat halaman itu dibuka.
 - Rekaman yang ditolak server (misalnya terlalu besar) dicoba lagi setiap sinkron di Wi-Fi.
-- Perubahan di buku lokal yang dibuat tepat saat buku itu pertama kali diunggah baru terkirim pada perubahan berikutnya.

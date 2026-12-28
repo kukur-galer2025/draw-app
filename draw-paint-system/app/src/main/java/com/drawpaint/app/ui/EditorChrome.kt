@@ -121,6 +121,7 @@ internal fun toolName(id: String): String = when (id) {
     "insert" -> tr("Sisipkan")
     "image" -> tr("Gambar")
     "stickers" -> tr("Stiker")
+    "sticky" -> tr("Kertas tempel")
     "tape" -> tr("Selotip")
     "paste" -> tr("Tempel tulisan")
     "reference" -> tr("Referensi")
@@ -197,14 +198,14 @@ internal object ToolLayout {
     /** Kelompok di bar alat; garis pemisah muncul di antara kelompok yang berbeda. */
     fun kind(id: String): Int = when (id) {
         "pen", "pencil", "brushpen", "highlighter", "brush", "eraser", "smudge", "blur" -> 0
-        "select", "transform", "shape", "text", "insert", "image", "stickers", "tape", "paste", "cards", "fill", "gradient", "liquify", "vector", "eyedropper", "totext", "tidy" -> 1
+        "select", "transform", "shape", "sticky", "text", "insert", "image", "stickers", "tape", "paste", "cards", "fill", "gradient", "liquify", "vector", "eyedropper", "totext", "tidy" -> 1
         "color", "layers", "adjust", "guides", "reference" -> 2
         else -> 3
     }
 
     fun groups(): List<Pair<String, List<String>>> = listOf(
         tr("Tulis & gambar") to listOf("pen", "pencil", "brushpen", "highlighter", "brush", "eraser", "color", "eyedropper", "smudge", "blur", "fill", "gradient", "liquify", "vector", "layers", "adjust", "guides"),
-        tr("Pilih & sisipkan") to listOf("select", "transform", "shape", "text", "insert", "image", "stickers", "tape", "paste", "reference"),
+        tr("Pilih & sisipkan") to listOf("select", "transform", "shape", "sticky", "text", "insert", "image", "stickers", "tape", "paste", "reference"),
         tr("Olah catatan") to listOf("record", "summary", "totext", "tidy", "paper", "turnpage", "cards", "questions", "focus"),
         tr("Tampilan") to listOf("pages", "flow", "zoombox", "split", "present", "laser", "hand", "workspace"),
         tr("Berkas") to listOf("search", "bookmark", "news", "comments", "share", "export", "rename", "versions", "canvas", "settings"),
@@ -451,7 +452,7 @@ internal fun EditorTopBar(
             horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)) {
             IconAction("back", backLabel, onClick = onBack)
             if (onSidebar != null && !compact) IconAction("sidebar", tr("Panel halaman"), selected = sidebarOpen, onClick = onSidebar)
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 10.dp)) {
                 if (!compact || pageNav == null) {
                     val rename = tr("Ganti nama")
                     Column(Modifier.weight(1f, fill = false).clip(Radii.small).then(if (onTitle != null) Modifier.clickable(onClickLabel = rename, onClick = onTitle) else Modifier).padding(horizontal = 6.dp, vertical = 3.dp)) {
@@ -469,17 +470,27 @@ internal fun EditorTopBar(
     }
 }
 
-/** ‹ 2 / 5 ›; di halaman terakhir panah kanan menjadi tombol tambah halaman. */
+/** ‹ 2 / 5 › +. [arrows] = dengan tombol pindah halaman; di HP halamannya cukup digulir. [down] = halamannya tersusun ke bawah; [onAdd] null = buku ini hanya bisa dilihat. */
 @Composable
-internal fun PageNav(index: Int, count: Int, canAdd: Boolean, onPrev: () -> Unit, onNext: () -> Unit, onAdd: () -> Unit, onOpenPages: () -> Unit) {
+internal fun PageNav(index: Int, count: Int, arrows: Boolean, down: Boolean, onPrev: () -> Unit, onNext: () -> Unit, onAdd: ((below: Boolean) -> Unit)?, onAddLast: () -> Unit, onPaper: () -> Unit, board: Boolean, onOther: () -> Unit, onOpenPages: () -> Unit) {
     Row(Modifier.clip(Radii.button).background(ChromeRaised), verticalAlignment = Alignment.CenterVertically) {
-        IconBtn("prev", tr("Halaman sebelumnya"), onPrev, enabled = index > 0, size = 40.dp, iconSize = 20.dp)
+        if (arrows) IconBtn("prev", tr("Halaman sebelumnya"), onPrev, enabled = index > 0, size = 40.dp, iconSize = 20.dp)
         val label = tr("Halaman %1\$s dari %2\$s. Ketuk untuk melihat semua halaman", index + 1, count)
         Box(Modifier.height(40.dp).widthIn(min = 44.dp).clickable(onClick = onOpenPages).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
             Text("${index + 1} / $count", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
-        if (index < count - 1) IconBtn("next", tr("Halaman berikutnya"), onNext, size = 40.dp, iconSize = 20.dp)
-        else IconBtn("add", tr("Tambah halaman"), onAdd, enabled = canAdd, tint = if (canAdd) Accent else null, size = 40.dp, iconSize = 20.dp)
+        if (arrows) IconBtn("next", tr("Halaman berikutnya"), onNext, enabled = index < count - 1, size = 40.dp, iconSize = 20.dp)
+        if (onAdd != null) Box {
+            var open by remember { mutableStateOf(false) }
+            IconBtn("add", tr("Tambah halaman"), { open = true }, tint = Accent, size = 40.dp, iconSize = 20.dp)
+            IconMenu(open, listOfNotNull(
+                ShelfOption(if (down) "down" else "next", if (board) tr("Papan baru sesudah ini") else if (down) tr("Di bawah halaman ini") else tr("Sesudah halaman ini")) { onAdd(true) },
+                ShelfOption(if (down) "up" else "prev", if (board) tr("Papan baru sebelum ini") else if (down) tr("Di atas halaman ini") else tr("Sebelum halaman ini")) { onAdd(false) },
+                if (index < count - 1) ShelfOption("add", tr("Di akhir buku"), onClick = onAddLast) else null,
+                if (board) ShelfOption("flow_single", tr("Halaman biasa"), onClick = onOther) else ShelfOption("whiteboard", tr("Papan tulis"), note = tr("Ruang bebas tanpa tepi halaman"), onClick = onOther),
+                ShelfOption("pages", tr("Pilih kertas lain…"), onClick = onPaper),
+            )) { open = false }
+        }
     }
 }
 

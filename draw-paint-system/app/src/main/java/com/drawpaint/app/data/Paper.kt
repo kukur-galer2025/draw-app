@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import com.drawpaint.app.engine.InkFlip
+import com.drawpaint.app.engine.BoardFrame
 import com.drawpaint.app.engine.THUMB_SIDE
 import com.drawpaint.app.engine.shrunkTo
 import com.drawpaint.app.tr
@@ -25,16 +26,21 @@ enum class PaperSize(val label: String, val wMm: Float, val hMm: Float) {
     /** Sebentuk layar perangkat ini; ukurannya dicatat di [PaperSpec.customW] dan [PaperSpec.customH]. */
     TABLET(tr("Pas layar"), 0f, 0f),
     CUSTOM(tr("Ukuran sendiri"), 0f, 0f),
-    /** Papan tulis: halaman persegi besar yang bisa diperluas ke kanan dan ke bawah. */
-    BOARD(tr("Papan tulis"), 420f, 420f);
+    /** Papan lama (sampai versi 0.14): halaman persegi yang bisa diperluas ke kanan dan ke bawah. */
+    BOARD(tr("Papan persegi"), 420f, 420f),
+    /** Papan tulis: ruang seluas kira-kira seratus lembar A4 yang tepinya tidak pernah terlihat. */
+    OPEN(tr("Papan tulis"), 2540f, 2540f);
 
     val board get() = this == BOARD
+    val open get() = this == OPEN
     /** Ukurannya tetap, bukan dari [PaperSpec.customW]. */
     val fixed get() = wMm > 0f
 
     companion object {
         /** Resolusi papan tulis: lebih rendah dari kertas supaya area besar tetap muat di memori GPU. */
         const val BOARD_DPI = 150
+        /** Piksel [OPEN] hanya dipakai saat dilihat dari jauh; selebihnya tulisan, foto, dan pola digambar tajam di layar. */
+        const val OPEN_DPI = 32
         /** Batas sisi dan luas papan setelah diperluas (piksel). */
         const val BOARD_MAX_SIDE = 4800
         const val BOARD_MAX_AREA = 16_000_000L
@@ -185,6 +191,16 @@ data class PaperSpec(
         return bmp
     }
 
+    /**
+     * Kertas buku ini untuk halaman yang jenisnya mungkin lain: papan tulis ([board]) di buku biasa, atau halaman biasa di buku
+     * yang dimulai sebagai papan tulis.
+     */
+    fun forPage(board: Boolean): PaperSpec = when {
+        board == size.open -> this
+        board -> board(color, pattern.takeIf { it in BOARD_PATTERNS } ?: PaperPattern.DOT)
+        else -> copy(size = PaperSize.A4, landscape = false, dpi = 200, gap = 0f, customW = 0f, customH = 0f)
+    }
+
     /** Pola, warna, dan setelan kertas ini di lembar seukuran [page]. */
     fun onSheet(page: PaperSpec) = copy(size = page.size, landscape = page.landscape, dpi = page.dpi, customW = page.customW, customH = page.customH)
 
@@ -201,6 +217,11 @@ data class PaperSpec(
 
     /** Gambar mini halaman kosong dengan pola [pattern] dari [renderPattern]. */
     fun thumbnail(pattern: Bitmap?): Bitmap {
+        if (size.open) return BoardFrame.of(null).let { f ->
+            Bitmap.createBitmap(f[2] - f[0], f[3] - f[1], Bitmap.Config.ARGB_8888).also { b ->
+                Canvas(b).apply { drawColor(color.argb); pattern?.let { drawBitmap(it, -f[0].toFloat(), -f[1].toFloat(), null) } }
+            }
+        }
         val small = pattern?.shrunkTo(THUMB_SIDE)
         val scale = minOf(1f, THUMB_SIDE.toFloat() / maxOf(widthPx, heightPx))
         val bmp = Bitmap.createBitmap(small?.width ?: (widthPx * scale).roundToInt().coerceAtLeast(1), small?.height ?: (heightPx * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
@@ -222,6 +243,12 @@ data class PaperSpec(
 
     companion object {
         const val DEFAULT_MARGIN = 25f
+        /** Latar papan tulis: pola berulang saja, dengan jarak yang nyaman dilihat dari jauh (mm). */
+        val BOARD_PATTERNS = listOf(PaperPattern.DOT, PaperPattern.GRID, PaperPattern.LINED, PaperPattern.BLANK)
+        private const val BOARD_GAP = 8f
+
+        fun board(color: PaperColor = PaperColor.WHITE, pattern: PaperPattern = PaperPattern.DOT) =
+            PaperSpec(PaperSize.OPEN, pattern = pattern, color = color, dpi = PaperSize.OPEN_DPI, gap = if (pattern == PaperPattern.BLANK) 0f else BOARD_GAP, margin = 0f)
 
         fun fromJson(o: JSONObject?): PaperSpec {
             fun num(key: String, default: Float) = o?.optDouble(key, default.toDouble())?.toFloat()?.takeIf { it.isFinite() } ?: default

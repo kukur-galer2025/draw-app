@@ -256,6 +256,8 @@ object CloudSync {
         nb.pages.forEach { WaitingInk.keep(store, it) }
     }
 
+    private fun edited(store: ArtworkStore, page: String) = runCatching { store.meta(page).updatedAt }.getOrNull()
+
     /** Unggah buku lokal ke server (idempoten lewat client_ref = id lokal). */
     suspend fun publish(cloud: Cloud, store: ArtworkStore, notebooks: NotebookStore, nb: Notebook): CloudLink {
         CloudLink.load(store, nb.id)?.let { return it }
@@ -265,6 +267,7 @@ object CloudSync {
             .getJSONObject("data")
         val rid = created.getString("id")
         val link = CloudLink(rid, CloudRole.of(created.text("role", "owner")))
+        val editedAt = HashMap<String, Long?>()
         // Halaman yang sudah ada di server (unggahan sebelumnya yang terputus).
         val existing = cloud.api.get("/api/v1/notebooks/$rid/pages").getJSONArray("data").objects()
             .associate { it.text("client_ref") to it.getString("id") }
@@ -273,11 +276,14 @@ object CloudSync {
                 JSONObject().put("client_ref", page).put("position", i)).getJSONObject("data").getString("id")
             link.pages[page] = remotePage
             PageTurn.told(store, page)
+            editedAt[page] = edited(store, page)
             val r = uploadSnapshot(cloud, store, rid, page, remotePage, 0, null)
             if (r is SnapshotResult.Saved) link.based(page, r.assetId, 0)
             // Masih ada goresan yang menunggu digambar di kanvas: isinya dikirim lagi setelah halaman ini dibuka.
             if (PendingOps.has(store, page)) link.unsent.add(page)
         }
+        // Bukunya bisa sedang ditulisi selama diunggah: yang berubah sesudah halamannya dikirim, dikirim lagi oleh sesi sinkronnya.
+        editedAt.forEach { (page, at) -> if (edited(store, page) != at) link.unsent.add(page) }
         CloudLink.save(store, nb.id, link)
         cloud.account.localOnly = cloud.account.localOnly - nb.id
         return link

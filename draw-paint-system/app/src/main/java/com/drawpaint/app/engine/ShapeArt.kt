@@ -12,7 +12,7 @@ class ShapeArt(private val s: ShapeSpec, private val w: Float, h: Float) {
     /** Tinggi baris judul tabel; 0 = tidak ada. */
     private val head = if (s.kind == ShapeKind.TABLE && s.head) Tables.edges(s.tall, s.rows, h)[1] else 0f
     private val lines = ShapeLines.of(s, w, h)
-    private val tip = if (s.kind == ShapeKind.AXES) minOf(ShapeLines.tip(s.line, w), w * 0.2f, h * 0.2f) else ShapeLines.tip(s.line, w)
+    private val tip = if (s.kind == ShapeKind.AXES) minOf(ShapeLines.tip(s.line, w, s.px), w * 0.2f, h * 0.2f) else ShapeLines.tip(s.line, w, s.px)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = s.color
@@ -21,8 +21,8 @@ class ShapeArt(private val s: ShapeSpec, private val w: Float, h: Float) {
         strokeCap = if (s.style == LineStyle.DASHED) Paint.Cap.BUTT else Paint.Cap.ROUND
         pathEffect = when (s.style) {
             LineStyle.SOLID -> null
-            LineStyle.DASHED -> DashPathEffect(floatArrayOf(s.line * 2.5f + 5f, s.line * 1.6f + 4f), 0f)
-            LineStyle.DOTTED -> DashPathEffect(floatArrayOf(0.01f, s.line * 1.9f + 2.5f), 0f)
+            LineStyle.DASHED -> DashPathEffect(floatArrayOf(s.line * 2.5f + 5f * s.px, s.line * 1.6f + 4f * s.px), 0f)
+            LineStyle.DOTTED -> DashPathEffect(floatArrayOf(0.01f * s.px, s.line * 1.9f + 2.5f * s.px), 0f)
         }
     }
     private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = s.color }

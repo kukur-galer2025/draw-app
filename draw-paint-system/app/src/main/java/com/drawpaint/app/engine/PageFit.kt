@@ -49,5 +49,13 @@ object PageFit {
         }
     }
 
+    /** Geseran satu sumbu supaya rentang halaman [a]..[b] menutupi seluruh rentang layar [from]..[to]; yang lebih pendek ditengahkan. */
+    fun cover(a: Float, b: Float, from: Float, to: Float): Float = when {
+        b - a < to - from -> (from + to - a - b) / 2f
+        a > from -> from - a
+        b < to -> to - b
+        else -> 0f
+    }
+
     private const val MIN = 0.01f
 }

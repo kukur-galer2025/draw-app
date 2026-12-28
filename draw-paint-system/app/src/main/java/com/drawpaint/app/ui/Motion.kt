@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 
 /** Durasi transisi layar. Pendek supaya tidak terasa lambat saat sering berpindah. */
 const val SCREEN_FADE_MS = 220
-const val PAGE_FADE_MS = 160
 
 /**
  * Lapisan warna latar yang memudar setiap [key] berubah. Kanvas memakai SurfaceView yang

@@ -571,6 +571,7 @@ object Flatten {
     /** Buat ulang gambar mini [id] dari isinya yang tersimpan; gagal = yang lama tetap dipakai. */
     fun thumb(store: ArtworkStore, id: String) {
         runCatching {
+            OpenBoard.frame(store, id)?.let { f -> store.writeThumb(id, OpenBoard.picture(store, id, THUMB_SIDE, f)); return@runCatching }
             val full = page(store, id)
             val small = full.shrunkTo(THUMB_SIDE)
             if (small !== full) full.recycle()

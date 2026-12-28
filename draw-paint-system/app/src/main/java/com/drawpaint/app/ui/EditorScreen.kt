@@ -98,7 +98,9 @@ import com.drawpaint.app.data.HandwritingIndex
 import com.drawpaint.app.data.InkTidy
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.PageLinks
+import com.drawpaint.app.data.OpenBoard
 import com.drawpaint.app.data.PagePaper
+import com.drawpaint.app.data.PaperSpec
 import com.drawpaint.app.data.PageTurn
 import com.drawpaint.app.data.PaletteTools
 import com.drawpaint.app.data.PaperColor
@@ -165,6 +167,7 @@ import com.drawpaint.app.engine.ShapeKind
 import com.drawpaint.app.engine.ShapeSpec
 import com.drawpaint.app.engine.Stacking
 import com.drawpaint.app.engine.Tip
+import com.drawpaint.app.engine.finePx
 import com.drawpaint.app.engine.Stroke
 import com.drawpaint.app.engine.Symmetry
 import com.drawpaint.app.engine.SymmetryMode
@@ -232,10 +235,13 @@ private val NOTE_LAYERS = setOf(NotebookStore.PAPER_LAYER, NotebookStore.HIGHLIG
 private class Trim(val thing: VectorStroke, val image: Bitmap)
 /** Layer lukisan di halaman buku, di bawah tinta. Dibuat saat halaman itu pertama kali digambari; namanya kunci sinkron, jadi tidak diterjemahkan. */
 private const val PAINT_LAYER = "Lukisan"
+/** Sisi kertas tempel dan warna tulisannya; kertasnya selalu terang. */
+private const val STICKY_MM = 50f
+private const val STICKY_INK = 0xFF1B1B1F.toInt()
 /** Zoom tulis bergeser setelah pena diangkat selama ini (ms). */
 private const val ADVANCE_MS = 450L
 
-private enum class Panel { BRUSH, SELECT, FILL, GRADIENT, SHAPE, LIQUIFY, VECTOR, COLOR, LAYERS, GUIDES, ADJUST, RECORD, COMMENTS, INSERT, WORKSPACE, CARDS, TAPE, STICKERS, SEARCH, FLOW, MORE }
+private enum class Panel { BRUSH, SELECT, FILL, GRADIENT, SHAPE, LIQUIFY, VECTOR, COLOR, LAYERS, GUIDES, ADJUST, RECORD, COMMENTS, INSERT, WORKSPACE, CARDS, TAPE, STICKERS, STICKY, SEARCH, FLOW, MORE }
 /** Panel milik satu alat: ikut berganti saat alatnya diganti. */
 private val TOOL_PANELS = setOf(Panel.BRUSH, Panel.SELECT, Panel.FILL, Panel.GRADIENT, Panel.SHAPE, Panel.LIQUIFY, Panel.VECTOR)
 private fun panelOf(t: Tool) = when (t) {
@@ -331,6 +337,11 @@ fun EditorScreen(
     var engine by remember { mutableStateOf<PaintEngine?>(null) }
     var artworkName by remember { mutableStateOf(tr("Karya")) }
     var tool by remember { mutableStateOf(Tool.BRUSH) }
+    /** Alatnya dilepas dengan mengetuknya lagi: tidak ada yang menyala, dan menggeser tidak pernah mencoret. */
+    var released by remember { mutableStateOf(false) }
+    val toolOff = released && tool == Tool.HAND
+    /** Halaman yang sedang ditambahi halaman baru dengan kertas pilihan sendiri. */
+    var newPageAt by remember { mutableStateOf<String?>(null) }
     var customBrushes by remember { mutableStateOf(settings.customBrushes) }
     fun paintBrush() = BrushPresets.all.firstOrNull { it.id == settings.lastBrushId } ?: customBrushes.firstOrNull { it.id == settings.lastBrushId } ?: BrushPresets.all.first()
     var color by remember { mutableIntStateOf(if (noteMode) noteInk() else settings.lastColor) }
@@ -624,7 +635,7 @@ fun EditorScreen(
     }
     // Di buku catatan bentuk menjadi benda yang bisa diubah lagi; di mode Menggambar tetap goresan kuas.
     LaunchedEffect(engine, shapeStyle, writing, paperInk, pxPerMm) {
-        engine?.shapeStyle = if (!writing) null else shapeStyle.copy(color = shapeStyle.color.takeIf { it != QuickPen.PAPER_INK } ?: paperInk, line = shapeStyle.line * (pxPerMm ?: 1f))
+        engine?.shapeStyle = if (!writing) null else shapeStyle.copy(color = shapeStyle.color.takeIf { it != QuickPen.PAPER_INK } ?: paperInk, line = shapeStyle.line * (pxPerMm ?: 1f), px = finePx(pxPerMm ?: 0f))
     }
     // Titik simetri & titik hilang hanya dibuat ulang saat modenya berubah, supaya posisi yang sudah digeser tetap.
     LaunchedEffect(engine, doc.width, doc.height, guides.symmetry, guides.segments) {
@@ -677,7 +688,9 @@ fun EditorScreen(
     LaunchedEffect(panel) { if (panel != Panel.ADJUST && doc.filtering) engine?.cancelFilter() }
 
     // ================================================================ halaman bersambung
-    val flow = if (noteMode) prefs.pageFlow else PageFlow.SINGLE
+    /** Papan tulis: satu ruang luas tanpa tepi, bukan halaman yang disusun. */
+    val openBoard = note?.board == true
+    val flow = if (noteMode && !openBoard) prefs.pageFlow else PageFlow.SINGLE
     val pictures = remember(store) { PagePictures(store) }
     /** Tanda simpanan terakhir tiap halaman, untuk mengenali isi yang masih sama dengan yang ada di memori. */
     val stamps = remember { HashMap<String?, Long>() }
@@ -686,22 +699,35 @@ fun EditorScreen(
     /** Halaman baru yang akan dituju begitu susunannya siap. */
     var glideTarget by remember { mutableStateOf<String?>(null) }
     val goTo = remember { arrayOf<(Int) -> Unit>({}) }
-    LaunchedEffect(engine, flow, readOnly) { engine?.let { it.pageFlow = flow; it.tail = if (readOnly) 0f else (if (flow.vertical) 72f else 176f) * context.resources.displayMetrics.density } }
+    LaunchedEffect(openBoard) { if (openBoard) seenPage = -1 }
+    /** Halaman mana saja yang papan tulis. */
+    val boards by produceState<Pair<List<String>, Set<String>>?>(null, note?.notebook?.pages, pageRefresh) {
+        val ids = note?.notebook?.pages ?: return@produceState
+        value = withContext(Dispatchers.IO) { ids to ids.filterTo(HashSet()) { id -> runCatching { OpenBoard.has(store.meta(id)) }.getOrDefault(false) } }
+    }
+    /** Halaman biasa yang bersambung di sekitar halaman ini; papan tulis dibuka sendiri. Null = belum terbaca. */
+    val run = note?.let { s -> boards?.takeIf { it.first == s.notebook.pages }?.let { (ids, open) -> pageRun(ids.map { it in open }, s.pageIndex) } }
+    /** Papan tulis tepat sesudah halaman bersambung ini. */
+    val boardAfter = run?.takeIf { !openBoard }?.let { it.last + 1 }?.takeIf { it in note?.notebook?.pages.orEmpty().indices }
+    /** Halaman pertama di susunan yang sedang dipakai kanvas. */
+    val runStart = remember { IntArray(1) }
+    LaunchedEffect(engine, flow, readOnly, boardAfter) { engine?.let { it.pageFlow = flow; it.tail = if (readOnly && boardAfter == null) 0f else (if (flow.vertical) 72f else 176f) * context.resources.displayMetrics.density } }
     LaunchedEffect(engine, typing == null) { engine?.stayPut = typing != null }
     LaunchedEffect(engine, pictures) { engine?.let { it.pageImages(pictures::want); pictures.run(it) } }
     LaunchedEffect(engine, sync) { sync?.restored?.collect { engine?.stalePage(it); pageRefresh++ } }
-    LaunchedEffect(engine, flow, note?.notebook?.pages, note?.notebook?.paper, pageRefresh, doc.width, doc.height, doc.background) {
+    LaunchedEffect(engine, flow, note?.notebook?.pages, note?.notebook?.paper, pageRefresh, doc.width, doc.height, doc.background, run) {
         val e = engine ?: return@LaunchedEffect
         val s = note ?: return@LaunchedEffect
-        if (flow == PageFlow.SINGLE) return@LaunchedEffect
+        if (flow == PageFlow.SINGLE || run == null) return@LaunchedEffect
         val paper = s.paper.color.argb
         val open = loadedPage.takeIf { doc.ready }
         val pages = withContext(Dispatchers.IO) {
-            s.notebook.pages.map { id ->
+            s.notebook.pages.slice(run).map { id ->
                 if (id == open) StripPage(id, doc.width.toFloat(), doc.height.toFloat(), doc.background)
                 else runCatching { store.meta(id) }.getOrNull().let { m -> StripPage(id, (m?.width ?: s.paper.widthPx).toFloat(), (m?.height ?: s.paper.heightPx).toFloat(), m?.background ?: paper) }
             }
         }
+        runStart[0] = run.first
         e.setStrip(PageStrip(pages, flow, 5f * s.pxPerMm))
         glideTarget?.let { id -> glideTarget = null; goTo[0](s.notebook.pages.indexOf(id)) }
     }
@@ -713,6 +739,9 @@ fun EditorScreen(
     LaunchedEffect(opener, artworkId, reloadToken) {
         val e = opener ?: return@LaunchedEffect
         loadedPage = null
+        // Ukuran nyata: 1 cm di papan = 1 cm di layar.
+        e.homeScale = if (openBoard) note?.paper?.let { context.resources.displayMetrics.densityDpi / it.dpi.toFloat() } else null
+        e.lastSpot = if (openBoard) settings.boardSpot(artworkId) else null
         sync?.onPageOpening(artworkId)
         val stamp = withContext(Dispatchers.IO) { store.stamp(artworkId) }
         val left = stamps[e.openPage]
@@ -734,6 +763,10 @@ fun EditorScreen(
         }
         e.pageReady()
         loadedPage = artworkId
+    }
+    if (openBoard) {
+        DisposableEffect(engine, loadedPage) { val page = loadedPage; onDispose { if (page != null) engine?.spotNow()?.let { settings.setBoardSpot(page, it) } } }
+        LaunchedEffect(savedPages) { loadedPage?.let { p -> engine?.spotNow()?.let { settings.setBoardSpot(p, it) } } }
     }
     engine?.let { e -> note?.let { s -> if (loadedPage == artworkId && doc.ready && keptPaper == doc.paper) SharpPaper(e, store, artworkId, s.paper, keptPaper) } }
     LaunchedEffect(opener) {
@@ -921,7 +954,7 @@ fun EditorScreen(
         engine?.beginPlaceImage(bmp, exact)
     }
     /** Foto baru tidak memenuhi halaman, supaya masih ada tempat menulis di sekitarnya. */
-    fun photoRoom() = floatArrayOf(doc.width * 0.6f, doc.height * 0.5f)
+    fun photoRoom() = (engine?.room() ?: floatArrayOf(doc.width.toFloat(), doc.height.toFloat())).let { floatArrayOf(it[0] * 0.6f, it[1] * if (openBoard) 0.7f else 0.5f) }
     fun addPhotos(uris: List<Uri>) = scope.launch {
         val room = photoRoom()
         val list = withContext(Dispatchers.IO) { uris.mapNotNull { Photos.read(context, it, room) } }
@@ -1145,12 +1178,21 @@ fun EditorScreen(
     fun togglePanel(p: Panel) { panel = if (panel == p) null else p }
     fun useTool(t: Tool) {
         tool = t
+        released = false
         if (panel in TOOL_PANELS) panel = panelOf(t)
     }
-    /** Ketukan pertama memilih alat, ketukan kedua membuka atau menutup panelnya. Alat tanpa panel kembali ke pena. */
-    fun pickTool(t: Tool) {
-        if (tool != t) useTool(t) else panelOf(t)?.let(::togglePanel) ?: useTool(Tool.BRUSH)
+    /** Lepas alatnya: jari dan pena hanya menggeser dan memperbesar sampai sebuah alat diketuk lagi. */
+    fun releaseTool() {
+        tool = Tool.HAND
+        released = true
+        if (panel in TOOL_PANELS) panel = null
     }
+    /** Alat yang sedang dipakai diketuk lagi: panelnya ditutup dulu kalau terbuka, lalu alatnya dilepas. Saat melukis, panelnya yang dibuka. */
+    fun tapAgain(p: Panel?) {
+        if (p != null && (drawing || panel == p)) togglePanel(p) else if (tool == Tool.HAND) useTool(Tool.BRUSH) else releaseTool()
+    }
+    /** Ketukan pertama memilih alat, ketukan kedua melepasnya. */
+    fun pickTool(t: Tool) { if (tool != t || toolOff) useTool(t) else tapAgain(panelOf(t)) }
     /** Jenis pena yang terakhir dipakai untuk alat ini. */
     fun typeOf(types: List<BrushSettings>, id: String) = types.firstOrNull { it.id == id } ?: types.first()
     fun useNotePen(p: BrushSettings, ink: Int? = null) {
@@ -1163,7 +1205,7 @@ fun EditorScreen(
         if (doc.layers.none { it.id == ownLayer && writable(it) }) ownLayer = null
         restoreNoteLayer()
     }
-    fun pickNotePen(p: BrushSettings) { if (tool == Tool.BRUSH && brush.id == p.id) togglePanel(Panel.BRUSH) else useNotePen(p) }
+    fun pickNotePen(p: BrushSettings) { if (tool == Tool.BRUSH && brush.id == p.id) tapAgain(Panel.BRUSH) else useNotePen(p) }
     fun saveWidths(key: String, w: PenWidths) {
         widths = widths + (key to w)
         settings.setPenWidths(key, w)
@@ -1343,13 +1385,14 @@ fun EditorScreen(
             panel = null
             splitRef = null
         }
-        zoomOn = !zoomOn
+        // Papan tulis cukup diperbesar langsung.
+        zoomOn = !zoomOn && !openBoard
     }
     LaunchedEffect(engine, zoomOn, zoomBox) { engine?.zoomRect = if (zoomOn) zoomBox else null }
     LaunchedEffect(writeBox) { if (zoomOn) zoomBox = writeBox.at(zoomBox[0], zoomBox[1]) }
     LaunchedEffect(artworkId) { if (zoomOn) zoomBox = writeBox.line(0f) }
     // Papan ketik menutupi bidang tulis, jadi mengetik memakai halaman biasa.
-    LaunchedEffect(typing != null) { if (typing != null) zoomOn = false }
+    LaunchedEffect(typing != null, openBoard) { if (typing != null || openBoard) zoomOn = false }
 
     // ---------------------------------------------------------------- rekaman (NT-09)
     LaunchedEffect(recActive) {
@@ -1606,7 +1649,7 @@ fun EditorScreen(
     fun goToPage(i: Int) {
         val s = note ?: return
         if (i !in s.notebook.pages.indices || i == s.pageIndex) return
-        if (engine?.glideTo(i) == true) return
+        if (engine?.glideTo(i - runStart[0]) == true) return
         leaveAfterSave { engine?.leaving(s.notebook.pages[i]); s.onPage(i) }
     }
     goTo[0] = { goToPage(it) }
@@ -1670,16 +1713,20 @@ fun EditorScreen(
             return true
         }
     }
-    /** Halaman baru setelah yang terakhir; layarnya meluncur ke sana. */
-    fun addLastPage() {
+    /** Halaman baru sebelum ([below] = false) atau sesudah halaman [near]; null = paling akhir. Layarnya meluncur ke sana. */
+    fun addPage(near: String? = null, below: Boolean = true, paper: PaperSpec? = null, template: String? = null) {
         val s = note ?: return
         if (readOnly) return
+        // Tanpa pilihan lain, halaman barunya sejenis dengan yang terbuka.
+        val paper = paper ?: s.paper.takeIf { s.board != s.notebook.paper.size.open }
         changeNotebook { nb ->
-            val (next, page) = s.notebooks.insertPage(nb, nb.pages.lastIndex)
+            val at = nb.pages.indexOf(near).takeIf { it >= 0 }
+            val (next, page) = s.notebooks.insertPage(nb, if (at == null) nb.pages.lastIndex else if (below) at else at - 1, paper, template)
             if (flow != PageFlow.SINGLE) glideTarget = page
             next to page.takeIf { flow == PageFlow.SINGLE }
         }
     }
+    fun addLastPage() = addPage()
 
     // Permintaan dari notifikasi komentar atau catatan cepat.
     LaunchedEffect(note?.request, sync, loadedPage != null) {
@@ -1904,8 +1951,8 @@ fun EditorScreen(
             saveNow(failed = { engine?.stay() }) { s.onPage(i) }
         }
     }
-    listener.pageSeen = { seenPage = it }
-    listener.pulledPastEnd = { addLastPage() }
+    listener.pageSeen = { seenPage = if (it < 0) -1 else runStart[0] + it }
+    listener.pulledPastEnd = { if (boardAfter != null) goToPage(boardAfter) else addLastPage() }
     listener.toolSetter = { useTool(if (pipetText && it == Tool.BRUSH) Tool.TEXT else it) }
     LaunchedEffect(tool) { if (tool != Tool.EYEDROPPER) { delay(600); pipetText = false } }
     listener.strokeSetter = { b ->
@@ -1984,7 +2031,7 @@ fun EditorScreen(
         // Bentuk berwarna langsung ditulisi di dalamnya; di bentuk kosong, ketukan berarti kotak teks baru di titik itu.
         val hit = e.objectAt(x, y) { !it.locked && (it.text != null || Tables.of(it) || it.shape?.let { s -> s.filled && s.kind.roomy } == true) }
         typing = if (hit != null) openText(e, hit.first, hit.second, x, y)
-        else TextEditing.fresh(e, x, y, doc.width * 0.96f, textPoints * pxPerPt, textInk, textFont)
+        else TextEditing.fresh(e, x, y, if (openBoard) minOf(doc.width * 0.96f, x + e.room()[0] * 0.6f) else doc.width * 0.96f, textPoints * pxPerPt, textInk, textFont)
     }
     fun editPickedText() {
         val e = engine ?: return
@@ -2002,10 +2049,33 @@ fun EditorScreen(
         val size = textPoints * pxPerPt
         val line = pxPerMm?.let { it * 0.3f } ?: (doc.width * 0.0015f)
         // Lebar kolomnya wajar di kertas lebar maupun papan tulis; tinggi barisnya pas satu baris tulisan.
-        val o = PageObject(minOf(doc.width * 0.86f, size * 14f * cols), size * 1.9f * rows, shape = ShapeSpec(ShapeKind.TABLE, paperInk, line, rows = rows, cols = cols, head = head))
+        val o = PageObject(minOf(e.room()[0] * 0.86f, size * 14f * cols), size * 1.9f * rows, shape = ShapeSpec(ShapeKind.TABLE, paperInk, line, rows = rows, cols = cols, head = head))
         val s = VectorStroke(ObjectCodec.holder, ObjectMath.points(e.placeFor(o.width, o.height)), e.newObjectSeed(), obj = o)
         val layer = e.putObject(null, s.seed, s, System.nanoTime()) ?: return
         typing = openText(e, layer, s)
+    }
+    /** Kertas tempel berwarna [fill] di tengah yang terlihat, langsung siap diketik. Panah bisa disambungkan ke tepinya. */
+    fun addSticky(fill: Int) {
+        val e = engine ?: return
+        settings.stickyColor = fill
+        endTyping()
+        e.deselect()
+        useTool(Tool.TEXT)
+        val mm = pxPerMm ?: (doc.width / 210f)
+        val side = minOf(STICKY_MM * mm, e.room().min() * 0.6f)
+        val edge = androidx.core.graphics.ColorUtils.blendARGB(fill, 0xFF000000.toInt(), 0.12f)
+        val o = PageObject(side, side, shape = ShapeSpec(ShapeKind.RECT, edge, mm * 0.2f, fill = fill, corner = 0.12f, px = finePx(mm)))
+        val s = VectorStroke(ObjectCodec.holder, ObjectMath.points(e.placeFor(side, side)), e.newObjectSeed(), obj = o)
+        val layer = e.putObject(null, s.seed, s, System.nanoTime()) ?: return
+        typing = TextEditing.inside(e, layer, s, textPoints * pxPerPt, STICKY_INK, textFont)
+    }
+    /** Alat Bentuk dengan panah: ujungnya menempel ke tepi bentuk dan kertas tempel, lalu ikut saat bendanya digeser. */
+    fun startConnector() {
+        endTyping()
+        engine?.deselect()
+        shapeStyle = shapeStyle.copy(kind = ShapeKind.ARROW, start = Tip.NONE, end = Tip.SOLID)
+        settings.shapeStyle = shapeStyle
+        useTool(Tool.SHAPE)
     }
     val onTextTap by rememberUpdatedState { x: Float, y: Float -> textTap(x, y) }
     val onCheckTap by rememberUpdatedState { x: Float, y: Float -> !readOnly && toggleCheck(x, y) }
@@ -2214,12 +2284,17 @@ fun EditorScreen(
     }
 
     // ================================================================ tombol
-    val barTools = if (drawing) prefs.drawTools else prefs.noteTools
+    // Papan tulis: kertas tempel selalu di dekat alat Bentuk, juga kalau susunan barnya diatur sendiri. Tempatnya dari alat
+    // Geser, yang di sini sama saja dengan melepas alat yang aktif.
+    val barTools = if (drawing) prefs.drawTools else prefs.noteTools.let { all ->
+        val t = if (openBoard && all.size >= 10) all - "hand" else all
+        if (!openBoard || "sticky" in t) t else (t.indexOf("shape").takeIf { it >= 0 } ?: (t.size - 1)).let { t.take(it + 1) + "sticky" + t.drop(it + 1) }
+    }
     fun action(id: String): Action? {
         fun button(selected: Boolean = false, enabled: Boolean = true, colorDot: Int? = null, tint: Color? = null, ink: Int? = null, icon: String = toolIcon(id), open: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
             Action(id, toolName(id), enabled, selected, colorDot, tint, ink, onLong, icon, open, onClick = onClick)
         fun forPanel(p: Panel, colorDot: Int? = null, tint: Color? = null) = button(open = panel == p, colorDot = colorDot, tint = tint) { togglePanel(p) }
-        fun forTool(t: Tool, before: () -> Unit = {}) = button(tool == t, onLong = panelOf(t)?.let { p -> { if (tool != t) { before(); useTool(t) }; panel = p } }) {
+        fun forTool(t: Tool, before: () -> Unit = {}) = button(tool == t && !toolOff, onLong = panelOf(t)?.let { p -> { if (tool != t) { before(); useTool(t) }; panel = p } }) {
             if (tool != t) before()
             pickTool(t)
         }
@@ -2264,6 +2339,7 @@ fun EditorScreen(
             "insert" -> forPanel(Panel.INSERT)
             "image" -> button { pickImage(PickTarget.CROP) }
             "stickers" -> forPanel(Panel.STICKERS)
+            "sticky" -> forPanel(Panel.STICKY)
             "tape" -> if (note == null) null else forPanel(Panel.TAPE)
             "paste" -> if (InkClipboard.clip == null) null else button { pasteInk() }
             "reference" -> button(reference != null) { if (reference == null) pickImage(PickTarget.REFERENCE) else reference = null }
@@ -2274,16 +2350,16 @@ fun EditorScreen(
             // Halaman yang dikirim adalah yang tersimpan, jadi goresan terakhir harus sudah ikut.
             "summary" -> if (aiOffer == null) null else button { saveNow { panel = null; aiTask = AiTask.SUMMARY } }
             "paper" -> if (note == null || readOnly) null else button { saveNow { paperFor = artworkId } }
-            "turnpage" -> if (note == null || readOnly) null else button { turnPages(listOf(artworkId), 90) }
+            "turnpage" -> if (note == null || readOnly || openBoard) null else button { turnPages(listOf(artworkId), 90) }
             "focus" -> button(focusState != null) { showFocus = true }
             "pages" -> button(pagesOpen) { pagesOpen = !pagesOpen }
-            "zoombox" -> button(zoomOn) { toggleZoom() }
+            "zoombox" -> if (openBoard) null else button(zoomOn) { toggleZoom() }
             "split" -> if (note == null) null else button(splitRef != null) {
                 if (splitRef != null) splitRef = null else { zoomOn = false; splitRef = SplitView.initial(note.notebook, note.pageIndex) }
             }
             "present" -> if (note == null) null else button { saveNow { panel = null; presentFrom = note.pageIndex } }
             "workspace" -> forPanel(Panel.WORKSPACE)
-            "flow" -> if (note == null) null else button(open = panel == Panel.FLOW, icon = prefs.pageFlow.icon) { togglePanel(Panel.FLOW) }
+            "flow" -> if (note == null || openBoard) null else button(open = panel == Panel.FLOW, icon = prefs.pageFlow.icon) { togglePanel(Panel.FLOW) }
             // Tulisan terbaru harus tersimpan dulu supaya ikut dicari.
             "search" -> button(panel == Panel.SEARCH) { if (panel == Panel.SEARCH) panel = null else saveNow { panel = Panel.SEARCH } }
             "bookmark" -> if (note == null) null else {
@@ -2672,6 +2748,7 @@ fun EditorScreen(
                 )
             }
             tool == Tool.LASER -> LaserOptions(laserColor) { laserColor = it; settings.laserColor = it }
+            toolOff -> OptionHint(tr("Tidak ada alat yang aktif. Geser untuk membaca, ketuk alat untuk menulis."))
             tool == Tool.HAND -> HandOptions(zoomLocked, { engine?.fitToView() }, { engine?.fitWidth() }, { engine?.actualSize() }) { zoomLocked = it }
             tool == Tool.BRUSH -> {
                 OptionTitle(brush.name, brushOpen) { togglePanel(Panel.BRUSH) }
@@ -2742,6 +2819,7 @@ fun EditorScreen(
         Panel.CARDS -> tr("Kartu hafalan")
         Panel.TAPE -> toolName("tape")
         Panel.STICKERS -> toolName("stickers")
+        Panel.STICKY -> toolName("sticky")
         Panel.SEARCH -> tr("Cari di buku ini")
     }
     fun closing(run: () -> Unit): () -> Unit = { panel = null; run() }
@@ -2757,6 +2835,7 @@ fun EditorScreen(
             if (InkClipboard.clip == null) null else MenuItem("paste", tr("Tulisan yang disalin"), onClick = closing { pasteInk() }),
             MenuItem("text", tr("Teks ketikan"), tr("Ketuk halaman, lalu mengetik di sana"), onClick = closing { useTool(Tool.TEXT) }),
             MenuItem("table", tr("Tabel"), tr("Selnya bisa diketik atau ditulisi pena"), closing { tableSheet = true }),
+            MenuItem("sticky", tr("Kertas tempel"), tr("Catatan kecil berwarna yang bisa digeser"), { panel = Panel.STICKY }),
             MenuItem("stickers", tr("Stiker"), onClick = { panel = Panel.STICKERS }),
             if (note == null) null else MenuItem("tape", tr("Selotip"), tr("Menutup jawaban; ketuk untuk membukanya")) { panel = Panel.TAPE },
         ),
@@ -2870,6 +2949,7 @@ fun EditorScreen(
                     },
                 )
             }
+            Panel.STICKY -> StickyPanel(settings.stickyColor, { panel = null; addSticky(it) }) { panel = null; startConnector() }
             Panel.STICKERS -> StickerPanel(
                 color, paperColor, myStickers, elements,
                 // Ukuran asli di kertas (mm); di karya non-catatan dianggap selebar kertas A4.
@@ -2930,7 +3010,9 @@ fun EditorScreen(
         val left = prefs.leftHanded
         val fullW = maxWidth
         val fullH = maxHeight
-        val topIds = ToolLayout.top(fullW.value.toInt(), shown.keys.toList())
+        // Halaman yang tidak bersambung butuh tombol pindah halaman; di HP tempatnya dari tombol Bagikan.
+        val apart = note != null && flow == PageFlow.SINGLE
+        val topIds = ToolLayout.top((if (apart && fullW < 450.dp) minOf(fullW, 380.dp) else fullW).value.toInt(), shown.keys.toList())
         val phoneBar = !expanded && !barsHidden
         val barH = if (focusMode) 0.dp else if (expanded) TOP_BAR else TOP_BAR_PHONE
         val phoneH = if (phoneBar) PHONE_BAR else 0.dp
@@ -2965,14 +3047,17 @@ fun EditorScreen(
         // Kanvas selalu anak pertama supaya tidak dibuat ulang saat tata letak berganti.
         PaintCanvas(Modifier.fillMaxSize().inside(pad), listener) { engine = it }
         LaserOverlay(laser, laserColor, Modifier.fillMaxSize().inside(pad))
-        if (note != null && !readOnly && flow != PageFlow.SINGLE) engine?.let {
+        if (note != null && (!readOnly || boardAfter != null) && flow != PageFlow.SINGLE) engine?.let {
             // Di papan tulis ada tombol + di tepi bawahnya.
-            StripTail(it, Modifier.fillMaxSize().inside(pad), if (note.paper.size.board) 20.dp else 0.dp) { addLastPage() }
+            StripTail(it, Modifier.fillMaxSize().inside(pad), if (note.paper.size.board) 20.dp else 0.dp, board = boardAfter != null) { if (boardAfter != null) goToPage(boardAfter) else addLastPage() }
         }
         if (note != null && note.paper.size.board && doc.ready && !reading && !readOnly && !focusMode && !zoomOn && typing == null) engine?.let { e ->
             BoardEdges(e, doc.width, doc.height, Edges(covered.start - pad.start, covered.top - pad.top, covered.end - pad.end, covered.bottom - pad.bottom), Modifier.fillMaxSize().inside(pad)) { extendBoard(it) }
             val map by produceState<Bitmap?>(null, artworkId, savedPages, pageRefresh) { value = withContext(Dispatchers.IO) { store.loadThumbnail(File(store.dir(artworkId), "thumb.png")) } }
             BoardMap(e, doc.width, doc.height, map, Modifier.align(if (left) Alignment.BottomStart else Alignment.BottomEnd).padding(start = covered.start + 16.dp, end = covered.end + 16.dp, bottom = covered.bottom + if (focusState != null) 60.dp else 16.dp))
+        }
+        if (openBoard && doc.ready && loadedPage == artworkId && !focusMode && !zoomOn && typing == null) engine?.let { e ->
+            BoardNavigator(e, artworkId, doc.width, doc.height, savedPages, settings, Modifier.align(if (left) Alignment.BottomStart else Alignment.BottomEnd).padding(start = covered.start + 16.dp, end = covered.end + 16.dp, bottom = covered.bottom + 16.dp))
         }
         // Mengetik langsung di halaman. Di HP papan ketik menutupi bar bawah, jadi gayanya pindah ke atas papan ketik.
         val keyboard by keyboardOpen()
@@ -3138,8 +3223,11 @@ fun EditorScreen(
                 onBack = { leaveAfterSave { onBack() } }, onTrouble = { if (saveState == SaveState.FAILED) saveRef(null) else saveNow { note?.onShare?.invoke() } }, onTitle = if (readOnly) null else ({ renaming = true }),
                 onSidebar = if (note == null) null else ({ pagesOpen = !pagesOpen }), sidebarOpen = pagesOpen,
                 pageNav = if (note == null) null else ({
-                    PageNav(seenPage.takeIf { it in note.notebook.pages.indices } ?: note.pageIndex, note.notebook.pages.size, canAdd = !readOnly, onPrev = { goToPage(note.pageIndex - 1) }, onNext = { goToPage(note.pageIndex + 1) },
-                        onAdd = { addLastPage() }, onOpenPages = { pagesOpen = !pagesOpen })
+                    val at = seenPage.takeIf { it in note.notebook.pages.indices } ?: note.pageIndex
+                    val id = note.notebook.pages[at]
+                    PageNav(at, note.notebook.pages.size, arrows = fullW >= 600.dp || apart && fullW >= 380.dp, down = flow == PageFlow.DOWN, onPrev = { goToPage(note.pageIndex - 1) }, onNext = { goToPage(note.pageIndex + 1) },
+                        onAdd = if (readOnly) null else ({ below -> addPage(id, below) }), onAddLast = { addLastPage() }, onPaper = { newPageAt = id }, board = openBoard,
+                        onOther = { note.notebook.paper.forPage(!openBoard).let { p -> addPage(id, paper = p, template = if (openBoard) note.notebook.template else null) } }, onOpenPages = { pagesOpen = !pagesOpen })
                 }),
                 people = if (sync == null || note == null) null else ({ People(sync, note.notebook.pages, note.pageId, { goToPage(it) }, { saveNow { note.onShare?.invoke() } }) }),
             ) {
@@ -3225,7 +3313,7 @@ fun EditorScreen(
                     e.clearLayer(ink)
                     e.deselect()
                     val lines = text.lines().size.coerceAtLeast(1)
-                    val px = ((b[3] - b[1]) / lines * 0.62f).coerceIn(14f, 300f)
+                    val px = ((b[3] - b[1]) / lines * 0.62f).coerceIn(14f * finePx(pxPerMm ?: 0f), 300f)
                     val spec = TextSpec(RichText.plain(text), px, color, wrap = px, room = maxOf(px * 4, doc.width * 0.96f - b[0]))
                     addThings(listOf(TextArt.fit(spec)), tr("Teks"), floatArrayOf(b[0], b[1]))
                 }
@@ -3344,7 +3432,12 @@ fun EditorScreen(
     }
     exporting?.let { ExportSheet(store, settings, it) { exporting = null } }
     note?.let { s ->
-        paperFor?.let { id -> ChangePaperScreen(store, s.notebook, id, { paperFor = null }) { to, all, adapt -> paperFor = null; changePaper(to, if (all) s.notebook.pages else listOf(id), all, adapt) } }
+        if (openBoard) paperFor?.let { id -> BoardPaperSheet(store, s.notebook, id, { paperFor = null }) { to, adapt -> paperFor = null; changePaper(to, listOf(id), false, adapt) } }
+        else paperFor?.let { id -> ChangePaperScreen(store, s.notebook, id, { paperFor = null }) { to, all, adapt ->
+            paperFor = null
+            // Papan tulis di buku ini punya latarnya sendiri.
+            changePaper(to, if (all) s.notebook.pages - boards?.second.orEmpty() else listOf(id), all && !s.notebook.paper.size.open, adapt)
+        } }
         paperWork?.let { (done, total) -> WorkSheet(tr("Mengganti kertas"), tr("Halaman %1\$s dari %2\$s", done + 1, total), done.toFloat() / total) { paperJob?.cancel() } }
     }
     timelapseFrames?.let { frames ->
@@ -3361,6 +3454,15 @@ fun EditorScreen(
         )
     }
     timelapseProgress?.let { p -> WorkSheet(tr("Membuat video"), artworkName, p) { timelapseJob?.cancel(); timelapseProgress = null } }
+    newPageAt?.let { id ->
+        val book = note?.notebook
+        val at = book?.pages?.indexOf(id) ?: -1
+        if (book == null || at < 0) newPageAt = null
+        else AddPageSheet(book, at, store, { newPageAt = null }) { paper, template, after ->
+            newPageAt = null
+            addPage(book.pages.getOrNull(after.coerceAtLeast(0)), below = after >= 0, paper, template?.id)
+        }
+    }
     if (renaming) NameSheet(if (note != null) tr("Ganti nama buku") else tr("Ganti nama sketsa"), note?.notebook?.name ?: artworkName, tr("Simpan"), { renaming = false }) { renaming = false; renameTo(it) }
     replacing?.let { old ->
         ColorSheet(tr("Ganti warna cepat"), old, { replacing = null }) { c ->

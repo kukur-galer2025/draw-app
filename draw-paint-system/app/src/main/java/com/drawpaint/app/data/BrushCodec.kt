@@ -21,6 +21,7 @@ object BrushCodec {
         if (b.opacity != 1f) put("opacity", b.opacity.toDouble())
         if (b.tilt != 0f) put("tilt", b.tilt.toDouble())
         if (b.fine) put("fine", true)
+        if (b.px != 1f) put("px", b.px.toDouble())
     }
 
     fun fromJson(o: JSONObject): BrushSettings = BrushSettings(
@@ -54,6 +55,7 @@ object BrushCodec {
         opacity = f(o, "opacity", 1f),
         tilt = f(o, "tilt", 0f),
         fine = o.optBoolean("fine", false),
+        px = f(o, "px", 1f).takeIf { it > 0f && it <= 1f } ?: 1f,
     )
 
     private fun f(o: JSONObject, k: String, d: Float) = o.optDouble(k, d.toDouble()).toFloat()

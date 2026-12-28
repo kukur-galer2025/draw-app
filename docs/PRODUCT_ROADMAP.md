@@ -32,7 +32,7 @@ Arti status: **Verified** = dibuat, lolos tes, dan dicoba di emulator. **Impleme
 |---|---|---|
 | Bentuk pintar, laso, objek, garis perataan | Verified | |
 | Layer, grup, kuas sendiri, filter, PSD dan ORA | Verified | |
-| Papan tulis yang bisa dilebarkan | Verified | Berbatas, bukan kanvas tak terhingga |
+| Papan tulis luas dengan peta kecil, kertas tempel, dan panah penghubung | Verified | 2,5 × 2,5 meter, bukan kanvas tak terhingga. Tinta di papan belum dicoba dengan pena asli |
 | Tab dan layar belah | Verified | |
 | Rekaman yang tersambung ke tulisan | Verified | |
 | Pengenal tulisan tangan | Implemented | Berjalan di emulator; ketepatan untuk tulisan asli belum dinilai |

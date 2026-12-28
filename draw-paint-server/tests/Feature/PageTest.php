@@ -179,6 +179,23 @@ class PageTest extends TestCase
         $this->putJson($url, ['asset_id' => $second, 'width' => 1, 'height' => 1, 'updated_at' => 9000])->assertForbidden();
     }
 
+    public function test_a_whiteboard_preview_says_which_part_of_the_board_it_shows(): void
+    {
+        $owner = $this->user();
+        $nb = $this->notebookOf($owner);
+        $page = $this->firstPageId($nb);
+        $url = "/api/v1/notebooks/{$nb->id}/pages/{$page}/preview";
+        $this->as($owner);
+        $image = $this->thumbnail($nb, 0xFF0000);
+        $part = ['asset_id' => $image, 'width' => 400, 'height' => 280, 'left' => 1400, 'top' => 1460];
+
+        $this->putJson($url, [...$part, 'left' => -1, 'updated_at' => 1])->assertUnprocessable();
+        $this->putJson($url, [...$part, 'updated_at' => 1])
+            ->assertOk()->assertJsonPath('preview.left', 1400)->assertJsonPath('preview.top', 1460);
+        $this->putJson($url, ['asset_id' => $image, 'width' => 1654, 'height' => 2339, 'updated_at' => 2])
+            ->assertOk()->assertJsonMissingPath('preview.left');
+    }
+
     public function test_a_turned_page_takes_its_comments_and_recording_marks_along(): void
     {
         $owner = $this->user();

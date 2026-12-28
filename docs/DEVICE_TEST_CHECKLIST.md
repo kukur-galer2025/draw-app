@@ -48,6 +48,10 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 34 | Buka draw.amania.id/app di browser, masuk dengan Google yang sama | Bukunya sama dengan yang di aplikasi | |
 | 35 | Sisipkan tabel, ketik di beberapa sel, lalu tulis di sel lain dengan pena | Ketikan pas di selnya, tinta tepat di ujung pena | |
 | 36 | Putar satu halaman yang sudah ditulisi, lalu tulis lagi di atasnya | Isinya ikut berputar, tinta tepat di ujung pena | |
+| 37 | Buat Papan tulis, tulis kecil dan besar, lalu geser jauh dan perbesar | Tinta tepat di ujung pena, tulisan tetap tajam, tidak tersendat | |
+| 38 | Taruh dua kertas tempel, hubungkan dengan panah, geser salah satunya | Panahnya ikut | |
+| 39 | Ketuk Pena yang sedang aktif, lalu geser dengan jari dan dengan pena | Halaman bergeser tanpa coretan. Ketuk Pena lagi untuk menulis | |
+| 40 | Gulir cepat melewati beberapa halaman PDF | Tidak ada kedipan | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

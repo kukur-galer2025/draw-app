@@ -60,6 +60,10 @@ object ToolIcons {
         "totext" to "M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4M8.500 9h7M12 9v7",
         // halaman & tampilan
         "pages" to "M7 3.500h9l4 4v12H7zM16 3.500v4h4M4 7v14h12",
+        "map" to "M9 5L4 7v12l5-2 6 2 5-2V5l-5 2zM9 5v12M15 7v12",
+        "whiteboard" to "M4 5h16v11H4zM9 20l3-4 3 4M8 9.500c1.500-1.500 2.500 1.500 4 0s2.500 1 4 0",
+        "sticky" to "M5 5h14v9l-5 5H5zM19 14h-5v5M8.500 9h7M8.500 12h4",
+        "connector" to "M4 4h6v5H4zM14 15h6v5h-6zM7 9v8.500h7M11.500 15l2.500 2.500-2.500 2.500",
         "zoombox" to circle(10.5f, 10.5f, 6f) + "M15 15l5 5M8 10.500h5M10.500 8v5",
         "split" to "M4 5h16v14H4zM12 5v14",
         "layers" to "M12 4l9 5-9 5-9-5zM3 13l9 5 9-5",

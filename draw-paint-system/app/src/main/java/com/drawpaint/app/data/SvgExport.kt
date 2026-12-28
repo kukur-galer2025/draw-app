@@ -99,7 +99,8 @@ internal object Svg {
 object SvgExport {
     fun write(store: ArtworkStore, id: String, dpi: Int, title: String, o: PdfExport.Options, out: OutputStream) {
         val m = store.meta(id)
-        val box = o.frame(m).let { floatArrayOf(it.left.toFloat(), it.top.toFloat(), it.width().toFloat(), it.height().toFloat()) }
+        val f = o.frame(store, id, m)
+        val box = f.let { floatArrayOf(it.left.toFloat(), it.top.toFloat(), it.width().toFloat(), it.height().toFloat()) }
         val w = out.bufferedWriter()
         w.write(Svg.head(box, dpi, title))
         if (o.paper) w.write("<rect x=\"${Svg.n(box[0])}\" y=\"${Svg.n(box[1])}\" width=\"${Svg.n(box[2])}\" height=\"${Svg.n(box[3])}\" ${Svg.paint("fill", m.background or (0xFF shl 24))}/>\n")
@@ -107,20 +108,27 @@ object SvgExport {
         for ((l, opacity) in PdfExport.shown(m, o, original = false)) {
             val blend = Svg.blend(if (!o.paper && l.blend == BlendMode.SCREEN) BlendMode.NORMAL else l.blend)
             w.write("<g id=\"${Svg.escaped(l.name)}\"" + (if (opacity < 0.998f) " opacity=\"${Svg.n(opacity, 3)}\"" else "") + (blend?.let { " style=\"mix-blend-mode:$it\"" } ?: "") + ">\n")
-            layer(c, w, store, id, m, l, o)
+            layer(c, w, store, id, m, l, o, f)
             w.write("</g>\n")
         }
         w.write("</svg>\n")
         w.flush()
     }
 
-    private fun layer(c: SvgCanvas, w: Appendable, store: ArtworkStore, id: String, m: DocMeta, l: LayerMeta, o: PdfExport.Options) {
+    private fun layer(c: SvgCanvas, w: Appendable, store: ArtworkStore, id: String, m: DocMeta, l: LayerMeta, o: PdfExport.Options, f: Rect) {
+        val board = OpenBoard.has(m)
         if (l.name == NotebookStore.PAPER_LAYER && o.book != null) {
-            val drawn = PagePaper.of(store, id, o.book.paper)?.use { it.paint(c) } == true
+            val drawn = PagePaper.of(store, id, o.book.paper)?.use { if (board) it.paint(c, 1f / OpenBoard.FINE, f) else it.paint(c) } == true
             if (drawn) return
         }
         val strokes = if (l.hasMask && l.maskEnabled || !l.type.listed) null else store.vectors(id, l.id)
-        if (strokes != null && l.type == LayerType.OBJECT) return strokes.forEach { ObjectArt.paint(c, it, 1.5f) }
+        if (strokes != null && l.type == LayerType.OBJECT) return strokes.forEach { ObjectArt.paint(c, it, if (board) 1.5f * OpenBoard.FINE else 1.5f) }
+        if (board && strokes != null && strokes.all { !it.erase && it.obj == null }) {
+            w.append("<g transform=\"scale(${Svg.n(1f / OpenBoard.FINE, 4)})\">\n")
+            for (s in strokes) Svg.ink(OpenBoard.fine(s))?.let { w.append(it).append('\n') }
+            w.append("</g>\n")
+            return
+        }
         if (strokes != null && strokes.all { !it.erase && it.obj == null && InkOutline.solid(it.brush) }) {
             for (s in strokes) Svg.ink(s)?.let { w.append(it).append('\n') }
             return

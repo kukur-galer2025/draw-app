@@ -332,7 +332,7 @@ internal fun ExportSheet(store: ArtworkStore, settings: AppSettings, item: Expor
                     else if (book == null) BitmapFactory.decodeFile(File(store.dir(first), "thumb.png").path)
                     else {
                         val look = PdfExport.Options(book, plain || paper, plain || writing, area = area)
-                        val f = look.frame(store.meta(first))
+                        val f = look.frame(store, first, store.meta(first))
                         PdfExport.image(store, first, 640f / maxOf(f.width(), f.height()), look)
                     }
                 }.getOrNull()

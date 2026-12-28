@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.drawpaint.app.engine.DocMeta
@@ -34,8 +35,11 @@ sealed interface PagePaper : Closeable {
     /** Isi [out] dengan bagian halaman mulai dari ([l], [t]), [scale] piksel per piksel halaman. */
     fun draw(out: Bitmap, l: Float, t: Float, scale: Float)
 
-    /** Gambar seluruh kertasnya sebagai garis dan huruf di [c]; false = hanya ada sebagai gambar. */
-    fun paint(c: Canvas): Boolean = false
+    /**
+     * Gambar kertasnya sebagai garis dan huruf di [c]; false = hanya ada sebagai gambar. [px] = satu piksel hasilnya dalam piksel
+     * halaman, [area] = hanya bagian ini yang perlu.
+     */
+    fun paint(c: Canvas, px: Float = 1f, area: Rect? = null): Boolean = false
 
     override fun close() = Unit
 
@@ -73,6 +77,7 @@ sealed interface PagePaper : Closeable {
         fun of(store: ArtworkStore, id: String, paper: PaperSpec): PagePaper? {
             val meta = store.meta(id)
             val layer = layer(meta) ?: return null
+            val paper = paper.forPage(OpenBoard.has(meta))
             PdfSource.of(store.dir(id))?.let { s ->
                 val file = PdfSource.file(store, s.key)?.takeIf { it.exists() } ?: return null
                 return if (s.fits(meta) && PdfSource.print(store, id, layer.id) == s.paper) PdfPaper(file, s) else null
@@ -85,6 +90,7 @@ sealed interface PagePaper : Closeable {
             val meta = store.meta(id)
             if (PdfSource.of(store.dir(id)) != null) return Sheet.Pdf
             val color = PaperColor.custom(meta.background)
+            val book = book.forPage(OpenBoard.has(meta))
             val layer = layer(meta) ?: return Sheet.Drawn(Used(book.copy(pattern = PaperPattern.BLANK, gap = 0f, texture = PaperTexture.SMOOTH, color = color)), true)
             val made = made(store, id, meta, layer, book, templates = true) ?: return Sheet.Picture
             return Sheet.Drawn(made.used.copy(paper = made.used.paper.copy(color = color)), made.w == meta.width && made.h == meta.height)
@@ -217,14 +223,14 @@ private class DrawnPaper(private val used: PagePaper.Used, private val w: Int, p
         c.clipRect(0f, 0f, w.toFloat(), h.toFloat())
         turn.on(c)
         PaperTextures.draw(c, spec)
-        PaperTemplates.draw(c, spec, turn.w.toFloat(), turn.h.toFloat(), used.month)
+        PaperTemplates.draw(c, spec, turn.w.toFloat(), turn.h.toFloat(), used.month, px = if (spec.size.open) 1f / scale else 1f)
     }
 
-    override fun paint(c: Canvas): Boolean {
+    override fun paint(c: Canvas, px: Float, area: Rect?): Boolean {
         if (spec.texture != PaperTexture.SMOOTH) return false
         c.save()
         turn.on(c)
-        PaperTemplates.draw(c, spec, turn.w.toFloat(), turn.h.toFloat(), used.month)
+        PaperTemplates.draw(c, spec, turn.w.toFloat(), turn.h.toFloat(), used.month, px = px, area = area.takeIf { used.turn == 0 })
         c.restore()
         return true
     }

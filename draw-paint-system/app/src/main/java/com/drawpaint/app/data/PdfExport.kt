@@ -12,6 +12,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.drawpaint.app.engine.BlendMode
 import com.drawpaint.app.engine.DocMeta
+import com.drawpaint.app.engine.InkId
 import com.drawpaint.app.engine.InkOutline
 import com.drawpaint.app.engine.LayerMeta
 import com.drawpaint.app.engine.LayerType
@@ -81,9 +82,15 @@ object PdfExport {
      * [book] melengkapi daftar isi dan tautan antarhalaman. [paper] false = tanpa gambar kertas (garis, kotak-kotak, warna).
      * [area] = hanya bagian ini (kiri, atas, kanan, bawah; piksel halaman) yang keluar.
      */
-    class Options(val book: Notebook? = null, val paper: Boolean = true, val writing: Boolean = true, val size: PrintSize = PrintSize.ORIGINAL, val area: FloatArray? = null) {
-        internal fun frame(m: DocMeta): Rect = frame(area, m.width, m.height).let { Rect(it[0], it[1], it[2], it[3]) }
+    class Options(val book: Notebook? = null, val paper: Boolean = true, val writing: Boolean = true, val size: PrintSize = PrintSize.ORIGINAL, val area: FloatArray? = null,
+        /** Goresan dan benda papan tulis yang tidak ikut. */
+        internal val hidden: Set<InkId> = emptySet()) {
+        /** Bagian halaman yang keluar: [area], yang terisi di papan tulis, atau seluruhnya. */
+        internal fun frame(store: ArtworkStore, id: String, m: DocMeta): Rect =
+            (if (area == null) OpenBoard.frame(store, id, m) else null) ?: frame(area, m.width, m.height).let { Rect(it[0], it[1], it[2], it[3]) }
     }
+
+    private fun Rect.whole(m: DocMeta) = left == 0 && top == 0 && right == m.width && bottom == m.height
 
     /** Bagian [area] yang ada di halaman [w] x [h], dibulatkan keluar; seluruh halaman bila null atau di luar halaman. */
     internal fun frame(area: FloatArray?, w: Int, h: Int): IntArray {
@@ -115,7 +122,7 @@ object PdfExport {
      */
     fun write(context: Context, store: ArtworkStore, pages: List<String>, dpi: Int, out: OutputStream, options: Options = Options(), progress: (Float) -> Unit = {}) {
         val sources = HashMap<Int, PdfSource>()
-        val places = ArrayList<Pair<Place, DocMeta>>()
+        val places = ArrayList<Triple<Place, DocMeta, Rect>>()
         val tmp = File(context.cacheDir, "pdf_${java.util.UUID.randomUUID()}.pdf")
         try {
             val doc = PdfDocument()
@@ -123,16 +130,16 @@ object PdfExport {
                 pages.forEachIndexed { i, id ->
                     progress(0.9f * i / pages.size)
                     val m = store.meta(id)
-                    val f = options.frame(m)
+                    val f = options.frame(store, id, m)
                     val at = place(f.width(), f.height(), dpi, options.size).let { p -> Place(p.w, p.h, p.kx, p.ky, p.dx - f.left * p.kx, p.dy - f.top * p.ky) }
-                    places.add(at to m)
+                    places.add(Triple(at, m, f))
                     val page = doc.startPage(PdfDocument.PageInfo.Builder(at.w, at.h, i + 1).create())
                     page.canvas.translate(at.dx, at.dy)
                     page.canvas.scale(at.kx, at.ky)
-                    if (options.size != PrintSize.ORIGINAL || options.area != null) page.canvas.clipRect(f)
+                    if (options.size != PrintSize.ORIGINAL || !f.whole(m)) page.canvas.clipRect(f)
                     val source = if (options.paper) untouched(store, id, m) else null
                     if (source != null) sources[i] = source
-                    draw(page.canvas, store, id, m, options, original = source != null)
+                    draw(page.canvas, store, id, m, options, f, 1f / OpenBoard.FINE, original = source != null)
                     doc.finishPage(page)
                 }
                 tmp.outputStream().buffered().use { doc.writeTo(it) }
@@ -170,21 +177,28 @@ object PdfExport {
     /** Halaman [id] sebagai gambar, [scale] kali ukuran aslinya. Tanpa kertas, latarnya tembus pandang. */
     fun image(store: ArtworkStore, id: String, scale: Float, options: Options): Bitmap {
         val m = store.meta(id)
-        val f = options.frame(m)
-        val whole = min(1f, sqrt(MAX_IMAGE / (f.width().toFloat() * f.height())))
+        val f = options.frame(store, id, m)
+        val most = sqrt(MAX_IMAGE / (f.width().toFloat() * f.height()))
+        val whole = min(most, if (OpenBoard.has(m)) (scale * 2f).coerceIn(1f, OpenBoard.FINE) else 1f)
         if (scale < whole) {
             // Digambar seukuran aslinya dulu, lalu dikecilkan bertahap: kalau langsung kecil, garis tipisnya hilang sebagian.
-            val full = image(store, id, whole, options)
+            val full = render(store, id, m, f, whole, options)
             return full.shrunkBy(scale / whole).also { if (it !== full) full.recycle() }
         }
-        val k = min(scale, sqrt(MAX_IMAGE / (f.width().toFloat() * f.height())))
+        return render(store, id, m, f, min(scale, most), options)
+    }
+
+    /** Perbesaran yang membuat gambar halaman [m] setajam halaman biasa. */
+    internal fun natural(m: DocMeta) = if (OpenBoard.has(m)) OpenBoard.FINE else 1f
+
+    private fun render(store: ArtworkStore, id: String, m: DocMeta, f: Rect, k: Float, options: Options): Bitmap {
         val out = Bitmap.createBitmap((f.width() * k).roundToInt().coerceAtLeast(1), (f.height() * k).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         // Kertas dari PDF digambar ulang dari dokumen aslinya, jadi hurufnya ikut tajam saat diperbesar.
         val original = k > 1.01f && options.paper && untouched(store, id, m)?.let { s -> runCatching { sheet(store, s, out, f) }.isSuccess } == true
         c.scale(out.width / f.width().toFloat(), out.height / f.height().toFloat())
         c.translate(-f.left.toFloat(), -f.top.toFloat())
-        draw(c, store, id, m, options, original, search = false)
+        draw(c, store, id, m, options, f, 1f / k, original, search = false)
         return out
     }
 
@@ -221,25 +235,40 @@ object PdfExport {
         }
     }
 
-    private fun draw(c: Canvas, store: ArtworkStore, id: String, m: DocMeta, o: Options, original: Boolean, search: Boolean = true) {
+    /** [f] = bagian yang keluar, [px] = satu piksel hasilnya dalam piksel halaman. */
+    private fun draw(c: Canvas, store: ArtworkStore, id: String, m: DocMeta, o: Options, f: Rect, px: Float, original: Boolean, search: Boolean = true) {
+        val board = OpenBoard.has(m)
         if (!original && o.paper) c.drawColor(m.background)
-        for ((l, opacity) in shown(m, o, original)) layer(c, store, id, m, l, opacity, screenless = !o.paper)
+        for ((l, opacity) in shown(m, o, original)) {
+            if (board && l.name == NotebookStore.PAPER_LAYER && PagePaper.of(store, id, o.book?.paper ?: PaperSpec(PaperSize.OPEN, dpi = PaperSize.OPEN_DPI))?.use { it.paint(c, px, f) } == true) continue
+            layer(c, store, id, m, l, opacity, screenless = !o.paper, board, o.hidden)
+        }
         if (!search) return
         // Teks tak terlihat supaya hasilnya bisa dicari: tulisan tangan yang sudah dikenali, dan teks PDF yang tampil sebagai gambar.
         val hidden = (if (original || !o.paper) emptyList() else PdfText.load(store.dir(id))) + if (o.writing) HandwritingIndex.fresh(store, id)?.lines.orEmpty() else emptyList()
         runCatching { PdfText.drawInvisible(c, hidden) }.onFailure { /* halamannya tetap tertulis */ }
     }
 
-    private fun layer(c: Canvas, store: ArtworkStore, id: String, m: DocMeta, l: LayerMeta, opacity: Float, screenless: Boolean) {
+    private fun layer(c: Canvas, store: ArtworkStore, id: String, m: DocMeta, l: LayerMeta, opacity: Float, screenless: Boolean, board: Boolean, hidden: Set<InkId>) {
         val alpha = (opacity * 255).roundToInt().coerceIn(0, 255)
         // Stabilo di kertas gelap memakai SCREEN; tanpa kertasnya warna itu jadi pucat.
         val blend = if (screenless && l.blend == BlendMode.SCREEN) BlendMode.NORMAL else l.blend
         val plain = alpha == 255 && blend == BlendMode.NORMAL
-        val strokes = if (l.hasMask && l.maskEnabled || !l.type.listed) null else store.vectors(id, l.id)
+        val strokes = if (l.hasMask && l.maskEnabled || !l.type.listed) null else store.vectors(id, l.id).let { all -> if (hidden.isEmpty()) all else all.filter { it.inkId !in hidden } }
         if (strokes != null && strokes.isEmpty()) return
+        if (board && strokes != null && l.type != LayerType.OBJECT && strokes.all { it.obj == null }) {
+            val apart = !plain || strokes.any { it.erase }
+            if (apart) c.saveLayer(null, Paint().apply { this.alpha = alpha; blendMode = Flatten.run { blend.android() } })
+            c.save()
+            c.scale(1f / OpenBoard.FINE, 1f / OpenBoard.FINE)
+            PdfInk.draw(c, strokes.map { OpenBoard.fine(it) })
+            c.restore()
+            if (apart) c.restore()
+            return
+        }
         if (strokes != null && (l.type == LayerType.OBJECT || strokes.all { !it.erase && it.obj == null && InkOutline.solid(it.brush) })) {
             if (!plain) c.saveLayer(0f, 0f, m.width.toFloat(), m.height.toFloat(), Paint().apply { this.alpha = alpha; blendMode = Flatten.run { blend.android() } })
-            if (l.type == LayerType.OBJECT) strokes.forEach { ObjectArt.paint(c, it, PICTURE_SCALE) } else PdfInk.draw(c, strokes)
+            if (l.type == LayerType.OBJECT) strokes.forEach { ObjectArt.paint(c, it, if (board) PICTURE_SCALE * OpenBoard.FINE else PICTURE_SCALE) } else PdfInk.draw(c, strokes)
             if (!plain) c.restore()
             return
         }
@@ -278,7 +307,7 @@ object PdfExport {
     /** Letakkan halaman PDF asli di bawah tulisan, lalu tambahkan daftar isi dan tautan. */
     private fun finish(
         context: Context, store: ArtworkStore, drawn: File, sources: Map<Int, PdfSource>, outline: List<OutlineEntry>, links: List<PageLink>,
-        index: Map<String, Int>, places: List<Pair<Place, DocMeta>>, options: Options, out: OutputStream,
+        index: Map<String, Int>, places: List<Triple<Place, DocMeta, Rect>>, options: Options, out: OutputStream,
     ) {
         val open = HashMap<String, PdfFile>()
         try {
@@ -288,7 +317,7 @@ object PdfExport {
                 for ((i, s) in sources) {
                     val src = open.getOrPut(s.key) { PdfFile.open(context, PdfSource.file(store, s.key)!!) }.doc
                     val page = doc.getPage(i)
-                    val (at, m) = places[i]
+                    val (at, m, f) = places[i]
                     // Bidang isi di lembarnya, dalam pt dari kiri bawah.
                     val box = PDRectangle(at.dx, page.mediaBox.height - at.dy - m.height * at.ky, m.width * at.kx, m.height * at.ky)
                     val from = src.getPage(s.index); val crop = from.cropBox
@@ -300,8 +329,7 @@ object PdfExport {
                     val form = util.importPageAsForm(src, s.index).apply { cosObject.setItem(COSName.MATRIX, PdfMatrix(up[0], up[1], up[2], up[3], up[4], up[5]).toCOSArray()) }
                     PDPageContentStream(doc, page, PDPageContentStream.AppendMode.PREPEND, true, true).use { cs ->
                         cs.saveGraphicsState()
-                        if (options.area != null) {
-                            val f = options.frame(m)
+                        if (!f.whole(m)) {
                             cs.addRect(at.dx + f.left * at.kx, page.mediaBox.height - at.dy - f.bottom * at.ky, f.width() * at.kx, f.height() * at.ky)
                             cs.clip()
                         }

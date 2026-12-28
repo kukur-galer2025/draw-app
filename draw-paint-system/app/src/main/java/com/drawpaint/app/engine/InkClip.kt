@@ -38,7 +38,7 @@ class InkClip(
         val moved = strokes.mapValues { (_, list) ->
             list.map { v ->
                 v.mapPoints { p -> p[0] = x + (p[0] - bounds[0]) * s; p[1] = y + (p[1] - bounds[1]) * s }
-                    .let { if (it.obj != null) it else it.copy(brush = it.brush.copy(size = (it.brush.size * s).coerceIn(0.5f, 2000f))) }
+                    .let { if (it.obj != null) it else it.copy(brush = it.brush.movedTo(targetPxPerMm, s)) }
             }
         }
         return Placed(moved, floatArrayOf(x, y, x + width * s, y + height * s))

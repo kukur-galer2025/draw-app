@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.Flatten
+import com.drawpaint.app.data.OpenBoard
 import com.drawpaint.app.engine.PageFlow
 import com.drawpaint.app.engine.PaintEngine
 import com.drawpaint.app.engine.shrunkBy
@@ -69,9 +70,18 @@ internal fun PageFlowPanel(flow: PageFlow, onPick: (PageFlow) -> Unit) {
     }
 }
 
+/** Halaman biasa yang bersambung di sekitar halaman [at]. [boards] = halaman mana yang papan tulis; papan berdiri sendiri. */
+internal fun pageRun(boards: List<Boolean>, at: Int): IntRange {
+    if (at !in boards.indices || boards[at]) return at..at
+    var a = at; var b = at
+    while (a > 0 && !boards[a - 1]) a--
+    while (b < boards.lastIndex && !boards[b + 1]) b++
+    return a..b
+}
+
 /** Tombol di bawah halaman terakhir, ikut bergerak bersama halamannya. [drop] = turun lagi sejauh ini. */
 @Composable
-internal fun StripTail(engine: PaintEngine, modifier: Modifier, drop: Dp = 0.dp, onAdd: () -> Unit) {
+internal fun StripTail(engine: PaintEngine, modifier: Modifier, drop: Dp = 0.dp, board: Boolean = false, onAdd: () -> Unit) {
     var at by remember(engine) { mutableStateOf<Offset?>(null) }
     // Halaman ditarik cukup jauh: dilepas sekarang berarti menambah halaman.
     var ready by remember(engine) { mutableStateOf(false) }
@@ -87,10 +97,10 @@ internal fun StripTail(engine: PaintEngine, modifier: Modifier, drop: Dp = 0.dp,
     }
     if (at == null) return
     Box(modifier) {
-        AppButton(if (ready) tr("Lepas untuk menambah") else tr("Tambah halaman"), onAdd, Modifier.layout { m, c ->
+        AppButton(if (board) (if (ready) tr("Lepas untuk membuka papan") else tr("Buka papan tulis")) else if (ready) tr("Lepas untuk menambah") else tr("Tambah halaman"), onAdd, Modifier.layout { m, c ->
             val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
             layout(p.width, p.height) { at?.let { p.place((it.x - p.width / 2f).roundToInt(), (it.y - p.height / 2f + drop.toPx()).roundToInt()) } }
-        }, if (ready) ButtonKind.FILL else ButtonKind.SOFT, "add", height = 40.dp)
+        }, if (ready) ButtonKind.FILL else ButtonKind.SOFT, if (board) "whiteboard" else "add", height = 40.dp)
     }
 }
 
@@ -113,7 +123,7 @@ internal class PagePictures(private val store: ArtworkStore) {
     }
 
     private fun draw(id: String, width: Int): Bitmap? {
-        if (width == 0) store.reading(id) { BitmapFactory.decodeFile(File(store.dir(id), "thumb.png").path) }?.let { return it }
+        if (width == 0 && !OpenBoard.has(store.meta(id))) store.reading(id) { BitmapFactory.decodeFile(File(store.dir(id), "thumb.png").path) }?.let { return it }
         val whole = Flatten.page(store, id)
         val w = if (width == 0) minOf(QUICK, whole.width) else minOf(width, whole.width)
         return whole.shrunkBy(w.toFloat() / whole.width).also { if (it !== whole) whole.recycle() }

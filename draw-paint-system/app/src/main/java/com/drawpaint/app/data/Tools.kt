@@ -14,7 +14,7 @@ enum class Dock {
 object Tools {
     /** Semua yang bisa ditaruh di bar alat saat menulis di buku. */
     val NOTE = listOf(
-        "pen", "pencil", "brushpen", "highlighter", "eraser", "select", "shape", "text", "insert", "image", "stickers", "paste", "tape", "cards",
+        "pen", "pencil", "brushpen", "highlighter", "eraser", "select", "shape", "sticky", "text", "insert", "image", "stickers", "paste", "tape", "cards",
         "laser", "hand", "color", "eyedropper", "transform", "zoombox", "split", "record", "totext", "tidy", "focus", "layers", "guides", "reference",
     )
     val NOTE_DEFAULT = listOf("pen", "pencil", "highlighter", "eraser", "select", "shape", "text", "insert", "laser", "hand")

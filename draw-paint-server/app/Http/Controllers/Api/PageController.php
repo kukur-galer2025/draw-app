@@ -89,6 +89,7 @@ class PageController extends Controller
     /**
      * Replace the page's rendered image for the web viewer. The previous image is deleted
      * when nothing else uses it. An older render (by `updated_at`, ms) never replaces a newer one.
+     * A whiteboard sends only its written part: `left` and `top` say where that part starts, in page pixels.
      * Optional `text` (lines `{t, b: [l, t, r, b]}` in page pixels) makes the page searchable
      * in the viewer; it is stored with the render it came with.
      */
@@ -99,6 +100,8 @@ class PageController extends Controller
             'asset_id' => ['required', 'string', 'size:26'],
             'width' => ['required', 'integer', 'min:1', 'max:20000'],
             'height' => ['required', 'integer', 'min:1', 'max:20000'],
+            'left' => ['sometimes', 'integer', 'min:0', 'max:20000'],
+            'top' => ['sometimes', 'integer', 'min:0', 'max:20000'],
             'updated_at' => ['required', 'integer', 'min:0'],
             'text' => ['sometimes', 'array', 'max:'.config('collab.limits.page_text_lines')],
             'text.*.t' => ['required', 'string', 'max:1000'],
