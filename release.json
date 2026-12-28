@@ -1,11 +1,12 @@
 {
-  "version_code": 12,
-  "version_name": "0.13.0",
-  "size": 21968256,
-  "sha256": "8ea649bf7ac0ec0671f2137916aad9907e39cc6251249b12f95dc973486aead1",
+  "version_code": 13,
+  "version_name": "0.14.0",
+  "size": 22033792,
+  "sha256": "141fa0729f3c12c985c846466de2ce5bc70fc050a30504432213d89423f99960",
   "notes": [
-    "Masuk dengan Google, di aplikasi dan di web. Email dan kata sandi tetap bisa",
-    "Akun lama dengan email yang sama tetap satu akun, bukunya tidak terpisah",
-    "Akun dari Google tidak butuh kata sandi, dan bisa dibuatkan lewat link ke email"
+    "Tabel di halaman, diisi ketikan atau tulisan pena",
+    "Putar halaman, juga di buku bersama. Minta teman ikut memperbarui",
+    "Panel halaman menampilkan halaman lain yang menautkannya",
+    "Ekspor SVG, dan ekspor hanya area yang dipilih"
   ]
 }
