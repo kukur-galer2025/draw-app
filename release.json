@@ -1,12 +1,12 @@
 {
-  "version_code": 15,
-  "version_name": "0.16.0",
-  "size": 22164860,
-  "sha256": "520fd8bea49bed07c0f7dfdd30cd1bbf93b59662896a5232d502432287730a1d",
+  "version_code": 16,
+  "version_name": "0.17.0",
+  "size": 22279548,
+  "sha256": "cf9f79f3794da40aeef9a25a1cb6770141478da2a4bc2efbef9098bc25b896f1",
   "notes": [
-    "Papan tulis: ketuk + di sisi kotak untuk menambah kotak yang sudah tersambung",
-    "Delapan template papan dan garis penghubung siku",
-    "Diagram dari AI: tulis permintaanmu, hasilnya bisa diubah",
-    "Salin buku jadi papan tulis. Minta teman ikut memperbarui"
+    "Papan yang penuh coretan kini lancar digeser dan diperbesar",
+    "Folder bisa diisi papan tulis",
+    "Papan jauh lebih luas, bingkai, rapikan diagram, dan stiker GIF",
+    "Hapus permanen juga menghapus salinan di server. Minta teman ikut memperbarui"
   ]
 }
