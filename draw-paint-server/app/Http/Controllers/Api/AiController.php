@@ -11,14 +11,17 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 
 /**
- * Summaries and flashcards from pages the app sends along (multipart: pages[i][image], pages[i][text], language).
- * Works for notebooks that are not in the cloud too, and keeps nothing.
+ * Summaries, flashcards and diagrams from pages the app sends along (multipart: pages[i][image], pages[i][text],
+ * language); a diagram can also come from a typed prompt. Works for notebooks that are not in the cloud too, and keeps
+ * nothing.
  */
 class AiController extends Controller
 {
     private const MAX_IMAGE_KB = 2048;
 
     private const MAX_TEXT = 20000;
+
+    private const MAX_PROMPT = 2000;
 
     public function __construct(private readonly NoteAi $ai) {}
 
@@ -32,13 +35,29 @@ class AiController extends Controller
         return $this->answer($request, fn (array $pages, string $language) => $this->ai->cards($pages, $language));
     }
 
-    /** @param  \Closure(list<array{text: string, image: ?string, mime: ?string}>, string): array<string, mixed>  $ask */
-    private function answer(Request $request, \Closure $ask): JsonResponse
+    public function diagram(Request $request): JsonResponse
+    {
+        return $this->answer(
+            $request,
+            fn (array $pages, string $language, array $data) => $this->ai->diagram($pages, trim((string) ($data['prompt'] ?? '')), $data['kind'], $language),
+            [
+                'prompt' => ['nullable', 'required_without:pages', 'string', 'max:'.self::MAX_PROMPT],
+                'kind' => ['required', Rule::in(['auto', 'flow', 'mind', 'timeline'])],
+                'pages' => ['sometimes', 'array', 'min:1', 'max:'.config('collab.ai.max_pages')],
+            ],
+        );
+    }
+
+    /**
+     * @param  \Closure(list<array{text: string, image: ?string, mime: ?string}>, string, array<string, mixed>): array<string, mixed>  $ask
+     * @param  array<string, list<mixed>>  $rules  what this task needs besides, or instead of, the pages
+     */
+    private function answer(Request $request, \Closure $ask, array $rules = []): JsonResponse
     {
         if (NoteAi::offer() === null) {
             return $this->refuse('off', 'Fitur AI belum aktif di server ini.', 503);
         }
-        $data = $request->validate([
+        $data = $request->validate($rules + [
             'language' => ['required', Rule::in(['id', 'en'])],
             'pages' => ['required', 'array', 'min:1', 'max:'.config('collab.ai.max_pages')],
             'pages.*.text' => ['nullable', 'string', 'max:'.self::MAX_TEXT],
@@ -55,10 +74,10 @@ class AiController extends Controller
             'text' => (string) ($page['text'] ?? ''),
             'image' => isset($page['image']) ? $page['image']->getContent() : null,
             'mime' => isset($page['image']) ? $page['image']->getMimeType() : null,
-        ], array_values($data['pages']));
+        ], array_values($data['pages'] ?? []));
 
         try {
-            $answer = $ask($pages, $data['language']);
+            $answer = $ask($pages, $data['language'], $data);
         } catch (AiFailed $e) {
             // Refused or broken answers use up the shared quota as well.
             if (in_array($e->reason, ['blocked', 'incomplete'], true)) {

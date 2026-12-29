@@ -149,6 +149,12 @@ internal fun LineControls(spec: ShapeSpec, onChange: ((ShapeSpec) -> ShapeSpec) 
             }
         }
         if (spec.straight) {
+            Titled(tr("Jalur")) {
+                val now = if (spec.elbow != null) LinePath.ELBOW else if (spec.bend != 0f) LinePath.CURVE else LinePath.DIRECT
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LinePath.entries.forEach { p -> GlyphChoice(p.label, p == now, { if (p != now) onChange(p::of) }, 76.dp, 44.dp) { fg -> PathGlyph(p, fg, Modifier.size(44.dp, 24.dp)) } }
+                }
+            }
             Tips(tr("Awal garis"), spec.start, atStart = true) { t -> onChange { it.copy(start = t) } }
             Tips(tr("Akhir garis"), spec.end, atStart = false) { t -> onChange { it.copy(end = t) } }
         }
@@ -159,6 +165,33 @@ internal fun LineControls(spec: ShapeSpec, onChange: ((ShapeSpec) -> ShapeSpec) 
             ToggleRow(tr("Baris judul"), spec.head, { v -> onChange { it.copy(head = v) } }, inset = 0.dp)
         }
     }
+}
+
+/** Jalur garis dari ujung ke ujung. */
+internal enum class LinePath {
+    DIRECT, CURVE, ELBOW;
+
+    val label get() = when (this) { DIRECT -> tr("Lurus"); CURVE -> tr("Melengkung"); ELBOW -> tr("Siku") }
+    fun of(s: ShapeSpec) = when (this) {
+        DIRECT -> s.copy(bend = 0f, elbow = null)
+        CURVE -> s.copy(bend = 0.2f, elbow = null)
+        // Sudutnya dihitung begitu letak ujung-ujungnya diketahui.
+        ELBOW -> s.copy(bend = 0f, elbow = emptyList())
+    }
+}
+
+@Composable
+private fun PathGlyph(path: LinePath, color: Color, modifier: Modifier) = Canvas(modifier) {
+    val x = 3.dp.toPx(); val r = size.width - x; val t = size.height * 0.2f; val b = size.height * 0.8f
+    val p = androidx.compose.ui.graphics.Path().apply {
+        moveTo(x, b)
+        when (path) {
+            LinePath.DIRECT -> lineTo(r, t)
+            LinePath.CURVE -> cubicTo(size.width * 0.6f, b, size.width * 0.4f, t, r, t)
+            LinePath.ELBOW -> { lineTo(size.width / 2, b); lineTo(size.width / 2, t); lineTo(r, t) }
+        }
+    }
+    drawPath(p, color, style = Stroke(1.7.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round, cap = androidx.compose.ui.graphics.StrokeCap.Round))
 }
 
 @Composable

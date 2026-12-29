@@ -25,6 +25,8 @@
 | 21 | Rilis 0.14.0 dan memperbarui server | Verified |
 | 22 | Papan tulis luas, alat yang bisa dilepas, tambah halaman di atas atau bawah, gulir tanpa kedip | Implemented |
 | 23 | Rilis 0.15.0 dan memperbarui server | In Progress |
+| 24 | Kotak tersambung, garis siku, template papan, diagram AI, buku menjadi papan | Implemented |
+| 25 | Rilis 0.16.0 dan memperbarui server | In Progress |
 
 ## Keputusan teknis
 

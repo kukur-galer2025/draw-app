@@ -28,6 +28,7 @@ import com.drawpaint.app.engine.TileData
 import com.drawpaint.app.engine.VectorStroke
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
@@ -270,6 +271,10 @@ class ArtworkStore(val root: File) {
      */
     fun replaceInk(id: String, layerId: String, file: ByteArray, strokes: List<VectorStroke>, touched: List<VectorStroke>) = writing(id) {
         keepBefore(id)
+        putInk(id, layerId, file, strokes, touched)
+    }
+
+    private fun putInk(id: String, layerId: String, file: ByteArray, strokes: List<VectorStroke>, touched: List<VectorStroke>) {
         val d = File(dir(id), "layers/$layerId").apply { mkdirs() }
         val tmp = File(d, "$VECTOR.tmp")
         tmp.writeBytes(file)
@@ -295,6 +300,27 @@ class ArtworkStore(val root: File) {
         }
         writeMeta(id, meta.copy(updatedAt = System.currentTimeMillis()))
     }
+
+    /** Isi halaman [id] yang masih kosong dan belum pernah dibuka: goresan dan benda per nama layer. */
+    fun fill(id: String, things: Map<String, List<VectorStroke>>) = writing(id) {
+        for ((name, list) in things) {
+            if (list.isEmpty()) continue
+            val meta = readMeta(id)
+            val which = ObjectLayer.entries.firstOrNull { it.label == name }
+            if (which == null) {
+                val layer = meta.layers.first { it.name == name && it.type == LayerType.VECTOR }
+                putInk(id, layer.id, ByteArrayOutputStream().also { VectorFile.write(it, list) }.toByteArray(), list, list)
+                continue
+            }
+            writeVectors(File(dir(id), "layers/${which.id}/$VECTOR"), list)
+            if (meta.layers.any { it.id == which.id }) continue
+            val at = if (which == ObjectLayer.BACK) meta.layers.indexOfFirst { it.name != NotebookStore.PAPER_LAYER }.coerceAtLeast(0) else meta.layers.size
+            writeMeta(id, meta.copy(updatedAt = System.currentTimeMillis(), layers = meta.layers.toMutableList().apply { add(at, LayerMeta(which.id, which.label, true, 1f, false, LayerType.OBJECT)) }))
+        }
+    }
+
+    /** Layer [layerId] punya piksel. */
+    fun hasPixels(id: String, layerId: String): Boolean = File(dir(id), "layers/$layerId").listFiles().orEmpty().any { it.extension == "bin" && it.name != VECTOR }
 
     /** Pecah piksel dokumen (baris 0 = atas) menjadi tile berorientasi GL. */
     fun writeLayerPixels(id: String, layerId: String, rgba: ByteArray, w: Int, h: Int, mask: Boolean) {

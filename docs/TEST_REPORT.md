@@ -1,6 +1,6 @@
 # Laporan pengujian
 
-Versi 0.15.0, 28 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
+Versi 0.16.0, 29 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 **Belum diuji di perangkat asli.** Tekanan pena, telapak, jeda layar, pemindai, transkrip, proyektor, dan kolaborasi antardua perangkat belum terbukti di sana. Lihat [DEVICE_TEST_CHECKLIST.md](DEVICE_TEST_CHECKLIST.md).
 
@@ -8,12 +8,12 @@ Versi 0.15.0, 28 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 | Pemeriksaan | Hasil |
 |---|---|
-| Tes aplikasi (`testDebugUnitTest`) | 695 tes: 694 lolos, 0 gagal, 1 dilewati |
+| Tes aplikasi (`testDebugUnitTest`) | 707 tes: 706 lolos, 0 gagal, 1 dilewati |
 | Tes integrasi dengan server lokal | 19, termasuk dalam angka di atas |
-| Tes server (PHPUnit) | 161 lolos, 0 gagal |
+| Tes server (PHPUnit) | 164 lolos, 0 gagal |
 | Gaya kode PHP (Pint) | Bersih |
-| Android Lint | 0 error, 195 peringatan, 1 petunjuk. 166 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
-| Build rilis (R8) | Berhasil, 22,1 MB. Tanda tangan dan izinnya sama dengan 0.14.0. Varian emulator dicoba dari pemasangan baru dalam bahasa Inggris: papan tulis baru, kertas tempel, melepas pena, dan membuka lagi setelah ditutup paksa (0.15.0), tabel, putar halaman, mengetik di tabel yang terputar, pencarian isi sel, serta ekspor PDF, SVG, dan Word (0.14.0), lembar akun dan tombol Google (0.13.0), serta di 0.12.0 buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
+| Android Lint | 0 error, 197 peringatan, 1 petunjuk. 168 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
+| Build rilis (R8) | Berhasil, 22,1 MB. Tanda tangan dan izinnya sama dengan 0.15.0. Varian emulator dicoba: template papan, buku menjadi papan, dan diagram AI (0.16.0; untuk yang terakhir, build ujinya sementara mengizinkan http ke server lokal), lalu dari pemasangan baru dalam bahasa Inggris: papan tulis baru, kertas tempel, melepas pena, dan membuka lagi setelah ditutup paksa (0.15.0), tabel, putar halaman, mengetik di tabel yang terputar, pencarian isi sel, serta ekspor PDF, SVG, dan Word (0.14.0), lembar akun dan tombol Google (0.13.0), serta di 0.12.0 buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
 | Memperbarui dari 0.11.0 | Lolos di emulator (build debug, tanpa akun). Dua buku, lima halaman, dan kartu hafalannya tetap ada. Ke-312 berkas data sama persis sebelum dan sesudah |
 | Memperbarui dari 0.10.0 | Lolos di emulator (build debug). Buku dua halaman, rekaman, sketsa empat layer, folder, favorit, dan akun dari 0.10.0 tetap utuh. Berkas isi halaman sama persis sebelum dan sesudah. Goresan yang dibuat offline di 0.10.0 terkirim sekali setelah pembaruan |
 | Tes tampilan otomatis | Tidak ada. Tampilan dicoba langsung di emulator |
@@ -48,6 +48,8 @@ Satu tes yang dilewati adalah konversi PowerPoint dan Word, yang butuh LibreOffi
 | Tautan balik | `PageLinkTest` |
 | Ekspor SVG | `SvgExportTest` |
 | Papan tulis | `WhiteboardTest`, di server `PageTest` |
+| Kotak tersambung, garis siku | `ConnectorTest` |
+| Template papan, diagram, tempat kosong | `BoardPlanTest`, di server `AiTest` |
 | Terjemahan lengkap | `I18nTest` |
 
 Tema, putaran layar, dan dokumen versi lama diperiksa di emulator, bukan lewat tes otomatis.
@@ -76,6 +78,9 @@ Di emulator: impor PDF 160 halaman ±42 detik, ekspornya ±6 detik.
 - Sorotan putar ulang rekaman di kertas terang dan gelap.
 - Gulir antarhalaman direkam lalu diperiksa per bingkai: 6 dari 510 bingkai memudar sebelum perbaikan, 0 dari 412 sesudahnya.
 - Papan tulis: menulis, menghapus, laso, tabel, foto, laser, kertas tempel, panah penghubung yang ikut bergeser, layar belah, presentasi, dan ekspor. Komentar dari web jatuh di titik yang sama di aplikasi.
+- Template papan, kotak tersambung, garis siku, dan pilihan jalurnya, di tablet terang dan HP gelap.
+- Diagram AI dengan kunci asli: alur kerja, peta pikiran, dan garis waktu, dari permintaan dan dari isi halaman. Di halaman A4 yang sudah penuh, hasilnya masuk ke halaman baru. Batal dan server yang tidak terjangkau tidak menghilangkan tulisan di formulirnya.
+- Buku menjadi papan: 3 halaman ±9 detik, 26 halaman PDF ±16 detik menjadi dua papan.
 - Buku yang dibuka selagi unggahan pertamanya berjalan: goresan sebelum dan sesudahnya sama-sama terkirim.
 - Ringkasan dan kartu AI dengan kunci asli dan catatan contoh, di tata letak tablet dan HP. Gemini dimatikan: Groq menjawab. Groq juga dimatikan: OpenRouter menjawab. Semuanya mati, jatah habis, dan tanpa internet: pesannya jelas dan tidak ada yang hilang. Halaman kosong tidak dikarang isinya.
 - Ketepatan AI hanya dinilai sekilas dari beberapa halaman contoh. Gemini benar semua; Groq sekali salah menyebut hari. Karena itu hasilnya selalu bisa diperiksa dulu.

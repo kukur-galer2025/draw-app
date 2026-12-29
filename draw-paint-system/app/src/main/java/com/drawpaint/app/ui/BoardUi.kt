@@ -19,6 +19,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.AppSettings
+import com.drawpaint.app.data.BoardTemplate
+import com.drawpaint.app.data.PaperSpec
+import com.drawpaint.app.engine.ObjectArt
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +38,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -56,6 +64,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.drawpaint.app.data.PaperSize
+import com.drawpaint.app.engine.Elbow
 import com.drawpaint.app.engine.PaintEngine
 import com.drawpaint.app.tr
 import kotlinx.coroutines.flow.first
@@ -84,6 +93,42 @@ internal fun BoardEdges(engine: PaintEngine, width: Int, height: Int, room: Edge
         }
     }
 }
+
+/**
+ * Empat tombol + di sekeliling bentuk yang terpilih: bentuk kembar yang sudah tersambung panah muncul di sisi itu. [room] = bagian
+ * layar yang tertutup bar.
+ */
+@Composable
+internal fun SproutButtons(engine: PaintEngine, room: Edges, modifier: Modifier, onSprout: (side: Int) -> Unit) {
+    var moved by remember { mutableIntStateOf(0) }
+    DisposableEffect(engine) { val stop = engine.watchFrame { moved++ }; onDispose { stop() } }
+    BoxWithConstraints(modifier) {
+        val full = constraints
+        for (side in 0 until 4) {
+            val label = when (side) {
+                Elbow.UP -> tr("Tambah bentuk tersambung di atas"); Elbow.RIGHT -> tr("Tambah bentuk tersambung di kanan")
+                Elbow.DOWN -> tr("Tambah bentuk tersambung di bawah"); else -> tr("Tambah bentuk tersambung di kiri")
+            }
+            Box(Modifier.offset {
+                moved
+                val half = SPROUT.toPx() / 2
+                val x: Float; val y: Float
+                engine.sproutSpots(SPROUT_AWAY.toPx(), SPROUT_LEAST.toPx()).let { p -> x = p?.get(side * 2) ?: -1f; y = p?.get(side * 2 + 1) ?: -1f }
+                val shown = x - half >= room.start.toPx() && y - half >= room.top.toPx() && x + half <= full.maxWidth - room.end.toPx() && y + half <= full.maxHeight - room.bottom.toPx()
+                if (shown) IntOffset((x - half).roundToInt(), (y - half).roundToInt()) else IntOffset(-10_000, 0)
+            }.size(SPROUT), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(26.dp).floating(CircleShape, 3.dp))
+                IconBtn("add", label, { onSprout(side) }, tint = Accent, size = SPROUT, iconSize = 16.dp)
+            }
+        }
+    }
+}
+
+private val SPROUT = 44.dp
+/** Di luar pegangan ukurannya, supaya menarik sisi tidak tertukar dengan menambah. */
+private val SPROUT_AWAY = 44.dp
+/** Bentuk yang tampil lebih kecil dari ini tidak diberi tombol: semuanya akan bertumpuk. */
+private val SPROUT_LEAST = 36.dp
 
 /** Sudut kiri atas tombol selebar [side] di tengah tepi papan yang terlihat di ([l], [t], [r], [b]); null = tepinya tidak terlihat. */
 private fun boardKnob(engine: PaintEngine, width: Int, height: Int, right: Boolean, l: Float, t: Float, r: Float, b: Float, side: Float): IntOffset? {
@@ -254,3 +299,49 @@ internal fun mapArea(seen: FloatArray, content: FloatArray?, w: Float, h: Float)
     val x = ((l + r - wide) / 2f).coerceIn(minOf(0f, w - wide), maxOf(0f, w - wide)); val y = ((t + b - tall) / 2f).coerceIn(minOf(0f, h - tall), maxOf(0f, h - tall))
     return floatArrayOf(x, y, x + wide, y + tall)
 }
+
+// ================================================================ template papan
+
+/** Isi awal papan tulis; null = kosong. */
+@Composable
+internal fun BoardTemplates(paper: PaperSpec, current: BoardTemplate?, onPick: (BoardTemplate?) -> Unit) = Column {
+    PartTitle(tr("Isi awal"), current?.note ?: tr("Kosong"))
+    CardGrid(104.dp, BoardTemplate.entries.size + 1) { i, cell ->
+        val t = BoardTemplate.entries.getOrNull(i - 1)
+        PaperCard(t?.label ?: tr("Kosong"), current == t, { onPick(t) }, cell) { PlanPicture(t, paper) }
+    }
+}
+
+/** Pilih susunan untuk ditaruh di papan yang terbuka. */
+@Composable
+internal fun BoardPlanSheet(paper: PaperSpec, onDismiss: () -> Unit, onPick: (BoardTemplate) -> Unit) =
+    AppSheet(tr("Template papan"), onDismiss, width = 600.dp, note = tr("Ditaruh di tempat yang masih kosong. Isinya bisa kamu geser, ubah, dan hapus.")) {
+        CardGrid(128.dp, BoardTemplate.entries.size) { i, cell ->
+            val t = BoardTemplate.entries[i]
+            PaperCard(t.label, false, { onPick(t) }, cell) { PlanPicture(t, paper) }
+        }
+    }
+
+/** Gambar kecil isi [template] di kertas [paper], digambar oleh mesin yang sama dengan di papannya. */
+@Composable
+private fun PlanPicture(template: BoardTemplate?, paper: PaperSpec) {
+    val picture by produceState<ImageBitmap?>(null, template, paper.color) {
+        value = template?.let { withContext(Dispatchers.Default) { runCatching { planPicture(it, paper) }.getOrNull() }?.asImageBitmap() }
+    }
+    Box(Modifier.fillMaxSize().clip(Radii.small).background(Color(paper.color.argb)).border(1.dp, ChromeBorder, Radii.small), contentAlignment = Alignment.Center) {
+        picture?.let { Image(it, null, Modifier.fillMaxWidth().padding(6.dp)) }
+    }
+}
+
+private fun planPicture(template: BoardTemplate, paper: PaperSpec): Bitmap {
+    val plan = template.plan(); val b = plan.bounds
+    val mm = PICTURE_PX / maxOf(b[2] - b[0], b[3] - b[1])
+    val w = ((b[2] - b[0]) * mm).toInt() + 4; val h = ((b[3] - b[1]) * mm).toInt() + 4
+    var n = 1L
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(out)
+    plan.things(w / 2f, h / 2f, mm, paper.color.ink, paper.color.argb) { n++ }.forEach { ObjectArt.paint(c, it) }
+    return out
+}
+
+private const val PICTURE_PX = 420f

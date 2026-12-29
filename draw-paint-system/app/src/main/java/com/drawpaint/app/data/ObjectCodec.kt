@@ -120,6 +120,7 @@ object ObjectCodec {
         if (s.end != Tip.NONE) put("b", s.end.ordinal)
         if (s.corner != 0f) put("r", s.corner.toDouble())
         if (s.bend != 0f) put("n", s.bend.toDouble())
+        s.elbow?.let { put("p", weights(it)) }
         if (s.kind == ShapeKind.TABLE || s.rows != 3 || s.cols != 3) { put("y", s.rows); put("x", s.cols) }
         if (s.wide.isNotEmpty()) put("W", weights(s.wide))
         if (s.tall.isNotEmpty()) put("H", weights(s.tall))
@@ -136,6 +137,7 @@ object ObjectCodec {
         style = pick(o.optInt("s"), LineStyle.SOLID), start = pick(o.optInt("a"), Tip.NONE), end = pick(o.optInt("b"), Tip.NONE),
         corner = o.optDouble("r", 0.0).toFloat().coerceIn(0f, 1f),
         bend = o.optDouble("n", 0.0).toFloat().coerceIn(-MAX_BEND, MAX_BEND),
+        elbow = o.optJSONArray("p")?.let(::corners),
         rows = o.optInt("y", 3).coerceIn(1, MAX_CELLS), cols = o.optInt("x", 3).coerceIn(1, MAX_CELLS),
         head = o.optBoolean("e", false),
         px = o.optDouble("q", 1.0).toFloat().takeIf { it > 0f && it <= 1f } ?: 1f,
@@ -146,6 +148,11 @@ object ObjectCodec {
     private fun weights(a: JSONArray?, n: Int): List<Float> =
         a?.takeIf { it.length() == n }?.let { List(n) { i -> f(it, i) } }?.takeIf { w -> w.all { it > 0f && it.isFinite() } } ?: emptyList()
 
+    /** Sudut-sudut garis siku; yang tidak masuk akal berarti sikunya tanpa sudut. */
+    private fun corners(a: JSONArray): List<Float> =
+        if (a.length() > MAX_CORNERS * 2 || a.length() % 2 != 0) emptyList() else List(a.length()) { f(a, it) }.takeIf { p -> p.all { it.isFinite() && it in -50f..50f } } ?: emptyList()
+
+    private const val MAX_CORNERS = 6
     const val MAX_CELLS = Tables.MAX
     const val MAX_BEND = 1.5f
 

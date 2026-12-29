@@ -169,11 +169,12 @@ private class Shell(val lib: Library) {
         ShelfOption("link", tr("Gabung lewat undangan")) { lib.actions.join() },
     )
 
-    fun bookOptions(nb: Notebook) = listOf(
+    fun bookOptions(nb: Notebook) = listOfNotNull(
         ShelfOption("star", if (nb.favorite) tr("Hapus dari favorit") else tr("Jadikan favorit")) { lib.favorite(listOf(nb)) },
         ShelfOption("rename", tr("Ganti nama")) { ask = Ask.Rename(nb) },
         ShelfOption("palette", tr("Ganti sampul")) { ask = Ask.Skin(nb) },
         ShelfOption("copy", tr("Gandakan")) { lib.duplicate(nb) },
+        ShelfOption("whiteboard", tr("Salin jadi papan tulis"), note = tr("Semua halamannya berjajar di satu ruang")) { lib.unlocked(nb) { lib.toBoard(nb) } }.takeIf { !nb.paper.size.open },
         ShelfOption("folder", tr("Pindahkan ke folder")) { ask = Ask.Move(listOf(nb)) },
         ShelfOption("tag", tr("Atur tag")) { ask = Ask.Tags(nb) },
         ShelfOption("clock", tr("Jadwal mingguan")) { ask = Ask.Schedule(nb) },
@@ -731,7 +732,7 @@ private fun Sheets(sh: Shell) {
         }
         Ask.Today -> TodayScreen(lib.store, lib.notebooks, d.books, onOpen = { close(); lib.actions.openBook(it, null) }, onPlace = { close(); lib.actions.openPlace(it) }) { close(); lib.refresh() }
         Ask.Sketch -> NewSketchSheet(tr("Sketsa %1\$s", d.sketches.size + 1), ::close) { name, w, h -> close(); lib.newSketch(name, w, h) }
-        is Ask.Board -> NewBoardSheet(a.name, ::close) { name, paper -> close(); lib.create(name, paper, "", Covers.auto(name).code(), sh.folder) }
+        is Ask.Board -> NewBoardSheet(a.name, ::close) { name, paper, start -> close(); lib.create(name, paper, "", Covers.auto(name).code(), sh.folder, start) }
         is Ask.Book -> NewBookScreen(a.draft, lib.store, d.folderPaths, ::close) { b -> close(); lib.create(b.name.trim(), b.paper, b.template?.id.orEmpty(), b.shownCover.code(), b.folder) }
         is Ask.Rename -> NameSheet(tr("Ganti nama buku"), a.nb.name, tr("Simpan"), ::close) { close(); lib.rename(a.nb, it) }
         is Ask.RenameSketch -> NameSheet(tr("Ganti nama sketsa"), a.s.name, tr("Simpan"), ::close) { close(); lib.rename(a.s, it) }

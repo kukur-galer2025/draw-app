@@ -231,6 +231,69 @@ class AiTest extends TestCase
         $this->artisan('collab:tes-ai')->expectsOutputToContain('masih kosong')->assertFailed();
     }
 
+    /** @param  array<string, mixed>  $data */
+    private function draw(array $data): TestResponse
+    {
+        return $this->post('/api/v1/ai/diagram', $data + ['language' => 'id', 'kind' => 'auto'], ['Accept' => 'application/json']);
+    }
+
+    public function test_a_typed_request_becomes_a_diagram_and_broken_parts_are_left_out(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini([
+            'kind' => 'flow', 'title' => " Menyeduh\nkopi ",
+            'nodes' => [
+                ['id' => 'a', 'text' => 'Mulai', 'step' => 'start', 'time' => ''],
+                ['id' => 'b', 'text' => 'Air sudah panas?', 'step' => 'decision', 'time' => ''],
+                ['id' => 3, 'text' => 'Seduh', 'step' => 'ngawur'],
+                ['id' => 'a', 'text' => 'Kembar', 'step' => 'step', 'time' => ''],
+                ['id' => 'd', 'text' => '  ', 'step' => 'end', 'time' => ''],
+                'bukan kotak',
+            ],
+            'links' => [
+                ['from' => 'a', 'to' => 'b', 'label' => 'lanjut'],
+                ['from' => 'b', 'to' => 3, 'label' => 'Ya'],
+                ['from' => 'b', 'to' => 3, 'label' => 'dua kali'],
+                ['from' => 'b', 'to' => 'b', 'label' => 'ke diri sendiri'],
+                ['from' => 'b', 'to' => 'd', 'label' => 'ke kotak yang dibuang'],
+            ],
+        ]))]);
+
+        $this->as($this->user());
+        $this->draw(['prompt' => 'Cara menyeduh kopi'])->assertOk()->assertExactJson([
+            'kind' => 'flow', 'title' => 'Menyeduh kopi',
+            'nodes' => [
+                ['id' => 'a', 'text' => 'Mulai', 'step' => 'start', 'time' => ''],
+                ['id' => 'b', 'text' => 'Air sudah panas?', 'step' => 'decision', 'time' => ''],
+                ['id' => '3', 'text' => 'Seduh', 'step' => 'step', 'time' => ''],
+            ],
+            'links' => [['from' => 'a', 'to' => 'b', 'label' => ''], ['from' => 'b', 'to' => '3', 'label' => 'Ya']],
+            'by' => 'Google Gemini', 'left' => 29,
+        ]);
+        Http::assertSent(fn (Request $r) => count($r['contents'][0]['parts']) === 1 && str_contains($r['contents'][0]['parts'][0]['text'], 'Cara menyeduh kopi')
+            && $r['generationConfig']['responseJsonSchema']['properties']['kind']['enum'] === ['flow', 'mind', 'timeline']);
+    }
+
+    public function test_a_diagram_can_come_from_pages_and_keeps_the_kind_that_was_asked_for(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini(['kind' => 'flow', 'title' => '', 'nodes' => array_map(fn (int $i) => ['id' => "n{$i}", 'text' => "Tahun {$i}", 'step' => 'step', 'time' => "19{$i}"], range(10, 60))]))]);
+
+        $this->as($this->user());
+        $this->draw(['kind' => 'timeline', 'pages' => [['text' => 'Sejarah kereta api']]])->assertOk()->assertJsonPath('kind', 'timeline')->assertJsonCount(24, 'nodes');
+        Http::assertSent(fn (Request $r) => $r['contents'][0]['parts'][1] === ['text' => 'Sejarah kereta api'] && $r['generationConfig']['responseJsonSchema']['properties']['kind']['enum'] === ['timeline']);
+    }
+
+    public function test_a_diagram_needs_a_request_or_pages(): void
+    {
+        Http::fake();
+        $this->draw(['prompt' => 'x'])->assertUnauthorized();
+        $this->as($this->user());
+        $this->draw([])->assertUnprocessable();
+        $this->draw(['prompt' => str_repeat('x', 2001)])->assertUnprocessable();
+        $this->draw(['prompt' => 'x', 'kind' => 'lingkaran'])->assertUnprocessable();
+        $this->draw(['pages' => array_fill(0, 11, ['text' => 'x'])])->assertUnprocessable();
+        Http::assertNothingSent();
+    }
+
     public function test_bad_requests_never_reach_google(): void
     {
         Http::fake();

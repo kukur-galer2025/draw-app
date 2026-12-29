@@ -33,6 +33,8 @@ Arti status: **Verified** = dibuat, lolos tes, dan dicoba di emulator. **Impleme
 | Bentuk pintar, laso, objek, garis perataan | Verified | |
 | Layer, grup, kuas sendiri, filter, PSD dan ORA | Verified | |
 | Papan tulis luas dengan peta kecil, kertas tempel, dan panah penghubung | Verified | 2,5 × 2,5 meter, bukan kanvas tak terhingga. Tinta di papan belum dicoba dengan pena asli |
+| Kotak tersambung, garis siku, template papan, buku menjadi papan | Verified | Dicoba di emulator |
+| Diagram dari AI | Verified | Dicoba dengan kunci asli di server lokal. Butuh server 0.16.0 |
 | Tab dan layar belah | Verified | |
 | Rekaman yang tersambung ke tulisan | Verified | |
 | Pengenal tulisan tangan | Implemented | Berjalan di emulator; ketepatan untuk tulisan asli belum dinilai |

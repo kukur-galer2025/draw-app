@@ -1,5 +1,20 @@
 # Catatan perubahan
 
+## 0.16.0 (29 Desember 2026)
+
+### Papan tulis
+- **Kotak tersambung sekali ketuk**: pilih kertas tempel atau bentuk, lalu ketuk **+** di salah satu sisinya. Kotak baru muncul, sudah tersambung panah dan siap diketik.
+- **Garis siku**: panah penghubung bisa lurus, lengkung, atau siku. Garis siku mencari jalannya sendiri dan ikut saat kotaknya digeser.
+- **Isi awal**: papan baru bisa dimulai dari peta pikiran, alur kerja, papan tugas, curah ide, garis waktu, analisis SWOT, rencana minggu, atau rapat. Di papan yang sudah ada, buka **Sisipkan → Template papan**.
+- **Diagram dari AI**: tulis yang kamu butuhkan, lalu AI menyusunnya menjadi alur kerja, peta pikiran, atau garis waktu. Hasilnya kotak dan garis biasa yang bisa diubah. Bisa juga memakai isi halaman yang terbuka, termasuk di halaman biasa.
+- **Salin jadi papan tulis** di menu buku menjajarkan semua halamannya di satu ruang. Tulisannya tetap bisa disunting dan buku aslinya tidak berubah.
+- Papan yang baru pertama kali dibuka langsung memperlihatkan semua isinya.
+
+### Perlu diketahui
+- Diagram dari AI butuh internet, akun, dan server yang sudah diperbarui. Permintaannya dikirim ke layanan AI gratis setelah kamu menyetujuinya, dan hasilnya bisa salah.
+- Saat buku disalin menjadi papan, halaman PDF, template, dan lukisan menjadi gambar. Buku yang lebih dari 24 halaman dibagi menjadi beberapa papan.
+- Di aplikasi versi lama, garis siku tampil lurus.
+
 ## 0.15.0 (28 Desember 2026)
 
 ### Papan tulis

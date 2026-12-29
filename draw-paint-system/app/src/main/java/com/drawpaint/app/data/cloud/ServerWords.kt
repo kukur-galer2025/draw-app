@@ -22,7 +22,7 @@ internal object ServerWords {
 
     /** Kalimat yang ditulis server untuk pengguna; dicatat di sini supaya punya terjemahan. */
     val SENTENCES = setOf(
-        "AI menolak memproses isi halaman ini.",
+        "AI menolak memproses isi ini.",
         "AI sedang ramai. Coba lagi sebentar lagi.",
         "Alamat emailnya belum benar.",
         "Batas jumlah buku tercapai.",

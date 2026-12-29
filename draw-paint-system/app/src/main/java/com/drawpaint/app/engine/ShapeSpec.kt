@@ -37,6 +37,11 @@ data class ShapeSpec(
     val head: Boolean = false,
     /** Lihat [BrushSettings.px]: ujung panah dan putus-putusnya sama besarnya di papan tulis. */
     val px: Float = 1f,
+    /**
+     * Garis siku: sudut-sudutnya (lihat [Elbow]); null = lurus atau melengkung. [bend]-nya menjadi geseran ruas tengahnya, kali
+     * panjang garisnya.
+     */
+    val elbow: List<Float>? = null,
 ) {
     /** Garis dan panah: diatur dari kedua ujungnya, bukan dari kotaknya. */
     val straight get() = kind == ShapeKind.LINE || kind == ShapeKind.ARROW
@@ -52,7 +57,10 @@ object ShapeLines {
      * [ShapeKind.closed]; sisanya garis dalam (rusuk kubus, sekat tabel).
      */
     fun of(s: ShapeSpec, w: Float, h: Float): List<FloatArray> = when (s.kind) {
-        ShapeKind.LINE, ShapeKind.ARROW -> listOf(line(w, h / 2, s.bend * w))
+        ShapeKind.LINE, ShapeKind.ARROW -> listOf(
+            if (s.elbow.isNullOrEmpty()) line(w, h / 2, if (s.elbow == null) s.bend * w else 0f)
+            else Elbow.smooth(floatArrayOf(0f, h / 2) + FloatArray(s.elbow.size) { if (it % 2 == 0) s.elbow[it] * w else h / 2 + s.elbow[it] * w } + floatArrayOf(w, h / 2), s.line * 2f + 9f * s.px),
+        )
         ShapeKind.AXES -> listOf(floatArrayOf(0f, h / 2, w, h / 2), floatArrayOf(w / 2, h, w / 2, 0f))
         ShapeKind.CYLINDER -> {
             val r = min(h * 0.16f, w * 0.22f)
@@ -226,7 +234,7 @@ object ShapeLines {
     /** Sejauh apa gambarnya melewati kotak [w] x [h]. */
     fun outset(s: ShapeSpec, w: Float): Float {
         val tips = s.start != Tip.NONE || s.end != Tip.NONE || s.kind == ShapeKind.AXES
-        return s.line / 2 + 1.5f + (if (tips) tip(s.line, w, s.px) * 0.6f else 0f) + (if (s.straight) abs(s.bend) * w else 0f)
+        return s.line / 2 + 1.5f + (if (tips) tip(s.line, w, s.px) * 0.6f else 0f) + (if (!s.straight) 0f else w * (s.elbow?.let { p -> p.indices.maxOfOrNull { if (it % 2 == 0) max(-p[it], p[it] - 1f) else abs(p[it]) }?.coerceAtLeast(0f) ?: 0f } ?: abs(s.bend)))
     }
 
     // ---------------------------------------------------------------- garis dari dua ujungnya
@@ -238,22 +246,33 @@ object ShapeLines {
         return floatArrayOf(ax - nx, ay - ny, bx - nx, by - ny, bx + nx, by + ny, ax + nx, ay + ny)
     }
 
-    /** Awal, akhir, dan titik tengah garis bersudut [q]. */
+    /** Awal, akhir, dan titik tengah garis bersudut [q]; tengahnya NaN bila garis sikunya tidak punya ruas yang bisa digeser. */
     fun ends(s: ShapeSpec, q: FloatArray): FloatArray {
         val ax = (q[0] + q[6]) / 2; val ay = (q[1] + q[7]) / 2; val bx = (q[2] + q[4]) / 2; val by = (q[3] + q[5]) / 2
         val len = hypot(bx - ax, by - ay)
         val hx = q[6] - q[0]; val hy = q[7] - q[1]
         val h = max(1e-6f, hypot(hx, hy))
+        s.elbow?.let { p ->
+            val c = Elbow.toPage(p, ax, ay, bx, by, hx / h, hy / h)
+            val m = Elbow.middle(c.size / 2) * 2
+            return if (m < 0) floatArrayOf(ax, ay, bx, by, Float.NaN, Float.NaN) else floatArrayOf(ax, ay, bx, by, (c[m] + c[m + 2]) / 2, (c[m + 1] + c[m + 3]) / 2)
+        }
         return floatArrayOf(ax, ay, bx, by, (ax + bx) / 2 + hx / h * s.bend * len, (ay + by) / 2 + hy / h * s.bend * len)
     }
 
-    /** Garis [s] dengan kedua ujung baru; lengkungannya tetap ke sisi yang sama. */
-    fun relined(s: VectorStroke, ax: Float, ay: Float, bx: Float, by: Float, bend: Float? = null): VectorStroke {
+    /** Garis [s] dengan kedua ujung baru; lengkungannya tetap ke sisi yang sama. [out], [into] = lihat [Elbow.route]. */
+    fun relined(s: VectorStroke, ax: Float, ay: Float, bx: Float, by: Float, bend: Float? = null, out: Int = Elbow.AUTO, into: Int = Elbow.AUTO): VectorStroke {
         val o = s.obj!!; val q = s.quad
         val scale = max(1e-4f, ObjectMath.scaleY(q, o.height))
         val mirrored = (q[2] - q[0]) * (q[7] - q[1]) - (q[3] - q[1]) * (q[6] - q[0]) < 0f
         val spec = o.shape!!
         val len = max(1f, hypot(bx - ax, by - ay))
+        if (spec.elbow != null) {
+            val shift = bend ?: spec.bend
+            val gap = (spec.line * 5f + 18f * spec.px) * scale
+            val p = Elbow.toLine(Elbow.route(ax, ay, bx, by, out, into, gap, shift * len), ax, ay, bx, by)
+            return s.with(o.copy(width = len / scale, shape = spec.copy(bend = shift, elbow = p)), lineQuad(ax, ay, bx, by, o.height * scale))
+        }
         return s.with(o.copy(width = len / scale, shape = spec.copy(bend = bend ?: if (mirrored) -spec.bend else spec.bend)), lineQuad(ax, ay, bx, by, o.height * scale))
     }
 
@@ -262,6 +281,18 @@ object ShapeLines {
         val dx = ends[2] - ends[0]; val dy = ends[3] - ends[1]
         val len = max(1f, hypot(dx, dy))
         val off = ((x - (ends[0] + ends[2]) / 2) * -dy + (y - (ends[1] + ends[3]) / 2) * dx) / len / len
+        return if (abs(off) < 0.03f) 0f else off.coerceIn(-most, most)
+    }
+
+    /** Geseran ruas tengah garis siku [s] bila ditarik dari tengahnya sekarang ke ([x], [y]). */
+    fun shiftTo(s: ShapeSpec, q: FloatArray, x: Float, y: Float, most: Float): Float {
+        val e = ends(s, q); val p = s.elbow ?: return s.bend
+        val h = max(1e-6f, hypot(q[6] - q[0], q[7] - q[1]))
+        val c = Elbow.toPage(p, e[0], e[1], e[2], e[3], (q[6] - q[0]) / h, (q[7] - q[1]) / h)
+        val m = Elbow.middle(c.size / 2) * 2
+        if (m < 0) return s.bend
+        val by = if (abs(c[m + 2] - c[m]) < abs(c[m + 3] - c[m + 1])) x - e[4] else y - e[5]
+        val off = s.bend + by / max(1f, hypot(e[2] - e[0], e[3] - e[1]))
         return if (abs(off) < 0.03f) 0f else off.coerceIn(-most, most)
     }
 

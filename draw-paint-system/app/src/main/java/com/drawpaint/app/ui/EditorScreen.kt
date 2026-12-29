@@ -83,6 +83,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.drawpaint.app.DrawPaintApp
 import com.drawpaint.app.RecordingService
 import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.BoardPlan
+import com.drawpaint.app.data.BoardTemplate
 import com.drawpaint.app.data.AudioMark
 import com.drawpaint.app.data.CardSide
 import com.drawpaint.app.data.Dock
@@ -166,6 +168,7 @@ import com.drawpaint.app.engine.SelectShape
 import com.drawpaint.app.engine.ShapeKind
 import com.drawpaint.app.engine.ShapeSpec
 import com.drawpaint.app.engine.Stacking
+import com.drawpaint.app.engine.ShapeLines
 import com.drawpaint.app.engine.Tip
 import com.drawpaint.app.engine.finePx
 import com.drawpaint.app.engine.Stroke
@@ -451,6 +454,8 @@ fun EditorScreen(
     val noteCloud = remember { Cloud.get(context) }
     val aiOffer = if (note != null) rememberAiOffer(noteCloud) else null
     var aiTask by remember(note?.notebook?.id) { mutableStateOf<AiTask?>(null) }
+    var planSheet by remember { mutableStateOf(false) }
+    var diagramSheet by remember(note?.notebook?.id) { mutableStateOf(false) }
     /** Ringkasan (halaman, teks) yang menunggu halaman barunya terbuka. */
     var landing by remember(note?.notebook?.id) { mutableStateOf<Pair<String, String>?>(null) }
     // Halaman lain di samping kanvas (hanya dilihat).
@@ -1714,14 +1719,14 @@ fun EditorScreen(
         }
     }
     /** Halaman baru sebelum ([below] = false) atau sesudah halaman [near]; null = paling akhir. Layarnya meluncur ke sana. */
-    fun addPage(near: String? = null, below: Boolean = true, paper: PaperSpec? = null, template: String? = null) {
+    fun addPage(near: String? = null, below: Boolean = true, paper: PaperSpec? = null, template: String? = null, start: BoardTemplate? = null) {
         val s = note ?: return
         if (readOnly) return
         // Tanpa pilihan lain, halaman barunya sejenis dengan yang terbuka.
         val paper = paper ?: s.paper.takeIf { s.board != s.notebook.paper.size.open }
         changeNotebook { nb ->
             val at = nb.pages.indexOf(near).takeIf { it >= 0 }
-            val (next, page) = s.notebooks.insertPage(nb, if (at == null) nb.pages.lastIndex else if (below) at else at - 1, paper, template)
+            val (next, page) = s.notebooks.insertPage(nb, if (at == null) nb.pages.lastIndex else if (below) at else at - 1, paper, template, start?.plan())
             if (flow != PageFlow.SINGLE) glideTarget = page
             next to page.takeIf { flow == PageFlow.SINGLE }
         }
@@ -2069,6 +2074,21 @@ fun EditorScreen(
         val layer = e.putObject(null, s.seed, s, System.nanoTime()) ?: return
         typing = TextEditing.inside(e, layer, s, textPoints * pxPerPt, STICKY_INK, textFont)
     }
+    /** Bentuk kembar di [side] bentuk yang terpilih, tersambung panah dan langsung siap diketik dengan huruf yang sama. */
+    fun sproutShape(side: Int) {
+        val e = engine ?: return
+        val from = picks.objects.singleOrNull()?.second ?: return
+        val mm = pxPerMm ?: (doc.width / 210f)
+        val spec = from.obj?.shape ?: return
+        val words = from.obj.text
+        val line = ShapeSpec(ShapeKind.ARROW, if (spec.fill != 0) paperInk else spec.color, maxOf(spec.line, mm * 0.5f), end = Tip.SOLID, px = finePx(mm), elbow = emptyList())
+        val (layer, s) = e.sprout(side, line) ?: return toast(context, tr("Tidak ada tempat di sisi itu"))
+        if (!spec.kind.roomy) return
+        e.deselect()
+        useTool(Tool.TEXT)
+        val ink = words?.color ?: if (spec.fill != 0 && androidx.core.graphics.ColorUtils.calculateLuminance(spec.fill) > 0.4) STICKY_INK else textInk
+        typing = TextEditing.inside(e, layer, s, words?.let { it.size * ObjectMath.scaleX(from.quad, from.obj.width) } ?: (textPoints * pxPerPt), ink, words?.font ?: textFont)
+    }
     /** Alat Bentuk dengan panah: ujungnya menempel ke tepi bentuk dan kertas tempel, lalu ikut saat bendanya digeser. */
     fun startConnector() {
         endTyping()
@@ -2157,11 +2177,13 @@ fun EditorScreen(
         if (now - shapeTuning[1] > 700_000_000L) shapeTuning[0] = now
         shapeTuning[1] = now
         val mm = pxPerMm ?: 1f
+        val route = if (pickedShapes.any { it.straight }) engine?.router() else null
         engine?.editPicked(shapeTuning[0]) { s ->
             val o = s.obj!!
             o.shape?.let { spec -> 
                 val r = change(spec.copy(line = spec.line / mm))
                 val n = TextArt.fitted(Tables.reshaped(o, r.copy(line = r.line * mm)))
+                if (route != null && n.shape!!.straight && n.shape.elbow != null && spec.elbow == null) return@let route(s.with(n), ShapeLines.ends(n.shape, s.quad), 0f)
                 s.with(n, if (n.height == o.height && n.width == o.width) s.quad else ObjectMath.resized(s.quad, o.width, o.height, n.width, n.height))
             } ?: s
         }
@@ -2460,7 +2482,7 @@ fun EditorScreen(
         PagesActions(
             canEdit = !readOnly,
             onGo = { goToPage(it) },
-            onAdd = { paper, template, after -> changeNotebook { nb -> s.notebooks.insertPage(nb, after, paper, template?.id) } },
+            onAdd = { paper, template, after, start -> changeNotebook { nb -> s.notebooks.insertPage(nb, after, paper, template?.id, start?.plan()) } },
             onDuplicate = { i -> s.notebook.pages.getOrNull(i)?.let { id -> changeNotebook { nb -> s.notebooks.duplicatePage(nb, nb.pages.indexOf(id)) } } },
             onReorder = { order -> changeNotebook { nb -> s.notebooks.reorderPages(nb, order) to null } },
             onBookmark = { id -> changeNotebook(saveFirst = false) { nb -> s.notebooks.toggleBookmark(nb, id) to null } },
@@ -2839,12 +2861,17 @@ fun EditorScreen(
             MenuItem("stickers", tr("Stiker"), onClick = { panel = Panel.STICKERS }),
             if (note == null) null else MenuItem("tape", tr("Selotip"), tr("Menutup jawaban; ketuk untuk membukanya")) { panel = Panel.TAPE },
         ),
+        tr("Diagram") to (if (!noteMode) emptyList() else listOfNotNull(
+            MenuItem("whiteboard", tr("Template papan"), tr("Peta pikiran, papan tugas, garis waktu, dan lainnya"), closing { planSheet = true }).takeIf { openBoard },
+            MenuItem("sparkle", tr("Diagram dari AI"), tr("Tulis yang kamu butuhkan, AI menyusun kotak dan panahnya"), closing { saveNow { diagramSheet = true } }).takeIf { aiOffer?.diagram == true },
+        )),
         tr("Halaman") to (if (note == null) emptyList() else listOf(
             MenuItem("pdf", tr("PDF, Word, atau PowerPoint"), tr("Halamannya masuk setelah halaman ini"), closing { insertPdf.launch(DocImport.MIME) }),
             MenuItem("scan", tr("Pindai kertas"), tr("Foto dirapikan menjadi halaman"), closing { scanDocument() }),
         )),
         tr("Di atas kanvas") to listOf(MenuItem("reference", tr("Gambar referensi"), tr("Melayang di layar, tidak ikut tersimpan"), closing { pickImage(PickTarget.REFERENCE) })),
-    )
+        // Di papan tulis inilah yang paling dicari.
+    ).let { all -> if (openBoard) all.sortedBy { if (it.first == tr("Diagram")) 0 else 1 } else all }
     val modes = when { readOnly -> listOf(WorkMode.READ, WorkMode.FOCUS); noteMode -> WorkMode.entries; else -> listOf(WorkMode.DRAW, WorkMode.READ, WorkMode.FOCUS) }
     val panelContent: @Composable (Panel, List<Pair<String, List<Action>>>) -> Unit = { p, more ->
         when (p) {
@@ -3055,6 +3082,9 @@ fun EditorScreen(
             BoardEdges(e, doc.width, doc.height, Edges(covered.start - pad.start, covered.top - pad.top, covered.end - pad.end, covered.bottom - pad.bottom), Modifier.fillMaxSize().inside(pad)) { extendBoard(it) }
             val map by produceState<Bitmap?>(null, artworkId, savedPages, pageRefresh) { value = withContext(Dispatchers.IO) { store.loadThumbnail(File(store.dir(artworkId), "thumb.png")) } }
             BoardMap(e, doc.width, doc.height, map, Modifier.align(if (left) Alignment.BottomStart else Alignment.BottomEnd).padding(start = covered.start + 16.dp, end = covered.end + 16.dp, bottom = covered.bottom + if (focusState != null) 60.dp else 16.dp))
+        }
+        if (noteMode && !readOnly && doc.ready && typing == null && !zoomOn && picked == PickKind.OBJECT && pickedShapes.singleOrNull()?.let { it.kind.closed && it.kind != ShapeKind.TABLE } == true) engine?.let { e ->
+            SproutButtons(e, Edges(covered.start - pad.start, covered.top - pad.top, covered.end - pad.end, covered.bottom - pad.bottom), Modifier.fillMaxSize().inside(pad)) { sproutShape(it) }
         }
         if (openBoard && doc.ready && loadedPage == artworkId && !focusMode && !zoomOn && typing == null) engine?.let { e ->
             BoardNavigator(e, artworkId, doc.width, doc.height, savedPages, settings, Modifier.align(if (left) Alignment.BottomStart else Alignment.BottomEnd).padding(start = covered.start + 16.dp, end = covered.end + 16.dp, bottom = covered.bottom + 16.dp))
@@ -3361,6 +3391,24 @@ fun EditorScreen(
             onDismiss = { aiTask = null },
         )
     }
+    /** Susunan [plan] ke halaman yang terbuka. */
+    fun addPlan(plan: BoardPlan) {
+        val e = engine ?: return; val s = note ?: return; val mm = pxPerMm ?: return
+        scope.launch {
+            // Di atas PDF atau template, susunannya akan menutupi isinya.
+            val taken = !openBoard && withContext(Dispatchers.IO) { Flatten.printed(store, s.pageId, s.notebook.paper) }
+            if (e.openPage != s.pageId) return@launch
+            if (!taken && e.addPlan(plan, mm, paperInk, paperColor)) { toast(context, tr("Semua kotak dan garisnya bisa digeser dan diubah")); return@launch }
+            changeNotebook { nb ->
+                val (next, page) = s.notebooks.insertPage(nb, nb.pages.indexOf(s.pageId), template = "", plan = plan)
+                if (flow != PageFlow.SINGLE) glideTarget = page
+                next to page.takeIf { flow == PageFlow.SINGLE }
+            }
+            toast(context, tr("Halaman ini sudah terisi. Diagramnya ada di halaman baru sesudahnya."))
+        }
+    }
+    if (planSheet) BoardPlanSheet(note?.paper ?: PaperSpec.board(), { planSheet = false }) { planSheet = false; addPlan(it.plan()) }
+    if (diagramSheet && note != null && aiOffer != null) DiagramSheet(aiOffer, noteCloud, settings, store, note.pageId, { diagramSheet = false }) { diagramSheet = false; addPlan(it) }
     if (tableSheet) TableSheet({ tableSheet = false }) { r, c, head -> tableSheet = false; insertTable(r, c, head) }
     if (showFonts) FontSheet(typing?.font ?: textFont, { showFonts = false }) { id ->
         showFonts = false
@@ -3458,9 +3506,9 @@ fun EditorScreen(
         val book = note?.notebook
         val at = book?.pages?.indexOf(id) ?: -1
         if (book == null || at < 0) newPageAt = null
-        else AddPageSheet(book, at, store, { newPageAt = null }) { paper, template, after ->
+        else AddPageSheet(book, at, store, { newPageAt = null }) { paper, template, after, start ->
             newPageAt = null
-            addPage(book.pages.getOrNull(after.coerceAtLeast(0)), below = after >= 0, paper, template?.id)
+            addPage(book.pages.getOrNull(after.coerceAtLeast(0)), below = after >= 0, paper, template?.id, start)
         }
     }
     if (renaming) NameSheet(if (note != null) tr("Ganti nama buku") else tr("Ganti nama sketsa"), note?.notebook?.name ?: artworkName, tr("Simpan"), { renaming = false }) { renaming = false; renameTo(it) }

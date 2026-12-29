@@ -25,6 +25,9 @@ import com.drawpaint.app.ClassReminders
 import com.drawpaint.app.R
 import com.drawpaint.app.data.AppSettings
 import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.BoardTemplate
+import com.drawpaint.app.data.BookBoard
+import com.drawpaint.app.data.Covers
 import com.drawpaint.app.data.ArtworkSummary
 import com.drawpaint.app.data.Backup
 import com.drawpaint.app.data.BookLock
@@ -288,8 +291,19 @@ class Library(
         notebooks.duplicate(notebooks.load(nb.id), tr("%1\$s (salinan)", nb.name).take(60))
     }
 
-    fun create(name: String, paper: PaperSpec, template: String, cover: String, folder: String) = io(tr("Menyiapkan buku…"), { nb: Notebook -> actions.openBook(nb, 0) }) {
-        notebooks.create(name, paper, template).copy(cover = cover, folder = folder, shelfUpdatedAt = System.currentTimeMillis()).also { notebooks.save(it) }
+    fun create(name: String, paper: PaperSpec, template: String, cover: String, folder: String, start: BoardTemplate? = null) = io(tr("Menyiapkan buku…"), { nb: Notebook -> actions.openBook(nb, 0) }) {
+        notebooks.create(name, paper, template, start?.plan()).copy(cover = cover, folder = folder, shelfUpdatedAt = System.currentTimeMillis()).also { notebooks.save(it) }
+    }
+
+    /** Salinan [nb] sebagai papan tulis; bukunya sendiri tidak berubah. */
+    fun toBoard(nb: Notebook) {
+        busy = tr("Menyusun halaman…")
+        io(tr("Menyusun halaman…"), { made: Notebook -> actions.openBook(made, 0) }) {
+            val book = notebooks.load(nb.id)
+            val name = tr("%1\$s (papan)", book.name.take(50))
+            BookBoard.make(store, notebooks, book, name) { n -> busy = tr("Menyusun halaman %1\$s dari %2\$s…", n, book.pages.size) }
+                .copy(cover = Covers.auto(name).code(), shelfUpdatedAt = System.currentTimeMillis()).also { notebooks.save(it) }
+        }
     }
 
     fun sample() = io(tr("Menyiapkan buku…"), { nb: Notebook -> actions.openBook(nb, 0) }) { SampleBook.create(store, notebooks, context.getString(R.string.sample_book_name)) }

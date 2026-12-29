@@ -79,6 +79,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::middleware('throttle:ai')->prefix('ai')->name('ai.')->group(function () {
             Route::post('summary', [AiController::class, 'summary'])->name('summary');
             Route::post('cards', [AiController::class, 'cards'])->name('cards');
+            Route::post('diagram', [AiController::class, 'diagram'])->name('diagram');
         });
 
         Route::get('notebooks', [NotebookController::class, 'index'])->name('notebooks.index');

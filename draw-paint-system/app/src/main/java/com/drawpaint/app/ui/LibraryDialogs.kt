@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.BoardTemplate
 import com.drawpaint.app.data.ArtworkSummary
 import com.drawpaint.app.data.Covers
 import com.drawpaint.app.data.Folders
@@ -168,14 +169,16 @@ internal fun DeleteSheet(books: List<Notebook>, sketches: List<ArtworkSummary>, 
 
 /** Papan tulis baru: nama, pola, dan warna latarnya. */
 @Composable
-internal fun NewBoardSheet(name: String, onDismiss: () -> Unit, onCreate: (String, PaperSpec) -> Unit) {
+internal fun NewBoardSheet(name: String, onDismiss: () -> Unit, onCreate: (String, PaperSpec, BoardTemplate?) -> Unit) {
     var text by remember { mutableStateOf(name) }
     var paper by remember { mutableStateOf(PaperSpec.board()) }
-    AppSheet(tr("Papan tulis baru"), onDismiss, width = 540.dp, note = tr("Ruang bebas 2,5 × 2,5 meter untuk menulis, menempel gambar, dan menyambung ide. Tidak ada tepi halaman."), footer = {
+    var template by remember { mutableStateOf<BoardTemplate?>(null) }
+    AppSheet(tr("Papan tulis baru"), onDismiss, width = 600.dp, note = tr("Ruang bebas 2,5 × 2,5 meter untuk menulis, menempel gambar, dan menyambung ide. Tidak ada tepi halaman."), footer = {
         AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
-        AppButton(tr("Buat papan"), { onCreate(text.trim(), paper) }, enabled = text.isNotBlank())
+        AppButton(tr("Buat papan"), { onCreate(text.trim(), paper, template) }, enabled = text.isNotBlank())
     }) {
         AppField(text, { text = it }, tr("Nama"))
+        BoardTemplates(paper, template) { template = it }
         BoardPaper(paper) { paper = it }
     }
 }

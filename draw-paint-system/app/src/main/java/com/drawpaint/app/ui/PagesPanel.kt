@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.drawpaint.app.data.ArtworkStore
+import com.drawpaint.app.data.BoardTemplate
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.Outline
 import com.drawpaint.app.data.OutlineEntry
@@ -85,7 +86,8 @@ internal class PagesActions(
     val canEdit: Boolean,
     val onGo: (Int) -> Unit,
     /** Halaman baru sesudah halaman ke-[after] (−1 = paling depan). */
-    val onAdd: (paper: PaperSpec, template: PageTemplate?, after: Int) -> Unit,
+    /** start = isi awal, untuk papan tulis. */
+    val onAdd: (paper: PaperSpec, template: PageTemplate?, after: Int, start: BoardTemplate?) -> Unit,
     val onDuplicate: (Int) -> Unit,
     val onReorder: (List<String>) -> Unit,
     val onBookmark: (String) -> Unit,
@@ -158,7 +160,7 @@ internal fun PagesPanel(session: NoteSession, store: ArtworkStore, refresh: Int,
         }
     }
 
-    adding?.let { at -> if (at in nb.pages.indices) AddPageSheet(nb, at, store, { adding = null }) { paper, t, after -> adding = null; a.onAdd(paper, t, after) } else adding = null }
+    adding?.let { at -> if (at in nb.pages.indices) AddPageSheet(nb, at, store, { adding = null }) { paper, t, after, start -> adding = null; a.onAdd(paper, t, after, start) } else adding = null }
     naming?.let { id -> OutlineSheet(nb, id, store, { naming = null }) { naming = null; a.onNotebook(it) } }
     templating?.let { id ->
         NameSheet(tr("Simpan sebagai template"), "", tr("Simpan"), { templating = null }, tr("Nama template"),
@@ -463,7 +465,8 @@ private fun ColumnScope.MarksTab(session: NoteSession, store: ArtworkStore, refr
 
 /** Halaman baru: letaknya dan kertasnya. */
 @Composable
-internal fun AddPageSheet(nb: Notebook, at: Int, store: ArtworkStore, onDismiss: () -> Unit, onAdd: (PaperSpec, PageTemplate?, after: Int) -> Unit) {
+internal fun AddPageSheet(nb: Notebook, at: Int, store: ArtworkStore, onDismiss: () -> Unit, onAdd: (PaperSpec, PageTemplate?, after: Int, BoardTemplate?) -> Unit) {
+    var start by remember { mutableStateOf<BoardTemplate?>(null) }
     var where by remember { mutableIntStateOf(1) }
     var board by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf(nb.paper.forPage(true)) }
@@ -474,12 +477,12 @@ internal fun AddPageSheet(nb: Notebook, at: Int, store: ArtworkStore, onDismiss:
     val template = templates.firstOrNull { it.id == templateId }
     AppSheet(tr("Halaman baru"), onDismiss, width = 640.dp, footer = {
         AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
-        AppButton(tr("Tambah halaman"), { onAdd(if (board) open else paper, template.takeIf { !board }, when (where) { 0 -> at - 1; 1 -> at; else -> nb.pages.lastIndex }) }, icon = "add")
+        AppButton(tr("Tambah halaman"), { onAdd(if (board) open else paper, template.takeIf { !board }, when (where) { 0 -> at - 1; 1 -> at; else -> nb.pages.lastIndex }, start.takeIf { board }) }, icon = "add")
     }) {
         val last = at == nb.pages.lastIndex
         Segmented(listOfNotNull(0 to tr("Sebelum hal. %1\$s", at + 1), 1 to tr("Sesudah hal. %1\$s", at + 1), if (last) null else 2 to tr("Paling akhir")), where, { where = it }, Modifier.fillMaxWidth())
         Segmented(listOf(false to tr("Halaman"), true to tr("Papan tulis")), board, { board = it }, Modifier.fillMaxWidth())
-        if (board) { BoardPaper(open) { open = it }; return@AppSheet }
+        if (board) { BoardTemplates(open, start) { start = it }; BoardPaper(open) { open = it }; return@AppSheet }
         PartTitle(tr("Kertas"), template?.name ?: paper.pattern.label)
         // Dibangun setelah daftar templatenya terbaca, supaya kelompok yang terbuka sesuai pilihannya.
         if (templateId.isEmpty() || templates.isNotEmpty()) PaperChooser(paper, template, templates, store, { paper = paper.copy(pattern = it, gap = 0f); templateId = "" }) { templateId = it.id }

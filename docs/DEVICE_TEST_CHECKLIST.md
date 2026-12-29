@@ -52,6 +52,9 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 38 | Taruh dua kertas tempel, hubungkan dengan panah, geser salah satunya | Panahnya ikut | |
 | 39 | Ketuk Pena yang sedang aktif, lalu geser dengan jari dan dengan pena | Halaman bergeser tanpa coretan. Ketuk Pena lagi untuk menulis | |
 | 40 | Gulir cepat melewati beberapa halaman PDF | Tidak ada kedipan | |
+| 41 | Pilih satu kertas tempel, ketuk **+** di sisinya, lalu geser kotak yang baru | Kotak baru tersambung panah, dan panahnya ikut | |
+| 42 | Sisipkan → Diagram dari AI, minta alur sederhana | Diagram muncul di tempat kosong dan kotaknya bisa diubah | |
+| 43 | Salin buku berisi tulisan tangan menjadi papan tulis | Semua halaman ada, tulisannya tajam, buku asli tidak berubah | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

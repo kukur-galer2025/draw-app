@@ -207,10 +207,14 @@ class NotebookStore(private val store: ArtworkStore) {
         return Notebook(id, name, paper, emptyList(), now, now)
     }
 
-    /** [template] = id template buatan sendiri untuk halaman pertama dan halaman berikutnya (kosong = pola kertas). */
-    fun create(name: String, paper: PaperSpec, template: String = ""): Notebook {
+    /**
+     * [template] = id template buatan sendiri untuk halaman pertama dan halaman berikutnya (kosong = pola kertas). [plan] = isi
+     * awal papan tulisnya.
+     */
+    fun create(name: String, paper: PaperSpec, template: String = "", plan: BoardPlan? = null): Notebook {
         val nb = createEmpty(name, paper).copy(template = template)
         val first = templatePage(nb, template, 1) ?: newPage(nb, paper, 1)
+        if (plan != null) BoardFill.plan(store, first, plan, paper)
         return nb.copy(pages = listOf(first)).also(::save)
     }
 
@@ -263,11 +267,12 @@ class NotebookStore(private val store: ArtworkStore) {
     /** Tanpa [paper] dan [template], halaman baru mengikuti bukunya (template buku, lalu pola kertasnya). */
     fun addPage(nb: Notebook, afterIndex: Int, paper: PaperSpec? = null, template: String? = null): Notebook = insertPage(nb, afterIndex, paper, template).first
 
-    /** Seperti [addPage], beserta id halaman barunya. */
-    fun insertPage(nb: Notebook, afterIndex: Int, paper: PaperSpec? = null, template: String? = null): Pair<Notebook, String> {
+    /** Seperti [addPage], beserta id halaman barunya. [plan] = isi awalnya. */
+    fun insertPage(nb: Notebook, afterIndex: Int, paper: PaperSpec? = null, template: String? = null, plan: BoardPlan? = null): Pair<Notebook, String> {
         val number = nb.pages.size + 1
         val tpl = template ?: if (paper == null) nb.template else ""
         val pageId = templatePage(nb, tpl, number) ?: newPage(nb, paper ?: nb.paper, number)
+        if (plan != null) BoardFill.plan(store, pageId, plan, paper ?: nb.paper)
         val pages = nb.pages.toMutableList().apply { add((afterIndex + 1).coerceIn(0, size), pageId) }
         return commit(nb, nb.copy(pages = pages)) to pageId
     }
@@ -534,6 +539,30 @@ object Flatten {
         c.drawColor(m.background)
         m.layers.forEach { draw(c, store, id, m, it, it.blend) }
         return out
+    }
+
+    /**
+     * Yang tidak bisa menjadi goresan atau benda di halaman [id]: kertas dari PDF, pindaian, dan template, beserta lukisan dan
+     * tulisan lama yang berupa piksel. Null = tidak ada. [book] = kertas bukunya.
+     */
+    fun sheet(store: ArtworkStore, id: String, book: PaperSpec): Bitmap? {
+        val m = store.meta(id)
+        val pick = printed(store, id, m, book)
+        if (pick.isEmpty()) return null
+        return Bitmap.createBitmap(m.width, m.height, Bitmap.Config.ARGB_8888).also { out ->
+            val c = Canvas(out)
+            c.drawColor(m.background)
+            pick.forEach { draw(c, store, id, m, it, it.blend) }
+        }
+    }
+
+    /** Halaman [id] punya isi yang bukan goresan atau benda; lihat [sheet]. */
+    fun printed(store: ArtworkStore, id: String, book: PaperSpec): Boolean = printed(store, id, store.meta(id), book).isNotEmpty()
+
+    private fun printed(store: ArtworkStore, id: String, m: DocMeta, book: PaperSpec): List<LayerMeta> {
+        val used = (PagePaper.sheet(store, id, book) as? PagePaper.Sheet.Drawn)?.used
+        val drawn = used != null && used.template.isEmpty() && (used.paper.plain || used.paper.pattern == PaperPattern.BLANK || used.paper.pattern.gapMm > 0f)
+        return m.layers.filter { l -> l.visible && (l.type == LayerType.RASTER || l.type == LayerType.IMAGE) && (l.name != NotebookStore.PAPER_LAYER || !drawn) && store.hasPixels(id, l.id) }
     }
 
     /** Seperti [page], tetapi sebelum goresan dan benda [hidden] ditambahkan. */
