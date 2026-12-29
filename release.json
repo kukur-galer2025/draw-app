@@ -1,12 +1,12 @@
 {
-  "version_code": 14,
-  "version_name": "0.15.0",
-  "size": 22099328,
-  "sha256": "8d9d1a6b9c878058c9a6415c0ca932bb761f08ab68308a764fbc7e8fbdac1963",
+  "version_code": 15,
+  "version_name": "0.16.0",
+  "size": 22164860,
+  "sha256": "520fd8bea49bed07c0f7dfdd30cd1bbf93b59662896a5232d502432287730a1d",
   "notes": [
-    "Papan tulis luas dengan kertas tempel, panah penghubung, dan peta kecil",
-    "Ketuk alat yang aktif sekali lagi untuk melepasnya, lalu gulir tanpa mencoret",
-    "Tambah halaman di atas atau di bawah lewat tombol +",
-    "Layar tidak lagi berkedip saat menggulir"
+    "Papan tulis: ketuk + di sisi kotak untuk menambah kotak yang sudah tersambung",
+    "Delapan template papan dan garis penghubung siku",
+    "Diagram dari AI: tulis permintaanmu, hasilnya bisa diubah",
+    "Salin buku jadi papan tulis. Minta teman ikut memperbarui"
   ]
 }
