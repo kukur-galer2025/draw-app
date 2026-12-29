@@ -76,6 +76,17 @@ object SharpZoom {
         return floatArrayOf((d * ex - c * ey) / det, (a * ey - b * ex) / det)
     }
 
+    /** Persegi dokumen yang memuat kotak piksel [part] (x, y dari baris 0, lebar, tinggi) di sasaran [w] x [h] dengan [mvp], dilebihkan satu piksel. */
+    fun docBox(mvp: FloatArray, part: IntArray, w: Int, h: Int, out: FloatArray) {
+        val sub = mvp.copyOf()
+        // Kotaknya dijadikan seluruh layar, lalu dibaca seperti biasa.
+        val kx = w / (part[2] + 2f); val ky = h / (part[3] + 2f)
+        val mx = (part[0] + part[2] / 2f) / w * 2f - 1f; val my = (part[1] + part[3] / 2f) / h * 2f - 1f
+        for (k in intArrayOf(0, 4)) { sub[k] = mvp[k] * kx; sub[k + 1] = mvp[k + 1] * ky }
+        sub[12] = (mvp[12] - mx) * kx; sub[13] = (mvp[13] - my) * ky
+        if (!visibleRect(sub, out)) out.fill(0f)
+    }
+
     fun intersects(b: FloatArray, r: FloatArray) = b[2] >= r[0] && b[0] <= r[2] && b[3] >= r[1] && b[1] <= r[3]
 
     /** Kotak dokumen (l, t, r, b) -> piksel tujuan seukuran [w] x [h] untuk glScissor: x, y (dari baris 0), lebar, tinggi. */

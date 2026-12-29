@@ -94,7 +94,7 @@ object ObjectArt {
  *
  * [background] menjalankan pekerjaan di luar thread GL; [redraw] meminta layar digambar lagi setelah sekian milidetik.
  */
-class ObjectPainter(private val background: (() -> Unit) -> Unit, private val redraw: (Long) -> Unit) {
+class ObjectPainter(private val background: (() -> Unit) -> Unit, private val redraw: (Long) -> Unit, moveOn: () -> Unit) {
     private class PictureShader : QuadShader(HEADER + """
         uniform sampler2D u_tex;
         uniform vec4 u_crop;
@@ -122,6 +122,10 @@ class ObjectPainter(private val background: (() -> Unit) -> Unit, private val re
     private var pictureBytes = 0L
     private val asked = ConcurrentHashMap<String, Boolean>()
     private var missing = 0
+    private val moving = MovingPictures(background, moveOn) { redraw(0L) }
+
+    /** [o] berisi GIF yang bergerak, jadi harus digambar langsung di layar. */
+    fun moves(o: PageObject) = o.image != null && moving.moves(o.image)
 
     /** Teks di layar, per benda. [k] = piksel per ukuran asli saat digambar. */
     private class TextTiles(val k: Float, val fonts: Int) {
@@ -139,6 +143,7 @@ class ObjectPainter(private val background: (() -> Unit) -> Unit, private val re
     /** Awal satu gambar layar; [scale] = piksel layar per px dokumen. Selama zoom masih berubah, teks memakai tekstur lama. */
     fun begin(scale: Float) {
         frame++
+        moving.begin()
         zooming = abs(scale / lastScale.coerceAtLeast(1e-6f) - 1f) > SAME
         lastScale = scale
     }
@@ -155,6 +160,7 @@ class ObjectPainter(private val background: (() -> Unit) -> Unit, private val re
     fun clear() {
         pictures.values.forEach { it.image.release() }
         pictures.clear(); pictureBytes = 0L
+        moving.clear()
         texts.values.forEach { t -> t.tiles.values.forEach { it?.release() } }
         texts.clear()
     }
@@ -180,7 +186,7 @@ class ObjectPainter(private val background: (() -> Unit) -> Unit, private val re
     private fun picture(o: PageObject, q: FloatArray, mvp: FloatArray, scale: Float, alpha: Float, screen: Boolean) {
         val w = ObjectMath.scaleX(q, 1f) * scale; val h = ObjectMath.scaleY(q, 1f) * scale
         if (w < 0.05f || h < 0.05f) return
-        val tex = o.image?.let { texture(it, w / o.crop.width, h / o.crop.height, screen) }
+        val tex = o.image?.let { (if (screen) moving.texture(it) else null) ?: texture(it, w / o.crop.width, h / o.crop.height, screen) }
         // Sedikit lebih besar daripada gambarnya, supaya tepinya bisa dihaluskan.
         val ex = 1f / w; val ey = 1f / h
         val m = ObjectMath.matrix(q, 1f, 1f)

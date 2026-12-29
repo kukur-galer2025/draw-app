@@ -78,6 +78,26 @@ class TrashCloudTest {
         assertNotEquals(rid, again.remoteId); assertEquals(1, remotePages(again.remoteId).size)
     }
 
+    @Test fun deletingForGoodAlsoClearsTheServerTrash() = runBlocking<Unit> {
+        val gone = book("Selesai", 1); val kept = book("Masih di cloud", 1)
+        val rid = CloudSync.publish(cloud, store, books, gone).remoteId; val rid2 = CloudSync.publish(cloud, store, books, kept).remoteId
+        cloud.deleteRemote(rid)
+        books.delete(gone, remoteDeleted = true)
+        books.delete(kept) // hanya dari perangkat ini
+        suspend fun serverTrash() = cloud.api.get("/api/v1/notebooks-trash").getJSONArray("data").objects().map { it.getString("id") }
+        assertEquals(listOf(rid), serverTrash())
+
+        // Tanpa server: perangkat tetap bersih, dan pemanggilnya tahu salinan cloud masih ada.
+        val items = Trash(store).list()
+        assertFalse(CloudSync.removeTrash(null, store, items.filter { it.remoteDeleted }))
+        assertEquals(1, Trash(store).list().size); assertEquals(listOf(rid), serverTrash())
+
+        assertTrue(CloudSync.removeTrash(cloud, store, items))
+        assertTrue(Trash(store).list().isEmpty()); assertTrue(serverTrash().isEmpty())
+        assertTrue(cloud.listRemote().any { it.id == rid2 })
+        assertTrue(CloudSync.removeTrash(cloud, store, items)) // sudah tidak ada di server
+    }
+
     @Test fun signedOutRestoreDoesNotCollideWithTheServerTrashLater() = runBlocking<Unit> {
         val nb = book("Kimia", 1)
         val rid = CloudSync.publish(cloud, store, books, nb).remoteId

@@ -21,20 +21,20 @@ class InkClip(
     val width get() = bounds[2] - bounds[0]
     val height get() = bounds[3] - bounds[1]
 
-    /** Skala supaya ukurannya di kertas tetap sama dalam milimeter, dikecilkan bila tidak muat di halaman tujuan. */
-    fun scaleFor(targetPxPerMm: Float?, docW: Int, docH: Int): Float {
+    /** Skala supaya ukurannya di kertas tetap sama dalam milimeter, dikecilkan bila tidak muat di halaman tujuan. [free] = tujuannya tanpa tepi. */
+    fun scaleFor(targetPxPerMm: Float?, docW: Int, docH: Int, free: Boolean = false): Float {
         val same = if (pxPerMm != null && targetPxPerMm != null) targetPxPerMm / pxPerMm else 1f
-        return min(same, min(docW * FIT / max(1f, width), docH * FIT / max(1f, height)))
+        return if (free) same else min(same, min(docW * FIT / max(1f, width), docH * FIT / max(1f, height)))
     }
 
     /** Pojok kiri atas supaya isi berukuran [w] x [h] berpusat di ([cx], [cy]) tanpa keluar halaman. */
-    fun topLeft(w: Float, h: Float, cx: Float, cy: Float, docW: Int, docH: Int): FloatArray =
-        floatArrayOf((cx - w / 2f).coerceIn(0f, max(0f, docW - w)), (cy - h / 2f).coerceIn(0f, max(0f, docH - h)))
+    fun topLeft(w: Float, h: Float, cx: Float, cy: Float, docW: Int, docH: Int, free: Boolean = false): FloatArray =
+        if (free) floatArrayOf(cx - w / 2f, cy - h / 2f) else floatArrayOf((cx - w / 2f).coerceIn(0f, max(0f, docW - w)), (cy - h / 2f).coerceIn(0f, max(0f, docH - h)))
 
     /** Goresan dalam koordinat halaman tujuan berukuran [docW] x [docH], berpusat di ([cx], [cy]). */
-    fun place(targetPxPerMm: Float?, docW: Int, docH: Int, cx: Float, cy: Float): Placed {
-        val s = scaleFor(targetPxPerMm, docW, docH)
-        val (x, y) = topLeft(width * s, height * s, cx, cy, docW, docH)
+    fun place(targetPxPerMm: Float?, docW: Int, docH: Int, cx: Float, cy: Float, free: Boolean = false): Placed {
+        val s = scaleFor(targetPxPerMm, docW, docH, free)
+        val (x, y) = topLeft(width * s, height * s, cx, cy, docW, docH, free)
         val moved = strokes.mapValues { (_, list) ->
             list.map { v ->
                 v.mapPoints { p -> p[0] = x + (p[0] - bounds[0]) * s; p[1] = y + (p[1] - bounds[1]) * s }

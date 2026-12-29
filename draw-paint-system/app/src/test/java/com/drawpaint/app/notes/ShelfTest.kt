@@ -66,6 +66,14 @@ class ShelfTest {
         assertEquals(listOf("e"), Shelf.apply(list, ShelfFilter.Folder("Semester 3"), ShelfSort.RECENT, "modul").map { it.id })
     }
 
+    @Test fun whiteboardsLiveInFoldersToo() {
+        val list = books + book("w", "Papan ide", 500, folder = "Semester 3").copy(paper = PaperSpec.board())
+        assertEquals(listOf("w"), Shelf.apply(list, ShelfFilter.Boards, ShelfSort.RECENT).map { it.id })
+        assertEquals(4, Shelf.apply(list, ShelfFilter.Books, ShelfSort.RECENT).size)
+        assertEquals(listOf("w", "a", "b"), Shelf.apply(list, ShelfFilter.Folder("Semester 3"), ShelfSort.RECENT).map { it.id })
+        assertEquals(3, com.drawpaint.app.data.Folders.tree(emptyList(), list).single { it.path == "Semester 3" }.total)
+    }
+
     @Test fun outlineFollowsPageOrder() {
         var nb = book("x", "Catatan", 1).copy(pages = listOf("p1", "p2", "p3", "p4"))
         nb = Outline.set(nb, "p3", "  Bab 2   Turunan ", 0)

@@ -88,6 +88,8 @@ object TextArt {
         val r = ShapeLines.room(s.kind)
         val inner = max(spec.size, o.width * r[0] - s.line - spec.size * 0.7f)
         val b = fit(spec.copy(wrap = inner, room = 0f, pad = 0f, fill = 0), typing)
+        // Nama bingkai di pojok kiri atasnya, supaya tidak menimpa isinya.
+        if (s.frame) return Words(b, s.line + spec.size * 0.4f, s.line + spec.size * 0.25f)
         return Words(b, o.width * r[2] - b.width / 2, o.height * r[3] - b.height / 2)
     }
 
@@ -190,6 +192,49 @@ object TextArt {
         return if (abs(x - spec.pad - center) <= spec.size * 0.7f + reach) para else -1
     }
 
+    // ---------------------------------------------------------------- alamat web
+
+    /** Alamat web di titik ([x], [y]) pada kotak teks [o] (dalam ukuran aslinya); null = tidak ada. */
+    fun linkAt(o: PageObject, x: Float, y: Float, reach: Float): String? = o.text?.let { spec ->
+        linkAreas(spec).firstOrNull { (_, r) -> x >= r[0] - reach && x <= r[2] + reach && y >= r[1] - reach / 2 && y <= r[3] + reach / 2 }?.first
+    }
+
+    /** Setiap alamat web di benda [s] dan kotak luarnya di halaman; alamat yang terlipat punya satu kotak per baris. */
+    fun links(s: VectorStroke): List<Pair<String, FloatArray>> {
+        if (texts(s.obj ?: return emptyList()).none { WebLinks.find(it.body.text).isNotEmpty() }) return emptyList()
+        return all(s).flatMap { w ->
+            val o = w.obj!!
+            val m = ObjectMath.matrix(w.quad, o.width, o.height)
+            linkAreas(o.text!!).map { (url, r) ->
+                val xs = FloatArray(4); val ys = FloatArray(4)
+                for (i in 0 until 4) {
+                    val x = if (i == 0 || i == 3) r[0] else r[2]; val y = if (i < 2) r[1] else r[3]
+                    xs[i] = m[0] * x + m[2] * y + m[4]; ys[i] = m[1] * x + m[3] * y + m[5]
+                }
+                url to floatArrayOf(xs.min(), ys.min(), xs.max(), ys.max())
+            }
+        }
+    }
+
+    /** Alamat web di semua tulisan [o], tanpa yang berulang. */
+    fun addresses(o: PageObject): List<String> = texts(o).flatMap { t -> WebLinks.find(t.body.text).map { it.url } }.distinct()
+
+    private fun texts(o: PageObject): List<TextSpec> = if (Tables.of(o)) (0 until Tables.count(o)).mapNotNull { Tables.text(o, it) } else listOfNotNull(o.text)
+
+    private fun linkAreas(spec: TextSpec): List<Pair<String, FloatArray>> {
+        val found = WebLinks.find(spec.body.text)
+        if (found.isEmpty()) return emptyList()
+        val l = layout(spec)
+        return found.flatMap { f ->
+            (l.getLineForOffset(f.from)..l.getLineForOffset(f.to - 1)).map { line ->
+                val a = max(f.from, l.getLineStart(line))
+                val x0 = l.getPrimaryHorizontal(a)
+                val x1 = if (f.to >= l.getLineVisibleEnd(line)) (if (l.getParagraphDirection(line) > 0) l.getLineRight(line) else l.getLineLeft(line)) else l.getPrimaryHorizontal(f.to)
+                f.url to floatArrayOf(spec.pad + min(x0, x1), spec.pad + l.getLineTop(line), spec.pad + max(x0, x1), spec.pad + l.getLineBottom(line))
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- gaya -> span
 
     /** Tanda span milik aplikasi, supaya span milik papan ketik tidak ikut terhapus. */
@@ -221,6 +266,7 @@ object TextArt {
             }
             at = end + 1
         }
+        for (f in WebLinks.find(body.text)) want.add(Want(Address(body.styleAt(f.from).color ?: spec.color), f.from, f.to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE))
         val old = text.getSpans(0, text.length, Mine::class.java)
         val keep = HashSet<Want>()
         for (span in old) {
@@ -240,7 +286,7 @@ object TextArt {
             updateMeasureState(p)
             style.color?.let { p.color = it }
             style.marker?.let { p.bgColor = it }
-            if (style.underline) p.isUnderlineText = true
+            if (style.underline) underline(p)
             if (style.strike) p.isStrikeThruText = true
         }
     }
@@ -251,6 +297,21 @@ object TextArt {
             p.color = (p.color and 0xFFFFFF) or ((Color.alpha(p.color) * 0.5f).roundToInt() shl 24)
             p.isStrikeThruText = true
         }
+    }
+
+    /** Alamat web: biru dan bergaris bawah. Birunya mengikuti terang [ink], supaya terbaca di kertas gelap. */
+    private data class Address(val ink: Int) : CharacterStyle(), UpdateAppearance, Mine {
+        override fun updateDrawState(p: TextPaint) {
+            val bright = Color.red(ink) * 0.3f + Color.green(ink) * 0.59f + Color.blue(ink) * 0.11f > 150f
+            p.color = ((if (bright) 0x8AB8FF else 0x1A5FD0)) or (Color.alpha(p.color) shl 24)
+            underline(p)
+        }
+    }
+
+    /** Garis bawah setebal hurufnya di ukuran berapa pun; bawaannya paling tipis satu piksel, terlalu tebal di papan yang hurufnya beberapa piksel. */
+    private fun underline(p: TextPaint) {
+        p.underlineColor = p.color
+        p.underlineThickness = p.textSize * 0.055f
     }
 
     /** Lebar satu tingkat daftar, jarak tanda ke tulisan, dan sisi kotak centang; kali ukuran huruf. */

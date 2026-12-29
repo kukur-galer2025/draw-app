@@ -277,9 +277,9 @@ object ObjectMath {
 
     /**
      * [quad] yang tegak digeser ke tempat kosong terdekat di bawah atau di atas benda [taken], berjarak [gap]. Kalau halamannya
-     * penuh, digeser miring secukupnya supaya tidak menutupi benda lain tepat di tempat yang sama.
+     * penuh, digeser miring secukupnya supaya tidak menutupi benda lain tepat di tempat yang sama. [low] = tepi kiri dan atasnya.
      */
-    fun clearOf(quad: FloatArray, taken: List<FloatArray>, gap: Float, docW: Float, docH: Float): FloatArray {
+    fun clearOf(quad: FloatArray, taken: List<FloatArray>, gap: Float, docW: Float, docH: Float, low: Float = 0f): FloatArray {
         val l = quad[0]; val t = quad[1]; val w = quad[2] - quad[0]; val h = quad[5] - quad[1]
         class Box(q: FloatArray) {
             val l = minOf(q[0], q[2], minOf(q[4], q[6])); val r = maxOf(q[0], q[2], maxOf(q[4], q[6]))
@@ -288,11 +288,11 @@ object ObjectMath {
         val boxes = taken.map { Box(it) }.filter { it.l < l + w && it.r > l }
         fun free(y: Float) = boxes.none { it.t < y + h && it.b > y }
         if (free(t)) return quad
-        val y = boxes.flatMap { listOf(it.b + gap, it.t - gap - h) }.filter { it >= 0f && it + h <= docH && free(it) }.minByOrNull { kotlin.math.abs(it - t) }
+        val y = boxes.flatMap { listOf(it.b + gap, it.t - gap - h) }.filter { it >= low && it + h <= docH && free(it) }.minByOrNull { kotlin.math.abs(it - t) }
         if (y != null) return upright(l, y, w, h)
         var n = 0
         while (n < 20 && taken.any { kotlin.math.abs(it[0] - l - n * gap) < gap / 2 && kotlin.math.abs(it[1] - t - n * gap) < gap / 2 }) n++
-        return upright((l + n * gap).coerceIn(0f, max(0f, docW - w)), (t + n * gap).coerceIn(0f, max(0f, docH - h)), w, h)
+        return upright((l + n * gap).coerceIn(low, max(low, docW - w)), (t + n * gap).coerceIn(low, max(low, docH - h)), w, h)
     }
 
     /**

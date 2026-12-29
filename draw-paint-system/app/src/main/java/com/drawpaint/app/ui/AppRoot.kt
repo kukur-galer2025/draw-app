@@ -318,10 +318,11 @@ fun DrawPaintRoot(
     // ================================================================ berkas dari pengguna atau aplikasi lain
     val importTask = rememberImportTask()
     /** Dokumen terakhir dan namanya; dilanjutkan sendiri kalau ternyata pengguna harus masuk dulu. */
-    var docWaiting by remember { mutableStateOf<Pair<Uri, String?>?>(null) }
-    fun importDoc(uri: Uri, name: String? = null) {
-        docWaiting = uri to name
-        importTask.importBook(context, cloud, store, notebooks, uri, name) { nb ->
+    var docWaiting by remember { mutableStateOf<Triple<Uri, String?, String>?>(null) }
+    fun importDoc(uri: Uri, name: String? = null, folder: String = "") {
+        docWaiting = Triple(uri, name, folder)
+        importTask.importBook(context, cloud, store, notebooks, uri, name) { made ->
+            val nb = if (folder.isEmpty()) made else notebooks.updateShelf(made) { it.copy(folder = folder) }
             docWaiting = null
             shelfVersion++
             toast(tr("%1\$s halaman diimpor", nb.pages.size))
@@ -332,7 +333,7 @@ fun DrawPaintRoot(
     var signingInForDoc by remember { mutableStateOf(false) }
     LaunchedEffect(cloudUser?.id, accountOpen) {
         if (!signingInForDoc) return@LaunchedEffect
-        if (cloudUser != null) { signingInForDoc = false; accountOpen = false; docWaiting?.let { (uri, name) -> importDoc(uri, name) } }
+        if (cloudUser != null) { signingInForDoc = false; accountOpen = false; docWaiting?.let { (uri, name, folder) -> importDoc(uri, name, folder) } }
         else if (!accountOpen) signingInForDoc = false
     }
 

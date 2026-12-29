@@ -17,8 +17,8 @@ android {
         applicationId = "com.drawpaint.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 15
-        versionName = "0.16.0"
+        versionCode = 16
+        versionName = "0.17.0"
         // POCO Pad M1 dan HP Android memakai ARM; library x86 (untuk emulator) tidak ikut supaya APK lebih kecil.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         // Khusus mencoba di emulator PC: gradlew assembleDebug -Pemulator
@@ -34,6 +34,7 @@ android {
         }
     }
     buildTypes {
+        debug { isDebuggable = false } //UJI
         release {
             isMinifyEnabled = true
             isShrinkResources = true

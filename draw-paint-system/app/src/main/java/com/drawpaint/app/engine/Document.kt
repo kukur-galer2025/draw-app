@@ -64,6 +64,14 @@ data class VectorStroke(
         get() {
             cachedBox?.let { return it }
             if (points.size < Stroke.POINT_STRIDE) return null
+            if (obj?.shape?.straight == true) {
+                // Garis siku dan lengkung keluar jauh dari kotaknya, tetapi biasanya hanya ke satu sisi.
+                val p = shapeLines()[0]
+                val m = 1f + ShapeLines.margin(obj.shape, obj.width) * max(ObjectMath.scaleX(quad, obj.width), ObjectMath.scaleY(quad, obj.height))
+                val o = floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+                for (k in 0 until p.size / 2) { o[0] = min(o[0], p[k * 2] - m); o[1] = min(o[1], p[k * 2 + 1] - m); o[2] = max(o[2], p[k * 2] + m); o[3] = max(o[3], p[k * 2 + 1] + m) }
+                return o.also { cachedBox = it }
+            }
             if (obj != null) return FrameMath.boundsOf(quad).let {
                 val m = 1f + if (obj.shape == null) 0f else obj.outset * max(ObjectMath.scaleX(quad, obj.width), ObjectMath.scaleY(quad, obj.height))
                 floatArrayOf(it[0] - m, it[1] - m, it[2] + m, it[3] + m)
@@ -125,7 +133,16 @@ data class VectorStroke(
 
     /** Benda ini kena ketukan di ([x], [y]). Bentuk yang tidak diisi hanya kena di garisnya, supaya yang ada di dalamnya bisa diketuk. */
     fun hit(x: Float, y: Float, reach: Float) =
-        if (obj?.shape != null && obj.text == null && !Tables.of(obj)) onShape(x, y, reach) else ObjectMath.hit(quad, x, y, reach)
+        if (obj?.shape?.frame == true) onShape(x, y, reach, inside = false) || onTitle(x, y, reach)
+        else if (obj?.shape != null && obj.text == null && !Tables.of(obj)) onShape(x, y, reach) else ObjectMath.hit(quad, x, y, reach)
+
+    /** ([x], [y]) mengenai nama bingkai ini, di pojok kiri atasnya. */
+    private fun onTitle(x: Float, y: Float, reach: Float): Boolean {
+        val t = obj?.text?.takeIf { it.body.length > 0 } ?: return false
+        val p = ObjectMath.inside(quad, obj.width, obj.height, x, y) ?: return false
+        val m = reach / max(1e-4f, ObjectMath.scaleX(quad, obj.width))
+        return p[0] > -m && p[1] > -m && p[0] < min(obj.width, t.size * (0.7f * t.body.length + 1f)) + m && p[1] < t.size * 1.7f + m
+    }
 
     fun stamps(): StampList {
         if (obj != null) return StampList(1)

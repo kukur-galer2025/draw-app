@@ -195,12 +195,15 @@ class SyncSession(
             ready.complete(Unit)
             connect()
         }
-        scope.launch { ready.await(); for (s in pushSignal) { delay(120); withContext(worker) { pushNow() } } }
-        scope.launch { ready.await(); while (true) { delay(LIVE_INTERVAL_MS); withContext(worker) { soundLock.withLock { pushLive() } } } }
-        scope.launch { ready.await(); while (true) { delay(PREVIEW_INTERVAL_MS); withContext(worker) { pushPreviews() } } }
+        scope.launch { ready.await(); for (s in pushSignal) { delay(120); withContext(worker) { reaching { pushNow() } } } }
+        scope.launch { ready.await(); while (true) { delay(LIVE_INTERVAL_MS); withContext(worker) { reaching { soundLock.withLock { pushLive() } } } } }
+        scope.launch { ready.await(); while (true) { delay(PREVIEW_INTERVAL_MS); withContext(worker) { reaching { pushPreviews() } } } }
     }
 
-    private fun onWorker(block: suspend () -> Unit) = scope.launch(worker) { ready.await(); block() }
+    private fun onWorker(block: suspend () -> Unit) = scope.launch(worker) { ready.await(); reaching(block) }
+
+    /** Server bisa tidak terjangkau kapan saja: itu menjadi status buku ini, bukan galat yang menghentikan aplikasi. */
+    private suspend fun reaching(block: suspend () -> Unit) { try { block() } catch (e: IOException) { failed(e) } }
 
     fun stop() {
         onWorker {
@@ -588,16 +591,19 @@ class SyncSession(
             val batch = link.outbox.take(100)
             val ops = JSONArray()
             val sent = ArrayList<JSONObject>()
-            for (op in batch) {
-                val local = op.text("local_page")
-                val remote = link.pages[local] ?: ensureRemotePage(local)
-                if (remote == null) { link.outbox.remove(op); continue }
-                ops.put(JSONObject().put("client_op_id", op.getString("client_op_id")).put("type", op.getString("type"))
-                    .put("page_id", remote).put("payload", op.getJSONObject("payload")))
-                sent.add(op)
-            }
-            if (ops.length() == 0) { save(); continue }
+            // Yang ditolak server bisa juga halaman barunya; goresannya belum dikirim, jadi tetap di antrean.
+            var sending = false
             try {
+                for (op in batch) {
+                    val local = op.text("local_page")
+                    val remote = link.pages[local] ?: ensureRemotePage(local)
+                    if (remote == null) { link.outbox.remove(op); continue }
+                    ops.put(JSONObject().put("client_op_id", op.getString("client_op_id")).put("type", op.getString("type"))
+                        .put("page_id", remote).put("payload", op.getJSONObject("payload")))
+                    sent.add(op)
+                }
+                if (ops.length() == 0) { save(); continue }
+                sending = true
                 val res = cloud.api.post("/api/v1/notebooks/${link.remoteId}/ops", JSONObject().put("ops", ops), socketId())
                 link.outbox.removeAll(sent.toSet())
                 // Kalau op kita langsung menyambung seq terakhir, majukan seq tanpa menarik ulang.
@@ -612,6 +618,7 @@ class SyncSession(
                 backoff = 2000L
                 _status.value = SyncStatus(SyncState.SYNCED, pending = link.outbox.size)
             } catch (e: ApiException) {
+                if (!sending && e.status != 429) { failed(e); return }
                 when (e.status) {
                     403, 404 -> { failed(e); return }
                     422 -> { link.outbox.removeAll(sent.toSet()); save() } // data ditolak: buang agar antrean tidak macet

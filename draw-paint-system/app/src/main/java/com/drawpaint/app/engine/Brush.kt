@@ -78,6 +78,15 @@ data class BrushSettings(
      */
     val px: Float = 1f,
 ) {
+    /** Tepinya keras dan isinya rata, jadi stamp yang berimpit tidak menambah apa pun. */
+    val solid get() = hardness >= 0.85f && grain == 0f && dual == 0f && wet == 0f && scatter == 0f && sizeJitter == 0f && angleJitter == 0f &&
+        opacityJitter == 0f && tipId == null
+
+    /** Stamp kedua kuas bisa digambar dalam satu perintah; ukuran dan kepekatannya sudah ada di stampnya. */
+    fun drawsLike(o: BrushSettings) = this === o || color == o.color && hardness == o.hardness && grain == o.grain && grainScale == o.grainScale &&
+        fine == o.fine && aspect == o.aspect && dual == o.dual && dualScale == o.dualScale && grainPressure == o.grainPressure &&
+        tipId == o.tipId && px == o.px && opacity == o.opacity
+
     /** Kuas ini di halaman berkerapatan [pxPerMm]: garis dan teksturnya sama halusnya dengan di halaman biasa. */
     fun onPage(pxPerMm: Float): BrushSettings {
         val f = finePx(pxPerMm)
@@ -297,11 +306,59 @@ class StampList(initialCapacity: Int = 256) {
         return true
     }
 
+    /** Kotak tiap [PIECE] stamp berurutan (kiri, atas, kanan, bawah), supaya potongan di luar area dilewati sekaligus; diisi [pack]. */
+    var boxes: FloatArray? = null
+        private set
+
+    /** Selesai diisi dan akan disimpan lama: lepas ruang kosong di ujungnya dan catat kotak tiap potongannya. */
+    fun pack() {
+        if (data.size > max(1, size) * STRIDE) data = data.copyOf(max(1, size) * STRIDE)
+        if (size <= PIECE) return
+        val out = FloatArray((size + PIECE - 1) / PIECE * 4)
+        for (k in 0 until out.size / 4) {
+            var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+            for (i in k * PIECE until minOf(size, (k + 1) * PIECE)) {
+                val x = x(i); val y = y(i); val rad = r(i)
+                l = minOf(l, x - rad); t = minOf(t, y - rad); r = maxOf(r, x + rad); b = maxOf(b, y + rad)
+            }
+            out[k * 4] = l; out[k * 4 + 1] = t; out[k * 4 + 2] = r; out[k * 4 + 3] = b
+        }
+        boxes = out
+    }
+
+    /**
+     * Buang stamp yang jaraknya dari stamp sebelumnya tidak terlihat bila satu piksel dokumen = [scale] piksel layar. Hanya untuk
+     * kuas yang [BrushSettings.solid]: garisnya sama saja karena stampnya pekat dan saling menutup. [aspect] = rasio ujungnya.
+     */
+    fun thin(scale: Float, aspect: Float) {
+        if (size < 3) return
+        for (i in 0 until size) if (a(i) < 0.99f) return
+        var kept = 1
+        for (i in 1 until size) {
+            val j = kept - 1
+            val r = max(minOf(r(i), r(j)) * aspect * scale, 0.5f)
+            val gap = minOf(THIN_PX, r / 2) / scale
+            val dx = x(i) - x(j); val dy = y(i) - y(j)
+            if (i < size - 1 && dx * dx + dy * dy < gap * gap && kotlin.math.abs(r(i) - r(j)) * scale < SWELL_PX) continue
+            if (kept != i) System.arraycopy(data, i * STRIDE, data, kept * STRIDE, STRIDE)
+            kept++
+        }
+        size = kept
+    }
+
     private fun ensure(count: Int) {
         if (count * STRIDE > data.size) data = data.copyOf(max(count * STRIDE, data.size * 2))
     }
 
-    companion object { const val STRIDE = 6 }
+    companion object {
+        const val STRIDE = 6
+        /** Banyaknya stamp per kotak di [boxes]. */
+        const val PIECE = 64
+        /** Jarak terjauh antar stamp dalam piksel layar; lekuk di tepi garisnya di bawah sepersepuluh piksel. */
+        private const val THIN_PX = 1f
+        /** Beda jari-jari yang masih boleh dilewati, dalam piksel layar. */
+        private const val SWELL_PX = 0.2f
+    }
 }
 
 /**

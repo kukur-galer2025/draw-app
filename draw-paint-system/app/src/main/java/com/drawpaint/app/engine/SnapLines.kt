@@ -18,7 +18,10 @@ object SnapLines {
     /** Selisih yang masih dianggap rata (px dokumen). */
     private const val SAME = 0.6f
 
-    /** [b] = kotak yang digeser (kiri, atas, kanan, bawah), [others] = kotak benda lain, [reach] = jarak terjauh untuk menempel. */
+    /**
+     * [b] = kotak yang digeser (kiri, atas, kanan, bawah), [others] = kotak benda lain, [reach] = jarak terjauh untuk menempel.
+     * [width] dan [height] NaN = tanpa halaman, jadi tidak ada tengahnya.
+     */
     fun of(b: FloatArray, others: List<FloatArray>, width: Float, height: Float, reach: Float): Result {
         val dx = shift(b, others, width, 0, reach); val dy = shift(b, others, height, 1, reach)
         val at = floatArrayOf(b[0] + (dx ?: 0f), b[1] + (dy ?: 0f), b[2] + (dx ?: 0f), b[3] + (dy ?: 0f))

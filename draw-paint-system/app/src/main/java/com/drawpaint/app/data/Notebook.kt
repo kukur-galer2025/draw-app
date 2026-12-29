@@ -86,6 +86,8 @@ data class Notebook(
     val source: String = "",
 ) {
     val isDocument get() = source == SOURCE_DOC
+    /** Papan tulis: ruang bebas, bukan buku berhalaman. */
+    val isBoard get() = !isDocument && paper.size.open
 
     companion object { const val SOURCE_DOC = "doc" }
 }

@@ -154,7 +154,7 @@ object Questions {
     private fun gapY(m: AudioMark, q: Question) = max(0f, max(m.t, q.t) - min(m.b, q.b))
     private fun gapX(m: AudioMark, q: Question) = max(0f, max(m.l, q.l) - min(m.r, q.r))
 
-    /** Potongan halaman untuk daftarnya: tanda tanya beserta tulisan di sebaris dengannya. */
+    /** Potongan halaman untuk daftarnya: tanda tanya beserta tulisan di sebaris dengannya. [w] 0 = halamannya tidak bertepi. */
     fun around(q: Question, w: Int, h: Int): FloatArray {
         val size = q.height.coerceIn(30f, 200f)
         val cy = (q.t + q.b) / 2f
@@ -162,6 +162,7 @@ object Questions {
         val wide = half * 2f * 3.4f
         // Tulisannya biasanya di sisi halaman yang lebih lapang.
         val l = if ((q.l + q.r) / 2f < w / 2f) q.l - size * 0.6f else q.r + size * 0.6f - wide
+        if (w == 0) return floatArrayOf((q.l + q.r - wide) / 2f, cy - half, (q.l + q.r + wide) / 2f, cy + half)
         val left = l.coerceIn(0f, max(0f, w - wide))
         val top = (cy - half).coerceIn(0f, max(0f, h - half * 2f))
         return floatArrayOf(left, top, min(left + wide, w.toFloat()), min(top + half * 2f, h.toFloat()))

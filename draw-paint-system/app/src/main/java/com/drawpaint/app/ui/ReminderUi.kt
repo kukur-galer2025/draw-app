@@ -68,6 +68,7 @@ import com.drawpaint.app.data.WhenFound
 import com.drawpaint.app.data.WhenText
 import com.drawpaint.app.data.reasonOf
 import com.drawpaint.app.engine.PagePin
+import com.drawpaint.app.engine.SelectedArea
 import com.drawpaint.app.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +81,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /** Bagian halaman yang mau diingatkan. [text] null = tulisan tangan yang harus dibaca dulu; [mask] = bentuk lasonya. */
-internal class RemindDraft(val pageId: String, val box: FloatArray, val text: String?, val mask: Triple<ByteArray, Int, Int>?)
+internal class RemindDraft(val pageId: String, val box: FloatArray, val text: String?, val within: SelectedArea?)
 
 /** Pengingat dan tanda tanya di buku yang sedang dibuka, dan lembar yang sedang tampil untuknya. */
 @Stable
@@ -158,8 +159,7 @@ internal fun ReminderHost(desk: ReminderDesk, store: ArtworkStore, notebooks: No
 }
 
 private suspend fun read(store: ArtworkStore, d: RemindDraft, rec: HandwritingRecognizer): WhenFound {
-    val region: ((Float, Float) -> Boolean)? = d.mask?.let { (mask, w, h) -> { x, y -> val xi = x.toInt(); val yi = y.toInt(); xi in 0 until w && yi in 0 until h && mask[yi * w + xi].toInt() != 0 } }
-    val (lines, _) = HandwritingIndex.regionLines(store, d.pageId, rec, region)
+    val (lines, _) = HandwritingIndex.regionLines(store, d.pageId, rec, d.within?.holds)
     return WhenText.read(lines.map { it.candidates }, LocalDateTime.now())
 }
 

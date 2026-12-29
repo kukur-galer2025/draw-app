@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -17,6 +18,7 @@ import com.drawpaint.app.engine.InkOutline
 import com.drawpaint.app.engine.LayerMeta
 import com.drawpaint.app.engine.LayerType
 import com.drawpaint.app.engine.ObjectArt
+import com.drawpaint.app.engine.TextArt
 import com.drawpaint.app.engine.VectorStroke
 import com.drawpaint.app.engine.shrunkBy
 import com.tom_roush.pdfbox.cos.COSName
@@ -87,8 +89,11 @@ object PdfExport {
         internal val hidden: Set<InkId> = emptySet()) {
         /** Bagian halaman yang keluar: [area], yang terisi di papan tulis, atau seluruhnya. */
         internal fun frame(store: ArtworkStore, id: String, m: DocMeta): Rect =
-            (if (area == null) OpenBoard.frame(store, id, m) else null) ?: frame(area, m.width, m.height).let { Rect(it[0], it[1], it[2], it[3]) }
+            (if (!OpenBoard.has(m)) null else if (area == null) OpenBoard.frame(store, id, m) else open(area)) ?: frame(area, m.width, m.height).let { Rect(it[0], it[1], it[2], it[3]) }
     }
+
+    /** [area] papan tulis dibulatkan keluar; null = terlalu kecil. */
+    private fun open(area: FloatArray) = Rect(floor(area[0]).toInt(), floor(area[1]).toInt(), ceil(area[2]).toInt(), ceil(area[3]).toInt()).takeIf { it.width() > 0 && it.height() > 0 }
 
     private fun Rect.whole(m: DocMeta) = left == 0 && top == 0 && right == m.width && bottom == m.height
 
@@ -105,7 +110,8 @@ object PdfExport {
     internal class Place(val w: Int, val h: Int, val kx: Float, val ky: Float, val dx: Float, val dy: Float)
 
     internal fun place(width: Int, height: Int, dpi: Int, size: PrintSize): Place {
-        val k = 72f / dpi
+        // Lembar PDF paling panjang 200 inci; papan yang lebih luas dari itu dikecilkan.
+        val k = min(72f / dpi, MAX_SHEET / max(width, height))
         if (size == PrintSize.ORIGINAL) {
             val w = (width * k).roundToInt().coerceAtLeast(1); val h = (height * k).roundToInt().coerceAtLeast(1)
             return Place(w, h, w / width.toFloat(), h / height.toFloat(), 0f, 0f)
@@ -150,8 +156,9 @@ object PdfExport {
             val index = pages.withIndex().associate { (i, id) -> id to i }
             val outline = options.book?.outline.orEmpty().filter { it.pageId in index }
             val links = options.book?.links.orEmpty().filter { it.pageId in index && it.target in index }
-            if (sources.isEmpty() && outline.isEmpty() && links.isEmpty()) tmp.inputStream().use { it.copyTo(out) }
-            else finish(context, store, tmp, sources, outline, links, index, places, options, out)
+            val web = if (!options.writing) emptyMap() else pages.withIndex().associate { (i, id) -> i to addresses(store, id, places[i].second, places[i].third, options) }.filterValues { it.isNotEmpty() }
+            if (sources.isEmpty() && outline.isEmpty() && links.isEmpty() && web.isEmpty()) tmp.inputStream().use { it.copyTo(out) }
+            else finish(context, store, tmp, sources, outline, links, web, index, places, options, out)
             progress(1f)
         } finally {
             tmp.delete()
@@ -267,7 +274,7 @@ object PdfExport {
             return
         }
         if (strokes != null && (l.type == LayerType.OBJECT || strokes.all { !it.erase && it.obj == null && InkOutline.solid(it.brush) })) {
-            if (!plain) c.saveLayer(0f, 0f, m.width.toFloat(), m.height.toFloat(), Paint().apply { this.alpha = alpha; blendMode = Flatten.run { blend.android() } })
+            if (!plain) c.saveLayer(if (board) null else RectF(0f, 0f, m.width.toFloat(), m.height.toFloat()), Paint().apply { this.alpha = alpha; blendMode = Flatten.run { blend.android() } })
             if (l.type == LayerType.OBJECT) strokes.forEach { ObjectArt.paint(c, it, if (board) PICTURE_SCALE * OpenBoard.FINE else PICTURE_SCALE) } else PdfInk.draw(c, strokes)
             if (!plain) c.restore()
             return
@@ -276,6 +283,12 @@ object PdfExport {
         val (cut, x, y) = cut(Flatten.pixels(store, id, l), m.width, m.height) ?: return
         c.drawBitmap(cut, x.toFloat(), y.toFloat(), Paint(Paint.FILTER_BITMAP_FLAG).apply { this.alpha = alpha; blendMode = Flatten.run { blend.android() } })
     }
+
+    /** Alamat web di teks ketikan halaman [id] yang tampak di bagian [f], dengan kotaknya di halaman. */
+    private fun addresses(store: ArtworkStore, id: String, m: DocMeta, f: Rect, o: Options): List<Pair<String, FloatArray>> = shown(m, o, original = false)
+        .filter { (l, _) -> l.type == LayerType.OBJECT }
+        .flatMap { (l, _) -> store.vectors(id, l.id).filter { it.inkId !in o.hidden }.flatMap(TextArt::links) }
+        .filter { (_, r) -> r[2] > f.left && r[0] < f.right && r[3] > f.top && r[1] < f.bottom }
 
     /** Bagian yang berisi dari piksel layar seukuran halaman, dan letak kiri atasnya; null = kosong. */
     internal fun cut(px: ByteArray, w: Int, h: Int): Triple<Bitmap, Int, Int>? {
@@ -307,6 +320,7 @@ object PdfExport {
     /** Letakkan halaman PDF asli di bawah tulisan, lalu tambahkan daftar isi dan tautan. */
     private fun finish(
         context: Context, store: ArtworkStore, drawn: File, sources: Map<Int, PdfSource>, outline: List<OutlineEntry>, links: List<PageLink>,
+        web: Map<Int, List<Pair<String, FloatArray>>>,
         index: Map<String, Int>, places: List<Triple<Place, DocMeta, Rect>>, options: Options, out: OutputStream,
     ) {
         val open = HashMap<String, PdfFile>()
@@ -354,6 +368,13 @@ object PdfExport {
                     page.annotations = page.annotations + link(PDRectangle(at.dx + l.l * at.kx, page.mediaBox.height - at.dy - l.b * at.ky, (l.r - l.l) * at.kx, (l.b - l.t) * at.ky))
                         .apply { destination = PDPageFitDestination().apply { this.page = doc.getPage(index.getValue(l.target)) } }
                 }
+                for ((i, list) in web) {
+                    val at = places[i].first
+                    val page = doc.getPage(i)
+                    page.annotations = page.annotations + list.map { (url, r) ->
+                        link(PDRectangle(at.dx + r[0] * at.kx, page.mediaBox.height - at.dy - r[3] * at.ky, (r[2] - r[0]) * at.kx, (r[3] - r[1]) * at.ky)).apply { action = PDActionURI().apply { uri = url } }
+                    }
+                }
                 if (outline.isNotEmpty()) doc.documentCatalog.documentOutline = PDDocumentOutline().also { root ->
                     var chapter: PDOutlineItem? = null
                     for (e in outline.sortedBy { index.getValue(it.pageId) }) {
@@ -393,4 +414,6 @@ object PdfExport {
     private const val PICTURE_SCALE = 1.5f
     /** Piksel terbanyak satu gambar ekspor (sekitar 160 MB saat disusun). */
     private const val MAX_IMAGE = 40_000_000f
+    /** Sisi terpanjang lembar PDF (1/72 inci) yang bisa dibuka semua pembaca. */
+    private const val MAX_SHEET = 14_400f
 }

@@ -24,9 +24,12 @@
 | 20 | Tautan balik, tabel, putar halaman, ekspor sebagian dan SVG | Verified |
 | 21 | Rilis 0.14.0 dan memperbarui server | Verified |
 | 22 | Papan tulis luas, alat yang bisa dilepas, tambah halaman di atas atau bawah, gulir tanpa kedip | Implemented |
-| 23 | Rilis 0.15.0 dan memperbarui server | In Progress |
+| 23 | Rilis 0.15.0 dan memperbarui server | Verified |
 | 24 | Kotak tersambung, garis siku, template papan, diagram AI, buku menjadi papan | Implemented |
-| 25 | Rilis 0.16.0 dan memperbarui server | In Progress |
+| 25 | Rilis 0.16.0 dan memperbarui server | Verified |
+| 26 | Papan ±100 meter, bingkai, ratakan, rapikan diagram, alamat web, stiker GIF | Implemented |
+| 27 | Papan padat tetap lancar, papan di dalam folder, hapus permanen sampai ke server | Implemented |
+| 28 | Rilis 0.17.0 dan memperbarui server | In Progress |
 
 ## Keputusan teknis
 

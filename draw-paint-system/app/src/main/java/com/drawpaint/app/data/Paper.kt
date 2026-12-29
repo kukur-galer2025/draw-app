@@ -1,5 +1,6 @@
 package com.drawpaint.app.data
 
+import com.drawpaint.app.engine.SheetLook
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -28,7 +29,7 @@ enum class PaperSize(val label: String, val wMm: Float, val hMm: Float) {
     CUSTOM(tr("Ukuran sendiri"), 0f, 0f),
     /** Papan lama (sampai versi 0.14): halaman persegi yang bisa diperluas ke kanan dan ke bawah. */
     BOARD(tr("Papan persegi"), 420f, 420f),
-    /** Papan tulis: ruang seluas kira-kira seratus lembar A4 yang tepinya tidak pernah terlihat. */
+    /** Papan tulis: ruang tanpa tepi. Ukuran ini bagian tengahnya; isinya boleh jauh di luarnya, lihat [com.drawpaint.app.engine.BoardFrame.REACH]. */
     OPEN(tr("Papan tulis"), 2540f, 2540f);
 
     val board get() = this == BOARD
@@ -199,6 +200,14 @@ data class PaperSpec(
         board == size.open -> this
         board -> board(color, pattern.takeIf { it in BOARD_PATTERNS } ?: PaperPattern.DOT)
         else -> copy(size = PaperSize.A4, landscape = false, dpi = 200, gap = 0f, customW = 0f, customH = 0f)
+    }
+
+    /** Polanya untuk papan tulis yang tidak bertepi, sama letaknya dengan [renderPattern]; null = bukan pola papan. */
+    val look: SheetLook? get() {
+        if (!size.open || texture != PaperTexture.SMOOTH || pattern !in BOARD_PATTERNS) return null
+        val kind = when (pattern) { PaperPattern.DOT -> SheetLook.Kind.DOT; PaperPattern.GRID -> SheetLook.Kind.GRID; PaperPattern.LINED -> SheetLook.Kind.LINED; else -> SheetLook.Kind.BLANK }
+        val half = when (pattern) { PaperPattern.DOT -> PaperTemplates.DOT; PaperPattern.GRID -> PaperTemplates.GRID_LINE / 2; else -> PaperTemplates.LINE / 2 }
+        return SheetLook(kind, gapMm * pxPerMm, if (pattern == PaperPattern.LINED) PaperTemplates.FIRST_LINE * pxPerMm else 0f, half * pxPerMm, PaperTemplates.strength(color.line, color.ink, lineStrength))
     }
 
     /** Pola, warna, dan setelan kertas ini di lembar seukuran [page]. */

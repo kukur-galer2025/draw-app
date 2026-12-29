@@ -408,6 +408,27 @@ class SoftBoxShader : QuadShader(HEADER + """
     }
 """)
 
+/** Titik, garis, atau kotak papan tulis; v_uv dalam petak, bilangan bulat = tepat di titik atau garisnya. [u_lines] = garis tegak, garis mendatar. */
+class SheetShader : QuadShader(HEADER + """
+    uniform vec4 u_color;
+    uniform float u_cell;
+    uniform float u_half;
+    uniform float u_fade;
+    uniform vec2 u_lines;
+    void main() {
+        vec2 c = floor(v_uv + 0.5);
+        vec2 d = abs(v_uv - c) * u_cell;
+        vec2 odd = step(0.5, mod(c, 2.0));
+        float a;
+        if (u_lines.x + u_lines.y > 0.5) {
+            vec2 on = clamp(u_half + 0.5 - d, 0.0, 1.0) * mix(vec2(1.0), vec2(u_fade), odd) * u_lines;
+            a = max(on.x, on.y);
+        } else a = clamp(u_half + 0.5 - length(d), 0.0, 1.0) * mix(1.0, u_fade, max(odd.x, odd.y));
+        a *= u_color.a;
+        gl_FragColor = vec4(u_color.rgb * a, a);
+    }
+""")
+
 /** Gelembung komentar: bulat dengan satu sudut lancip di kiri bawah, tepi putih, dan dua baris tulisan di dalamnya. */
 class PinShader : QuadShader(HEADER + """
     uniform vec4 u_color;

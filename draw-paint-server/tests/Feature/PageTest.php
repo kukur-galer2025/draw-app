@@ -189,7 +189,7 @@ class PageTest extends TestCase
         $image = $this->thumbnail($nb, 0xFF0000);
         $part = ['asset_id' => $image, 'width' => 400, 'height' => 280, 'left' => 1400, 'top' => 1460];
 
-        $this->putJson($url, [...$part, 'left' => -1, 'updated_at' => 1])->assertUnprocessable();
+        $this->putJson($url, [...$part, 'left' => -100001, 'updated_at' => 1])->assertUnprocessable();
         $this->putJson($url, [...$part, 'updated_at' => 1])
             ->assertOk()->assertJsonPath('preview.left', 1400)->assertJsonPath('preview.top', 1460);
         $this->putJson($url, ['asset_id' => $image, 'width' => 1654, 'height' => 2339, 'updated_at' => 2])

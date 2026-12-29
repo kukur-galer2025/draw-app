@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import java.time.DayOfWeek
 import java.time.YearMonth
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.roundToInt
 import java.util.Locale
 
@@ -20,6 +21,10 @@ import java.util.Locale
 object PaperTemplates {
     /** Jarak garis pertama kertas bergaris dari tepi atas (mm). */
     const val FIRST_LINE = 22f
+    /** Tebal garis tulis dan garis kotak, dan jari-jari titik (mm). */
+    const val LINE = 0.25f
+    const val GRID_LINE = 0.18f
+    const val DOT = 0.35f
     val MONTHS = listOf(tr("Januari"), tr("Februari"), tr("Maret"), "April", tr("Mei"), tr("Juni"), tr("Juli"), tr("Agustus"), "September", tr("Oktober"), "November", tr("Desember"))
     /** Senin dulu, sesuai kebiasaan kalender Indonesia. */
     val DAYS = listOf(tr("Senin"), tr("Selasa"), tr("Rabu"), tr("Kamis"), tr("Jumat"), tr("Sabtu"), tr("Minggu"))
@@ -29,7 +34,7 @@ object PaperTemplates {
         private val small = mm < SMALL * px
         /** Garis satu piksel di gambar mini mudah hilang di latar putih, jadi warnanya ditebalkan sedikit. */
         private val tone = strength(spec.color.line, spec.color.ink, spec.lineStrength * (if (small) 1.35f else 1f))
-        val line = pen(0.25f)
+        val line = pen(LINE)
         val thin = pen(0.15f)
         val bold = pen(0.5f)
         /** Pratinjau kecil: garis yang seharusnya lebih tipis dari satu piksel dibuat lebih pucat, bukan menghitamkan halaman. */
@@ -58,29 +63,41 @@ object PaperTemplates {
     /** Di bawah ini (piksel per mm) yang digambar adalah pratinjau, bukan halaman. */
     private const val SMALL = 3f
 
+    /** Jarak pola [gap] yang dilipatduakan, seperti di layar, sampai paling banyak [CELLS] petak di sisi [side]. */
+    fun spread(gap: Float, side: Float): Float {
+        var g = gap
+        while (g > 0f && side / g > CELLS) g *= 2
+        return g
+    }
+
+    private const val CELLS = 240
+
     /** [px] = satu piksel gambar dalam satuan [mm]; di bawah 1 bila halamannya digambar diperbesar. */
     fun draw(c: Canvas, spec: PaperSpec, w: Float, h: Float, month: YearMonth, mm: Float = spec.pxPerMm, px: Float = 1f, area: Rect? = null) {
         val p = Pens(spec, mm, px)
-        val gap = spec.gapMm * mm
         // Papan tulis punya ratusan ribu titik; di luar bagian yang diminta tidak perlu dibuat.
         val l = area?.left?.toFloat() ?: 0f; val t = area?.top?.toFloat() ?: 0f; val r = area?.right?.toFloat() ?: w; val b = area?.bottom?.toFloat() ?: h
-        fun first(from: Float, start: Float) = if (from <= start) start else start + floor((from - start) / gap) * gap
+        // Papan tulis tidak bertepi: polanya memenuhi bagian yang diminta, di mana pun letaknya.
+        val open = spec.size.open && area != null
+        val gap = if (open) spread(spec.gapMm * mm, max(r - l, b - t)) else spec.gapMm * mm
+        val endX = if (open) r else w; val endY = if (open) b else h
+        fun first(from: Float, start: Float) = if (from <= start && !open) start else start + floor((from - start) / gap) * gap
         when (spec.pattern) {
             PaperPattern.BLANK -> Unit
             PaperPattern.LINED, PaperPattern.NARROW, PaperPattern.WIDE -> {
                 var y = first(t, FIRST_LINE * mm)
-                while (y < h - 10f * mm && y <= b) { c.drawLine(l, y, r, y, p.line); y += gap }
+                while ((open || y < h - 10f * mm) && y <= b) { c.drawLine(l, y, r, y, p.line); y += gap }
                 if (spec.margin > 0f) c.drawLine(spec.margin * mm, 0f, spec.margin * mm, h, Paint(p.line).apply { color = strength(0xFFE89A9A.toInt(), 0xFFB03A3A.toInt(), spec.lineStrength) })
             }
             PaperPattern.DOT -> {
-                val dot = (0.35f * mm).coerceAtLeast(0.7f * px)
+                val dot = (DOT * mm).coerceAtLeast(0.7f * px)
                 var y = first(t, gap)
-                while (y < h && y <= b) { var x = first(l, gap); while (x < w && x <= r) { c.drawCircle(x, y, dot, p.fill); x += gap }; y += gap }
+                while (y <= endY && y <= b) { var x = first(l, gap); while (x <= endX && x <= r) { c.drawCircle(x, y, dot, p.fill); x += gap }; y += gap }
             }
             PaperPattern.GRID -> {
-                val pen = Paint(p.line).apply { strokeWidth = (0.18f * mm).coerceAtLeast(px) }
-                var x = first(l, gap); while (x < w && x <= r) { c.drawLine(x, t, x, b, pen); x += gap }
-                var y = first(t, gap); while (y < h && y <= b) { c.drawLine(l, y, r, y, pen); y += gap }
+                val pen = Paint(p.line).apply { strokeWidth = (GRID_LINE * mm).coerceAtLeast(px) }
+                var x = first(l, gap); while (x <= endX && x <= r) { c.drawLine(x, t, x, b, pen); x += gap }
+                var y = first(t, gap); while (y <= endY && y <= b) { c.drawLine(l, y, r, y, pen); y += gap }
             }
             PaperPattern.ISOMETRIC -> isometric(c, p, w, h, gap)
             PaperPattern.CORNELL -> cornell(c, p, w, h, mm)

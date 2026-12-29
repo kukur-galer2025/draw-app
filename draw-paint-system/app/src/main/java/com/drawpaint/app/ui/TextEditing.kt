@@ -8,13 +8,19 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.graphics.text.LineBreaker
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.TextPaint
 import android.text.TextWatcher
+import android.text.style.SuggestionSpan
+import android.text.style.UnderlineSpan
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.Gravity
@@ -31,6 +37,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.view.ViewCompat
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
 import com.drawpaint.app.data.ObjectCodec
 import com.drawpaint.app.engine.CharStyle
 import com.drawpaint.app.engine.ListKind
@@ -74,6 +83,8 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
         private set
     var to by mutableIntStateOf(cursor)
         private set
+    /** Gambar dari papan ketik atau clipboard yang masuk saat mengetik, dan pemegang izin bacanya. */
+    var onPicture: ((Uri, Any) -> Unit)? = null
     /** Gaya untuk huruf berikutnya, dipilih selagi tidak ada huruf yang terpilih. */
     private var typing by mutableStateOf<CharStyle?>(null)
     /** Kursor (px kotak teks), untuk menjaganya tetap terlihat di atas papan ketik. */
@@ -442,6 +453,9 @@ internal class TextStage(context: Context) : FrameLayout(context) {
     init { clipChildren = false; clipToPadding = false }
 }
 
+/** Gambar yang diterima dari papan ketik dan clipboard. */
+private val PICTURES = arrayOf("image/gif", "image/png", "image/webp", "image/jpeg")
+
 /** Kolom isian yang tampil persis seperti teks di kertas: ditata dalam px dokumen, lalu digeser, diputar, dan diperbesar seperti halamannya. */
 @SuppressLint("ViewConstructor", "AppCompatCustomView")
 internal class PageField(context: Context, private val model: TextEditing) : EditText(context, null, 0) {
@@ -449,6 +463,8 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
     private var shownScale = 0f
 
     init {
+        setEditableFactory(object : Editable.Factory() { override fun newEditable(source: CharSequence): Editable = Marked(source) })
+        setText("", BufferType.EDITABLE)
         background = null
         includeFontPadding = false
         isFallbackLineSpacing = true
@@ -466,6 +482,12 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
         paint.hinting = ink.hinting
         isElegantTextHeight = false
         letterSpacing = 0f
+        ViewCompat.setOnReceiveContentListener(this, PICTURES) { _, all ->
+            val parts = all.partition { it.uri != null }
+            val take = model.onPicture
+            parts.first?.let { p -> if (take != null) p.clip.getItemAt(0).uri?.let { uri -> post { take(uri, p) } } }
+            parts.second
+        }
         addTextChangedListener(object : TextWatcher {
             private var start = 0; private var before = 0; private var added = ""
             override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
@@ -475,6 +497,7 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
             }
             override fun afterTextChanged(s: Editable) {
                 if (own) return
+                thinTyping(s)
                 model.typed(start, before, added)
                 if (s.length == model.body.length) TextArt.dress(s, model.spec)
                 fitBox()
@@ -482,6 +505,28 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
             }
         })
         show()
+    }
+
+    /** Tanda ejaan dan garis kata yang sedang diketik setebal di layar biasa, seberapa pun kolom ini diperbesar. */
+    private inner class Marked(source: CharSequence) : SpannableStringBuilder(source) {
+        override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) =
+            super.setSpan(if (what is SuggestionSpan && what !is Mark) Mark(what) else if (what is UnderlineSpan && what !is Typing) Typing() else what, start, end, flags)
+    }
+
+    private inner class Typing : UnderlineSpan() {
+        override fun updateDrawState(p: TextPaint) { p.underlineColor = p.color; p.underlineThickness = resources.displayMetrics.density / max(1f, shownScale) }
+    }
+
+    /** Garis dari papan ketik yang masuk bersama hurufnya, tidak lewat [Marked.setSpan]. */
+    private fun thinTyping(s: Editable) = s.getSpans(0, s.length, UnderlineSpan::class.java).forEach {
+        if (it !is Typing) { val a = s.getSpanStart(it); val b = s.getSpanEnd(it); val f = s.getSpanFlags(it); s.removeSpan(it); s.setSpan(it, a, b, f) }
+    }
+
+    private inner class Mark(s: SuggestionSpan) : SuggestionSpan(context, s.localeObject, s.suggestions, s.flags, null) {
+        override fun updateDrawState(p: TextPaint) {
+            super.updateDrawState(p)
+            if (p.underlineColor != 0) p.underlineThickness = 2f * resources.displayMetrics.density / max(1f, shownScale)
+        }
     }
 
     /** Samakan dengan isi model: hanya huruf yang berbeda yang diganti, supaya papan ketik tidak kehilangan tempatnya. */
@@ -493,6 +538,9 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
         setTextColor(spec.color)
         typeface = TextArt.typeface(spec.font)
         setLineSpacing(0f, spec.spacing)
+        // Selama masih kosong belum ada paragraf yang diratakan: kursornya mengikuti ini.
+        val side = when (spec.body.paras.firstOrNull()?.side) { TextSide.CENTER -> Gravity.CENTER_HORIZONTAL; TextSide.END -> Gravity.END; else -> Gravity.START }
+        if (gravity != Gravity.TOP or side) gravity = Gravity.TOP or side
         val now = text
         val want = spec.body.text
         if (now.toString() != want) {
@@ -605,7 +653,12 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        val base = super.onCreateInputConnection(outAttrs) ?: return null
+        val base = super.onCreateInputConnection(outAttrs)?.let {
+            // Sejak Android 12, TextView menerima gambar dari papan ketik tanpa bantuan.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return@let it
+            EditorInfoCompat.setContentMimeTypes(outAttrs, PICTURES)
+            InputConnectionCompat.createWrapper(this, it, outAttrs)
+        } ?: return null
         return object : InputConnectionWrapper(base, true) {
             override fun deleteSurroundingText(before: Int, after: Int) =
                 before > 0 && selectionStart == 0 && selectionEnd == 0 && model.eraseAtStart() || super.deleteSurroundingText(before, after)

@@ -90,8 +90,12 @@ private fun MetaIcons(nb: Notebook, link: CloudLink?) {
     if (nb.recordings.isNotEmpty()) ic("record", tr("%1\$s rekaman", nb.recordings.size))
 }
 
-/** "12 halaman · Kemarin". [time] menggantikan waktu perubahannya. */
-private fun meta(nb: Notebook, time: String?) = tr("%1\$s halaman", nb.pages.size) + " · " + (time ?: ago(nb.updatedAt))
+/** "3 buku · 2 papan"; yang tidak ada tidak disebut. */
+internal fun booksAndBoards(books: Int, boards: Int) =
+    listOfNotNull(tr("%1\$s buku", books).takeIf { books > 0 }, tr("%1\$s papan", boards).takeIf { boards > 0 }).joinToString(" · ")
+
+/** "12 halaman · Kemarin" atau "Papan tulis · Kemarin". [time] menggantikan waktu perubahannya. */
+private fun meta(nb: Notebook, time: String?) = (if (nb.isBoard && nb.pages.size == 1) tr("Papan tulis") else tr(if (nb.isBoard) "%1\$s papan" else "%1\$s halaman", nb.pages.size)) + " · " + (time ?: ago(nb.updatedAt))
 
 /** Buku di rak: sampul, judul, dan keterangan singkat. */
 @Composable
@@ -209,7 +213,7 @@ private fun SketchImage(s: ArtworkSummary, modifier: Modifier) {
 
 /** Folder: tumpukan kecil sampul di dalamnya, nama, dan jumlah isinya. */
 @Composable
-internal fun FolderCard(f: FolderNode, covers: List<Cover>, sub: Int, onClick: () -> Unit, onLong: () -> Unit, modifier: Modifier = Modifier, menu: @Composable () -> Unit) {
+internal fun FolderCard(f: FolderNode, covers: List<Cover>, boards: Int, sub: Int, onClick: () -> Unit, onLong: () -> Unit, modifier: Modifier = Modifier, menu: @Composable () -> Unit) {
     Row(modifier.height(84.dp).card(f.name, null, onClick, onLong, idle = ChromeColor, outline = ChromeBorder).padding(start = 14.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(Modifier.size(58.dp, 52.dp), contentAlignment = Alignment.CenterStart) {
@@ -220,7 +224,7 @@ internal fun FolderCard(f: FolderNode, covers: List<Cover>, sub: Int, onClick: (
         }
         Column(Modifier.weight(1f)) {
             Text(f.name, color = TextPrimary, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(tr("%1\$s buku", f.total).takeIf { f.total > 0 || sub == 0 }, tr("%1\$s folder", sub).takeIf { sub > 0 }).joinToString(" · "),
+            Text(listOfNotNull(booksAndBoards(f.total - boards, boards).ifEmpty { tr("Masih kosong").takeIf { sub == 0 } }, tr("%1\$s folder", sub).takeIf { sub > 0 }).joinToString(" · "),
                 color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         menu()

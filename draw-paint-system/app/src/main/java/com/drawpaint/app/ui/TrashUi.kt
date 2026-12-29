@@ -98,6 +98,15 @@ internal fun TrashPane(store: ArtworkStore, cloud: Cloud?, modifier: Modifier = 
         }
     }
 
+    /** Hapus [list] permanen; [all] juga membuang sisa berkas yang tidak terbaca. */
+    fun erase(list: List<TrashItem>, all: Boolean = false) {
+        scope.launch {
+            val done = withContext(Dispatchers.IO) { CloudSync.removeTrash(cloud, store, list).also { if (all) trash.clear() } }
+            version++
+            if (!done) toast(tr("Sudah dihapus dari perangkat ini. Salinan di cloud belum terjangkau dan terhapus sendiri setelah 30 hari."))
+        }
+    }
+
     val items = data?.first
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item("judul") {
@@ -122,12 +131,12 @@ internal fun TrashPane(store: ArtworkStore, cloud: Cloud?, modifier: Modifier = 
     removing?.let { item ->
         ConfirmSheet(tr("Hapus \"%1\$s\" permanen?", item.name), tr("Ini tidak bisa dibatalkan."), tr("Hapus permanen"), { removing = null }) {
             removing = null
-            scope.launch { withContext(Dispatchers.IO) { trash.remove(item) }; version++ }
+            erase(listOf(item))
         }
     }
     if (clearing) ConfirmSheet(tr("Kosongkan Sampah?"), tr("%1\$s item dihapus permanen. Ini tidak bisa dibatalkan.", items?.size ?: 0), tr("Hapus permanen"), { clearing = false }) {
         clearing = false
-        scope.launch { withContext(Dispatchers.IO) { trash.clear() }; version++ }
+        erase(items.orEmpty(), all = true)
     }
 }
 

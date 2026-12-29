@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -80,6 +82,23 @@ internal fun FolderPickerSheet(title: String, folders: List<String>, current: St
     if (naming) {
         val parent = picked.orEmpty().takeIf { Folders.depth(it) < Folders.MAX_DEPTH }.orEmpty()
         FolderNameSheet(parent, all, { naming = false }) { path -> naming = false; made = made + path; picked = path }
+    }
+}
+
+/** Pilih buku dan papan yang sudah ada untuk dimasukkan ke sebuah folder. */
+@Composable
+internal fun FillFolderSheet(title: String, store: ArtworkStore, books: List<Notebook>, links: Map<String, CloudLink>, onDismiss: () -> Unit, onDone: (List<Notebook>) -> Unit) {
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    AppSheet(title, onDismiss, scroll = false, note = tr("Buku dan papan yang sudah di folder lain ikut pindah ke sini."), footer = {
+        AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
+        AppButton(if (picked.isEmpty()) tr("Masukkan") else tr("Masukkan %1\$s", picked.size), { onDone(books.filter { it.id in picked }) }, enabled = picked.isNotEmpty())
+    }) {
+        LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(books, key = { it.id }) { nb ->
+                val flip = { picked = if (nb.id in picked) picked - nb.id else picked + nb.id }
+                BookRow(nb, store, links[nb.id], nb.id in picked, flip, flip)
+            }
+        }
     }
 }
 
@@ -173,7 +192,7 @@ internal fun NewBoardSheet(name: String, onDismiss: () -> Unit, onCreate: (Strin
     var text by remember { mutableStateOf(name) }
     var paper by remember { mutableStateOf(PaperSpec.board()) }
     var template by remember { mutableStateOf<BoardTemplate?>(null) }
-    AppSheet(tr("Papan tulis baru"), onDismiss, width = 600.dp, note = tr("Ruang bebas 2,5 × 2,5 meter untuk menulis, menempel gambar, dan menyambung ide. Tidak ada tepi halaman."), footer = {
+    AppSheet(tr("Papan tulis baru"), onDismiss, width = 600.dp, note = tr("Ruang tanpa batas untuk menulis, menempel gambar, dan menyambung ide. Tidak ada tepi halaman."), footer = {
         AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
         AppButton(tr("Buat papan"), { onCreate(text.trim(), paper, template) }, enabled = text.isNotBlank())
     }) {

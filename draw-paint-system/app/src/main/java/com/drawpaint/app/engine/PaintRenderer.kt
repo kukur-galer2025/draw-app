@@ -1,6 +1,7 @@
 package com.drawpaint.app.engine
 
 import android.graphics.Bitmap
+import android.graphics.Path
 import android.opengl.GLES20
 import android.opengl.Matrix
 import android.os.SystemClock
@@ -110,7 +111,14 @@ sealed interface Command {
      */
     class Sketch(val items: List<Pair<String, VectorStroke>>) : Command
     /** Pasang hasil tarikannya dalam satu urungan; yang belum ada di kertas menjadi benda baru. Yang pertama terpilih. */
-    class SketchCommit(val items: List<Pair<String, VectorStroke>>) : Command
+    class SketchCommit(val items: List<Pair<String, VectorStroke>>, val move: Moving? = null) : Command
+    /**
+     * Beberapa benda pindah sekaligus; yang terpilih tetap terpilih. [ink] = tulisan di layer [inkIds] yang seluruhnya di dalam
+     * kotak ini (kiri, atas, kanan, bawah) ikut bergeser sejauh dua angka terakhirnya.
+     */
+    class Moving(val ink: List<FloatArray> = emptyList(), val inkIds: List<String> = emptyList(), val changes: (InkChange) -> Unit = {}, val moved: (List<Pair<String, VectorStroke>>) -> Unit = {})
+    /** Pilih benda dan goresan ini saja: id layer dan tandanya. */
+    class Pick(val seeds: Map<String, Set<Long>>) : Command
     /** Ada huruf atau gambar baru yang siap dipakai. */
     data object ObjectsReady : Command
     /** Goresan yang dihapus kolaborator. */
@@ -190,14 +198,15 @@ sealed interface Command {
     class PlaceCommit(val name: String, val addLayerAbove: Boolean, val above: String? = null, val callback: (String) -> Unit = {}) : Command
     data object PlaceCancel : Command
     /** [alsoIds] = layer lain yang isinya di dalam seleksi ikut bergerak (stabilo bersama tinta). */
-    class TransformBegin(val layerId: String, val bounds: FloatArray, val useSelection: Boolean, val alsoIds: List<String> = emptyList()) : Command
-    class TransformUpdate(val mesh: Mesh) : Command
+    class TransformBegin(val layerId: String, val bounds: FloatArray, val useSelection: Boolean, val alsoIds: List<String> = emptyList(), /** Lihat [TransformUpdate]. */ val trail: List<Pair<String, VectorStroke>> = emptyList()) : Command
+    /** [trail] = benda lain yang mengikuti yang melayang: garis dari luar yang menempel padanya beserta labelnya. */
+    class TransformUpdate(val mesh: Mesh, val trail: List<Pair<String, VectorStroke>> = emptyList()) : Command
     /**
      * Pasang yang melayang. [moved] menerima goresan yang dipindah atau ditempel, per layer, di posisi barunya; [changes]
      * dipanggil per layer bila yang berubah hanya tinta vektor (keduanya di thread GL). [pick] = goresan itu yang terpilih
      * setelahnya.
      */
-    class TransformCommit(val pick: Boolean = false, val changes: (InkChange) -> Unit = {}, val moved: (List<Pair<String, VectorStroke>>) -> Unit = {}) : Command
+    class TransformCommit(val pick: Boolean = false, val changes: (InkChange) -> Unit = {}, val trail: List<Pair<String, VectorStroke>> = emptyList(), val moved: (List<Pair<String, VectorStroke>>) -> Unit = {}) : Command
     /**
      * Kotak isi seleksi di [layerIds]: kiri, atas, kanan, bawah, atau keempat sudut bila isinya satu benda. Null = tidak ada
      * isinya. Sejak ini yang terpilih adalah goresannya, bukan areanya: tetap terpilih walau sebagian digeser keluar halaman.
@@ -223,7 +232,8 @@ sealed interface Command {
     class Fill(val layerId: String, val mask: ByteArray, val x: Int, val y: Int, val w: Int, val h: Int, val color: Int) : Command
     class Gradient(val layerId: String, val g: GradientPreview) : Command
     /** [keep] = goresan yang terpilih tetap yang sekarang; hanya areanya yang pindah bersama tulisannya. */
-    class SetSelection(val mask: ByteArray?, val w: Int, val h: Int, val keep: Boolean = false) : Command
+    /** [area] = garis keliling seleksi di papan tulis, pengganti [mask]. */
+    class SetSelection(val mask: ByteArray?, val w: Int, val h: Int, val keep: Boolean = false, val area: FloatArray? = null) : Command
     class ReadPixels(val layerId: String?, val callback: (ByteArray, Int, Int) -> Unit) : Command
     /** [matrix] = 9 nilai android Matrix dari dokumen lama ke dokumen baru. */
     class Resize(val width: Int, val height: Int, val matrix: FloatArray) : Command
@@ -240,8 +250,19 @@ sealed interface Command {
     class SaveFailed(val data: SaveData) : Command
     class Export(val transparent: Boolean, val callback: (Bitmap?) -> Unit) : Command
     class Sample(val x: Float, val y: Float, val callback: (Int) -> Unit) : Command
-    class Snapshot(val maxSide: Int, val callback: (Bitmap) -> Unit) : Command
+    class Snapshot(val maxSide: Int, val part: IntArray?, val callback: (Bitmap) -> Unit) : Command
 }
+
+/**
+ * Pola papan tulis yang tidak bertepi, dalam piksel dokumen: berulang tiap [gap], barisnya mulai di [phase], titik atau garisnya
+ * setebal 2 × [half], berwarna [color].
+ */
+class SheetLook(val kind: Kind, val gap: Float, val phase: Float, val half: Float, val color: Int) {
+    enum class Kind { BLANK, DOT, GRID, LINED }
+}
+
+/** Area yang terpilih: kotaknya ([bounds], null = kosong), dan apakah sebuah titik ada di dalamnya. */
+class SelectedArea(val bounds: FloatArray?, val holds: (Float, Float) -> Boolean)
 
 /** Yang sedang terpilih: benda halaman (dengan id layernya) dan banyaknya goresan. */
 class Picks(val objects: List<Pair<String, VectorStroke>> = emptyList(), val strokes: Int = 0)
@@ -284,7 +305,9 @@ class PaintRenderer(
     /** Jalankan pekerjaan di luar thread GL. */
     background: (() -> Unit) -> Unit = {},
     /** Minta layar digambar lagi setelah sekian milidetik. */
-    redraw: (Long) -> Unit = {},
+    private val redraw: (Long) -> Unit = {},
+    /** Ada GIF bergerak yang terlihat: minta gambar berikutnya sebentar lagi. */
+    moveOn: () -> Unit = {},
     /** Satu perintah dibatalkan karena GPU gagal membaca gambar. Dipanggil di thread GL. */
     private val gpuTrouble: () -> Unit = {},
 ) : GLFrontBufferedRenderer.Callback<FrontEvent> {
@@ -328,7 +351,7 @@ class PaintRenderer(
 
     private val _picks = MutableStateFlow(Picks())
     val picks: StateFlow<Picks> = _picks
-    private val objects = ObjectPainter(background, redraw)
+    private val objects = ObjectPainter(background, redraw, moveOn)
     /** Benda yang sedang disunting di atas kanvas: id layer dan penandanya. */
     private var concealed: Pair<String, Long>? = null
     private var concealWords = false
@@ -338,6 +361,8 @@ class PaintRenderer(
     private var wordless: VectorStroke? = null
     private var wordlessOf: VectorStroke? = null
     private var sketch: List<Pair<String, VectorStroke>> = emptyList()
+    /** [sketch] sedang berisi benda yang mengikuti transform. */
+    private var trailing = false
 
     // Program
     private var ready = false
@@ -409,16 +434,65 @@ class PaintRenderer(
     private var compositedSplit = -1
     private var compositedSplitLayer: Layer? = null
 
-    /** Detail tajam satu layer vektor: goresan yang terlihat digambar ulang di resolusi layar saat di-zoom. */
+    /** Goresan satu layer di resolusi layar, untuk tampilan [mvp]; lihat [refresh]. */
     private class Detail {
         var gl: GlLayer? = null
+        var w = 0
+        var h = 0
+        /** Tampilan gambarnya: [base] digeser [dx], [dy] piksel. Dihitung dari awal setiap kali, supaya pembulatannya tidak menumpuk. */
         val mvp = FloatArray(16)
-        var epoch = -1
-        var count = 0
-        var ok = false
+        private val base = FloatArray(16)
+        private var dx = 0
+        private var dy = 0
+        /** Sudah ada gambarnya. */
+        var ready = false
+        /** Gambarnya kosong, jadi tidak perlu ditampilkan atau digeser. */
+        var blank = true
         var used = false
+        /** Goresan yang ada di gambarnya, dan keadaan layernya saat itu. */
+        var drawn: List<VectorStroke> = emptyList()
+        var epoch = -1
+        var asked = -1
+        var lifted: FloatPart? = null
+        var look = 0
+        /** Gambar untuk zoom berikutnya yang sedang dicicil, sampai goresan ke-[nextAt]. */
+        var next: GlLayer? = null
+        val nextMvp = FloatArray(16)
+        var nextAt = 0
+        val wanted = FloatArray(16)
+
+        fun view(m: FloatArray) { System.arraycopy(m, 0, base, 0, 16); System.arraycopy(m, 0, mvp, 0, 16); dx = 0; dy = 0 }
+        fun move(x: Int, y: Int) {
+            dx += x; dy += y
+            mvp[12] = (base[12] + 2.0 * dx / w).toFloat(); mvp[13] = (base[13] + 2.0 * dy / h).toFloat()
+        }
+        fun dropNext() { next?.release(); next = null }
+        fun release() { dropNext(); gl?.release(); gl = null; blank = true; ready = false }
+    }
+    /** Bertambah saat semua goresan harus digambar ulang walau daftarnya sama, misalnya ujung kuasnya berganti. */
+    private var inkLook = 0
+    private val shapes = StampCache((totalMemBytes / 640).coerceIn(2_000_000L, 8_000_000L).toInt())
+
+    /** Sudah ada gambar yang menunggu giliran; lihat [wanted]. */
+    @Volatile private var waitingSince = 0L
+
+    /** Perlu meminta gambar baru? Tidak kalau yang diminta sebelumnya belum mulai, karena yang itu akan memakai keadaan terbaru. */
+    fun wanted(): Boolean {
+        val now = SystemClock.uptimeMillis(); val since = waitingSince
+        // Permintaan bisa hilang saat ukuran layarnya berganti, jadi tidak ditunggu selamanya.
+        if (since != 0L && now - since < LOST_MS) return false
+        waitingSince = now
+        return true
     }
     private val details = HashMap<Layer, Detail>()
+    /** Seperti [details], untuk goresan papan tulis yang sedang dipindah. */
+    private val floatDetails = HashMap<Layer, Detail>()
+
+    /** Papan tulis: isinya boleh di luar [docW] x [docH] dan selalu digambar dari goresannya, bukan dari tekstur layernya. */
+    private var boundless = false
+    /** Pola papannya dan epoch halamannya; lihat [SheetLook]. */
+    @Volatile var sheet: Pair<Int, SheetLook>? = null
+    private val sheetShader by lazy { SheetShader() }
     /** Lihat [Command.SharpPaper]. */
     private class FinePaper(val image: GlImage, val box: FloatArray, val scale: Float, val from: Float)
     private var finePaper: FinePaper? = null
@@ -483,15 +557,22 @@ class PaintRenderer(
      * layernya; null = isi layer yang sedang dipindah.
      */
     private class FloatPart(
-        val layer: Layer, val src: GlLayer, val rest: GlLayer, val preview: GlLayer,
+        val layer: Layer, val tex: FloatTex?,
         val picked: Set<VectorStroke>? = null, val added: List<VectorStroke>? = null,
-    )
+    ) {
+        fun lifts(s: VectorStroke) = added == null && (picked == null || s in picked)
+        val moving get() = added ?: if (picked == null) layer.strokes else layer.strokes.filter { it in picked }
+    }
+    /** Gambar yang melayang dan sisanya. Goresan papan tulis tidak memerlukannya: digambar langsung di tempat barunya. */
+    private class FloatTex(val src: GlLayer, val rest: GlLayer, val preview: GlLayer)
     /** Layer yang sedang melayang bersama; kosong = tidak ada transform. */
     private var floats: List<FloatPart> = emptyList()
     private var floatMesh: Mesh? = null
     private var floatBounds = FloatArray(4)
     /** Mask seleksi aktif di CPU (null = tanpa seleksi). */
     private var selMask: ByteArray? = null
+    /** Garis keliling seleksi di papan tulis. */
+    private var selArea: FloatArray? = null
     /** Goresan terpilih per layer; null = ditentukan dari [selMask]. Lihat [Command.SelectionBox]. */
     private var picked: Map<String, Set<VectorStroke>>? = null
     private var floatDirty = false
@@ -540,7 +621,7 @@ class PaintRenderer(
         ready = true
     }
 
-    private val selection get() = if (selActive) selTex else whiteTex
+    private val selection get() = if (selActive && selMask != null) selTex else whiteTex
 
     // ================================================================ front buffer
 
@@ -637,6 +718,7 @@ class PaintRenderer(
     ) {
         ensurePrograms()
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        waitingSince = 0L
         val changed = processCommands()
         look?.let { if (it.epoch == epoch) { viewGl = it.viewGl; sideBoxes = it.sides } }
 
@@ -644,14 +726,16 @@ class PaintRenderer(
         Matrix.multiplyMM(combined, 0, transform, 0, viewGl, 0)
         Matrix.multiplyMM(bufferMvp, 0, proj, 0, combined, 0)
         val split = if (docW > 0) sharpSplit(combined) else -1
-        val comp = if (docW > 0) ensureComposite(split) else null
+        val pattern = if (boundless && split >= 0 && onlyPaper(split)) sheetNow() else null
+        val comp = if (docW > 0 && pattern == null) ensureComposite(split) else null
+        if (boundless) prepareBoard(split, bufferMvp, bufferInfo.width, bufferInfo.height, details, floatDetails)
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bufferInfo.frameBufferId)
         GLES20.glViewport(0, 0, bufferInfo.width, bufferInfo.height)
         clearSurround()
-        if (comp != null) {
+        if (docW > 0) {
             drawScreen(comp, bufferMvp, split, bufferInfo)
-            look?.lens?.let { drawLens(it, comp, split, transform, bufferInfo) }
+            if (comp != null && !boundless) look?.lens?.let { drawLens(it, comp, split, transform, bufferInfo) }
         }
         GlUtil.checkError("multi-buffer")
 
@@ -664,64 +748,18 @@ class PaintRenderer(
         if (marks.isNotEmpty()) { val done = marks.toList(); marks.clear(); done.forEach { it() } }
     }
 
-    private fun drawScreen(comp: GlLayer, mvp: FloatArray, split: Int = -1, info: BufferInfo? = null) {
-        val w = docW.toFloat(); val h = docH.toFloat()
+    private fun drawScreen(comp: GlLayer?, mvp: FloatArray, split: Int, info: BufferInfo) {
         val zoom = SharpZoom.scale(combined)
         GlUtil.normalBlend()
-        for (s in sideBoxes) drawPaperShadow(mvp, s.l, s.t, s.r - s.l, s.b - s.t)
-        drawPaperShadow(mvp, 0f, 0f, w, h)
-        for (s in sideBoxes) drawSide(mvp, s)
-        val sh = screenShader
-        val offsets = if (patternPreview) listOf(-1, 0, 1) else listOf(0)
-        for (oy in offsets) for (ox in offsets) {
-            val l = ox * w; val t = oy * h
-            sh.use(mvp).tex("u_src", 0, comp.texture)
-                .f("u_gray", if (grayscale) 1f else 0f).f("u_proof", if (proof) 1f else 0f)
-                .f("u_alpha", if (ox == 0 && oy == 0) 1f else 0.92f)
-            sh.draw(floatArrayOf(l, t, l + w, t, l + w, t + h, l, t + h), floatArrayOf(0f, 1f, 1f, 1f, 1f, 0f, 0f, 0f))
-        }
-        finePaper?.let { if (split >= 0 && zoom >= it.from && onlyPaper(split)) drawFinePaper(it, mvp, zoom) }
-        details.values.forEach { it.used = false }
+        details.values.forEach { it.used = boundless && it.used }
         objects.begin(zoom)
-        // Layer yang bentuk tarikannya sudah digambar di urutannya; sisanya digambar paling atas.
-        val placed = HashSet<String>()
-        if (split >= 0 && info != null) {
-            // Layer di atas komposit digambar satu per satu dengan blend-nya; layer vektor di resolusi layar.
-            for (i in split until layers.size) {
-                val l = layers[i]
-                if (!effectiveVisible(l)) continue
-                val opacity = effectiveOpacity(l)
-                if (opacity <= 0.001f) continue
-                if (l.type == LayerType.OBJECT) {
-                    if (!SharpZoom.visibleRect(mvp, visRect)) continue
-                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, info.frameBufferId)
-                    GLES20.glViewport(0, 0, info.width, info.height)
-                    GlUtil.screenBlend(l.blend)
-                    for (one in l.strokes) { val s = shown(l, one) ?: continue; if (s.bounds(tmp) && intersects(tmp, visRect)) objects.draw(s, mvp, combined, opacity, visRect, screen = true) }
-                    for ((id, s) in sketch) if (id == l.id) { objects.draw(s, mvp, combined, opacity, visRect, screen = true); placed.add(id) }
-                    continue
-                }
-                val tex = if (l.type == LayerType.VECTOR && zoom >= SHARP_MIN_SCALE) buildDetail(l, mvp, info.width, info.height) else 0
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, info.frameBufferId)
-                GLES20.glViewport(0, 0, info.width, info.height)
-                GlUtil.screenBlend(l.blend)
-                // Terlalu banyak goresan terlihat (atau layer raster): pakai gambar layer biasa.
-                if (tex != 0) texture.drawRect(tex, identityMvp, -1f, 1f, 1f, -1f, opacity, flipV = true)
-                else texture.drawRect(layerTex(l), mvp, 0f, 0f, w, h, opacity, flipV = true)
-            }
-            GlUtil.normalBlend()
-        }
-        if (info != null && sketch.any { it.first !in placed } && SharpZoom.visibleRect(mvp, visRect)) {
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, info.frameBufferId)
-            GLES20.glViewport(0, 0, info.width, info.height)
-            GlUtil.normalBlend()
-            for ((id, s) in sketch) if (id !in placed) objects.draw(s, mvp, combined, 1f, visRect, screen = true)
-        }
+        if (boundless) drawBoard(comp, split, mvp, combined, details, floatDetails, screen = true)
+        else if (comp != null) drawPage(comp, split, mvp, zoom, info)
         objects.end()
         // Detail layer yang tidak lagi digambar tajam dilepas supaya memori kembali.
-        if (details.isNotEmpty()) details.entries.removeAll { (_, d) -> if (!d.used) { d.gl?.release(); true } else false }
+        if (details.isNotEmpty()) details.entries.removeAll { (_, d) -> if (!d.used) { d.release(); true } else { d.used = false; false } }
         // Selama isinya dipindah, arsir area lama hanya menutupi tujuan.
-        if (selActive && floats.isEmpty()) {
+        if (selActive && selMask != null && floats.isEmpty()) {
             // Kotak tulisan yang terpilih sudah menandai isinya sendiri.
             if (!tintSelection || frame?.let { it.box ?: it.dots } == null) {
                 val c = guideColor
@@ -740,6 +778,254 @@ class PaintRenderer(
         drawGuides(mvp)
         drawPins(mvp)
         drawFrame(mvp)
+    }
+
+    /** Kertas dan isi halaman biasa atau karya, beserta halaman tetangganya. */
+    private fun drawPage(comp: GlLayer, split: Int, mvp: FloatArray, zoom: Float, info: BufferInfo) {
+        val w = docW.toFloat(); val h = docH.toFloat()
+        for (s in sideBoxes) drawPaperShadow(mvp, s.l, s.t, s.r - s.l, s.b - s.t)
+        drawPaperShadow(mvp, 0f, 0f, w, h)
+        for (s in sideBoxes) drawSide(mvp, s)
+        val sh = screenShader
+        val offsets = if (patternPreview) listOf(-1, 0, 1) else listOf(0)
+        for (oy in offsets) for (ox in offsets) {
+            val l = ox * w; val t = oy * h
+            sh.use(mvp).tex("u_src", 0, comp.texture)
+                .f("u_gray", if (grayscale) 1f else 0f).f("u_proof", if (proof) 1f else 0f)
+                .f("u_alpha", if (ox == 0 && oy == 0) 1f else 0.92f)
+            sh.draw(floatArrayOf(l, t, l + w, t, l + w, t + h, l, t + h), floatArrayOf(0f, 1f, 1f, 1f, 1f, 0f, 0f, 0f))
+        }
+        finePaper?.let { if (split >= 0 && zoom >= it.from && onlyPaper(split)) drawFinePaper(it, mvp, zoom) }
+        // Layer yang bentuk tarikannya sudah digambar di urutannya; sisanya digambar paling atas.
+        val placed = HashSet<String>()
+        if (split >= 0) {
+            // Layer di atas komposit digambar satu per satu dengan blend-nya; layer vektor di resolusi layar.
+            for (i in split until layers.size) {
+                val l = layers[i]
+                if (!effectiveVisible(l)) continue
+                val opacity = effectiveOpacity(l)
+                if (opacity <= 0.001f) continue
+                if (l.type == LayerType.OBJECT) {
+                    if (!SharpZoom.visibleRect(mvp, visRect)) continue
+                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, info.frameBufferId)
+                    GLES20.glViewport(0, 0, info.width, info.height)
+                    GlUtil.screenBlend(l.blend)
+                    for (one in l.strokes) { val s = shown(l, one) ?: continue; if (s.bounds(tmp) && intersects(tmp, visRect)) objects.draw(s, mvp, combined, opacity, visRect, screen = true) }
+                    for ((id, s) in sketch) if (id == l.id) { objects.draw(s, mvp, combined, opacity, visRect, screen = true); placed.add(id) }
+                    continue
+                }
+                val sharp = if (l.type == LayerType.VECTOR && zoom >= SHARP_MIN_SCALE) details.getOrPut(l) { Detail() }.takeIf { d -> d.used = true; refresh(d, l.strokes, mvp, info.width, info.height) } else null
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, info.frameBufferId)
+                GLES20.glViewport(0, 0, info.width, info.height)
+                GlUtil.screenBlend(l.blend)
+                // Gambar tajamnya belum siap (atau layer raster): pakai gambar layer biasa.
+                if (sharp != null) drawDetail(sharp, mvp, opacity)
+                else texture.drawRect(layerTex(l), mvp, 0f, 0f, w, h, opacity, flipV = true)
+            }
+            GlUtil.normalBlend()
+        }
+        if (sketch.any { it.first !in placed } && SharpZoom.visibleRect(mvp, visRect)) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, info.frameBufferId)
+            GLES20.glViewport(0, 0, info.width, info.height)
+            GlUtil.normalBlend()
+            for ((id, s) in sketch) if (id !in placed) objects.draw(s, mvp, combined, 1f, visRect, screen = true)
+        }
+    }
+
+    // ---------------------------------------------------------------- papan tulis
+
+    private fun sheetNow(): SheetLook? = sheet?.takeIf { it.first == epoch }?.second
+
+    /** Gambar goresan papan yang terlihat ke teksturnya masing-masing, sebelum target [drawBoard] diikat. */
+    private fun prepareBoard(split: Int, mvp: FloatArray, w: Int, h: Int, base: HashMap<Layer, Detail>, moving: HashMap<Layer, Detail>, whole: Boolean = false, skip: Set<Layer> = emptySet()) {
+        if (split < 0) return
+        for (i in split until layers.size) {
+            val l = layers[i]
+            if (l in skip) continue
+            if (l.type != LayerType.VECTOR || !effectiveVisible(l) || effectiveOpacity(l) <= 0.001f) continue
+            val part = floats.firstOrNull { it.layer === l }
+            val exact = refresh(base.getOrPut(l) { Detail() }, l.strokes, mvp, w, h, part, whole)
+            if (part != null) refresh(moving.getOrPut(l) { Detail() }, part.moving, moved(mvp), w, h, whole = whole)
+            if (!whole) keepFar(l, exact && part == null)
+        }
+        if (floats.isEmpty() && moving.isNotEmpty()) { moving.values.forEach { it.release() }; moving.clear() }
+        if (!whole && far.isNotEmpty()) far.entries.removeAll { (l, d) -> (l !in layers).also { if (it) d.release() } }
+    }
+
+    /** Gambar kecil seluruh isi tiap layer papan yang padat, untuk pinggir layar yang belum sempat digambar dan untuk peta mininya. */
+    private val far = HashMap<Layer, Detail>()
+
+    /** Siapkan [far] untuk [l]. Dibuat dari awal hanya selagi layarnya [calm]; sesudah itu ikut berubah bersama isinya. */
+    private fun keepFar(l: Layer, calm: Boolean) {
+        var d = far[l]
+        if (d == null || d.epoch != vectorEpoch || d.asked != l.strokes.size) {
+            var load = 0f
+            var box: FloatArray? = null
+            for (s in l.strokes) { load += weight(s); if (!s.erase) s.box?.let { box = BoardFrame.join(box, it) } }
+            val all = box
+            if (all == null || load < LEAST_BUDGET) { far.remove(l)?.release(); return }
+            val old = FloatArray(4)
+            if (d == null || !SharpZoom.visibleRect(d.wanted, old) || all[0] < old[0] || all[1] < old[1] || all[2] > old[2] || all[3] > old[3]) {
+                if (!calm) return
+                d?.release()
+                // Dilebihkan di sekelilingnya, supaya tidak dibuat ulang setiap kali tulisannya melebar.
+                val px = (all[2] - all[0]) * 0.25f + 100f; val py = (all[3] - all[1]) * 0.25f + 100f
+                val w = all[2] - all[0] + px * 2; val h = all[3] - all[1] + py * 2; val k = FAR_SIDE / max(w, h)
+                d = Detail().also {
+                    it.w = max(1, (w * k).roundToInt()); it.h = max(1, (h * k).roundToInt()); it.look = inkLook
+                    Matrix.orthoM(it.wanted, 0, all[0] - px, all[2] + px, all[1] - py, all[3] + py, -1f, 1f)
+                }
+                far[l] = d
+            }
+        }
+        if (!d.ready && !calm) return
+        refresh(d, l.strokes, d.wanted.copyOf(), d.w, d.h, patient = true)
+    }
+
+    /** Isi [far] di bagian layar yang tidak tertutup [front], gambar yang dibuat untuk tampilan sebelumnya. */
+    private fun drawFar(d: Detail, front: Detail, mvp: FloatArray, opacity: Float) {
+        if (!d.ready || d.blank) return
+        val q = if (front.ready) cornersOf(front, mvp) else FloatArray(8)
+        // Tampilannya diputar: tepinya tidak lurus, jadi tidak bisa disambung.
+        if (front.ready && (abs(q[1] - q[3]) > 0.01f || abs(q[0] - q[6]) > 0.01f)) return
+        val w = front.w; val h = front.h
+        fun px(v: Float, side: Int) = ((v + 1f) / 2f * side).roundToInt().coerceIn(0, side)
+        val l = px(min(q[0], q[2]), w); val r = px(max(q[0], q[2]), w); val b = px(min(q[1], q[5]), h); val t = px(max(q[1], q[5]), h)
+        val bands = if (r <= l || t <= b) listOf(intArrayOf(0, 0, w, h))
+        else listOf(intArrayOf(0, 0, l, h), intArrayOf(r, 0, w - r, h), intArrayOf(l, 0, r - l, b), intArrayOf(l, t, r - l, h - t))
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        for (z in bands) if (z[2] > 0 && z[3] > 0) {
+            GLES20.glScissor(z[0], z[1], z[2], z[3])
+            drawDetail(d, mvp, opacity)
+        }
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+    }
+
+    /**
+     * Papan tulis di target yang sedang terikat: latar dan polanya memenuhi [mvp], lalu isinya. [comp] = gambar layer di bawah
+     * [split] bila kertasnya tidak bisa digambar sebagai pola. [look] = dokumen -> piksel target.
+     */
+    private fun drawBoard(comp: GlLayer?, split: Int, mvp: FloatArray, look: FloatArray, base: Map<Layer, Detail>, moving: Map<Layer, Detail>, screen: Boolean) {
+        val seen = FloatArray(4)
+        if (!SharpZoom.visibleRect(mvp, seen)) return
+        val w = docW.toFloat(); val h = docH.toFloat()
+        solidShader.use(mvp).f4("u_color", r(background), gg(background), b(background), 1f)
+        solidShader.draw(floatArrayOf(seen[0], seen[1], seen[2], seen[1], seen[2], seen[3], seen[0], seen[3]), ZERO_UV)
+        sheetNow()?.let { drawSheet(it, mvp, SharpZoom.scale(look), seen) }
+        if (comp != null) texture.drawRect(comp.texture, mvp, 0f, 0f, w, h, 1f, flipV = true)
+        val placed = HashSet<String>()
+        if (split >= 0) for (i in split until layers.size) {
+            val l = layers[i]
+            val opacity = if (effectiveVisible(l)) effectiveOpacity(l) else 0f
+            if (opacity <= 0.001f) continue
+            GlUtil.screenBlend(l.blend)
+            val part = floats.firstOrNull { it.layer === l && it.tex == null }
+            when (l.type) {
+                LayerType.OBJECT -> {
+                    val at = part?.let { moved(mvp) }; val to = part?.let { moved(look) }
+                    val there = FloatArray(4)
+                    if (at != null) SharpZoom.visibleRect(at, there)
+                    fun one(s: VectorStroke, lifted: Boolean) {
+                        if (!s.bounds(tmp) || !intersects(tmp, if (lifted) there else seen)) return
+                        if (lifted) objects.draw(s, at!!, to, opacity, there, screen) else objects.draw(s, mvp, look, opacity, seen, screen)
+                    }
+                    for (one in l.strokes) shown(l, one)?.let { one(it, part?.lifts(one) == true) }
+                    part?.added?.forEach { one(it, true) }
+                    for ((id, s) in sketch) if (id == l.id) { objects.draw(s, mvp, look, opacity, seen, screen); placed.add(id) }
+                }
+                LayerType.VECTOR -> {
+                    base[l]?.let { d ->
+                        if (screen) far[l]?.let { drawFar(it, d, mvp, opacity) }
+                        drawDetail(d, mvp, opacity)
+                    }
+                    if (part != null) moving[l]?.let { drawDetail(it, moved(mvp), opacity) }
+                }
+                else -> texture.drawRect(layerTex(l), mvp, 0f, 0f, w, h, opacity, flipV = true)
+            }
+        }
+        GlUtil.normalBlend()
+        for ((id, s) in sketch) if (id !in placed) objects.draw(s, mvp, look, 1f, seen, screen)
+    }
+
+    /** [m] untuk isi yang sedang dipindah: dokumen asal -> tempat barunya -> tujuan [m]. */
+    private fun moved(m: FloatArray): FloatArray {
+        val mesh = floatMesh ?: return m
+        val s = mesh.src; val p = mesh.pts; val i = mesh.cols * 2; val j = mesh.rows * (mesh.cols + 1) * 2
+        val w = max(1e-3f, s[2] - s[0]); val h = max(1e-3f, s[3] - s[1])
+        val a = (p[i] - p[0]) / w; val b = (p[i + 1] - p[1]) / w; val c = (p[j] - p[0]) / h; val d = (p[j + 1] - p[1]) / h
+        val by = floatArrayOf(a, b, 0f, 0f, c, d, 0f, 0f, 0f, 0f, 1f, 0f, p[0] - a * s[0] - c * s[1], p[1] - b * s[0] - d * s[1], 0f, 1f)
+        return FloatArray(16).also { Matrix.multiplyMM(it, 0, m, 0, by, 0) }
+    }
+
+    /** Tekstur [d] di tempatnya; yang dibuat untuk tampilan sebelumnya ikut bergeser dan membesar sampai sempat digambar ulang. */
+    private fun drawDetail(d: Detail, mvp: FloatArray, opacity: Float) {
+        d.used = true
+        val tex = d.gl?.texture ?: return
+        if (d.blank || !d.ready) return
+        if (ViewShift.between(d.mvp, mvp, d.w, d.h)?.let { it[0] == 0 && it[1] == 0 } == true) texture.drawRect(tex, identityMvp, -1f, 1f, 1f, -1f, opacity, flipV = true)
+        else texture.draw(tex, identityMvp, cornersOf(d, mvp), opacity, flipV = true)
+    }
+
+    /** Sudut gambar [d] di layar (NDC) pada tampilan [mvp]: kiri atas, kanan atas, kanan bawah, kiri bawah. */
+    private fun cornersOf(d: Detail, mvp: FloatArray): FloatArray {
+        val at = floatArrayOf(-1f, 1f, 1f, 1f, 1f, -1f, -1f, -1f)
+        ViewShift.carry(d.mvp, mvp, at)
+        return at
+    }
+
+    /**
+     * Pola memenuhi [seen]. Jaraknya berlipat dua setiap kali terlalu rapat di layar; yang akan hilang menipis dulu. Dihitung dari
+     * petak terdekat, supaya tetap teliti jauh dari tengah papan.
+     */
+    private fun drawSheet(p: SheetLook, mvp: FloatArray, zoom: Float, seen: FloatArray) {
+        if (p.kind == SheetLook.Kind.BLANK || p.gap <= 0f) return
+        val least = SHEET_DP * density
+        var cell = p.gap.toDouble()
+        while (cell * zoom < least) cell *= 2
+        val fade = ((cell * zoom / least - 1) / 0.6).coerceIn(0.0, 1.0).toFloat()
+        val half = if (p.kind == SheetLook.Kind.DOT) max(p.half * zoom, 0.5f * density) else max(p.half * zoom, 0.5f)
+        val x0 = floor(seen[0] / cell / 2) * 2; val y0 = floor((seen[1] - p.phase) / cell / 2) * 2
+        fun u(x: Float) = (x / cell - x0).toFloat()
+        fun v(y: Float) = ((y - p.phase) / cell - y0).toFloat()
+        GlUtil.normalBlend()
+        sheetShader.use(mvp).f4("u_color", r(p.color), gg(p.color), b(p.color), a(p.color)).f("u_cell", (cell * zoom).toFloat()).f("u_half", half).f("u_fade", fade)
+            .f2("u_lines", if (p.kind == SheetLook.Kind.GRID) 1f else 0f, if (p.kind == SheetLook.Kind.DOT) 0f else 1f)
+        sheetShader.draw(floatArrayOf(seen[0], seen[1], seen[2], seen[1], seen[2], seen[3], seen[0], seen[3]),
+            floatArrayOf(u(seen[0]), v(seen[1]), u(seen[2]), v(seen[1]), u(seen[2]), v(seen[3]), u(seen[0]), v(seen[3])))
+    }
+
+    /** Bagian [part] papan sebagai gambar bersisi terpanjang [maxSide], paling besar [most] piksel per piksel dokumen. */
+    private fun boardImage(part: IntArray, maxSide: Int, most: Float = Float.MAX_VALUE): Bitmap {
+        val w = part[2] - part[0]; val h = part[3] - part[1]
+        val k = min(most, maxSide / max(w, h).toFloat())
+        val target = GlLayer(max(1, (w * k).roundToInt()), max(1, (h * k).roundToInt()))
+        val mvp = FloatArray(16)
+        Matrix.orthoM(mvp, 0, part[0].toFloat(), part[2].toFloat(), part[1].toFloat(), part[3].toFloat(), -1f, 1f)
+        val kx = target.width / w.toFloat(); val ky = target.height / h.toFloat()
+        val look = floatArrayOf(kx, 0f, 0f, 0f, 0f, ky, 0f, 0f, 0f, 0f, 1f, 0f, -part[0] * kx, -part[1] * ky, 0f, 1f)
+        val base = HashMap<Layer, Detail>(); val moving = HashMap<Layer, Detail>()
+        try {
+            val split = sharpSplit(look)
+            val comp = if (split >= 0 && onlyPaper(split) && sheetNow() != null) null else ensureComposite(split)
+            // Peta dan gambar mini papan yang padat memakai gambar kecil yang sudah ada, supaya menyimpan tidak menahan layarnya.
+            val small = HashMap<Layer, Detail>()
+            if (floats.isEmpty() && split >= 0) for (i in split until layers.size) {
+                val d = far[layers[i]] ?: continue
+                if (d.ready && d.epoch == vectorEpoch && d.asked == layers[i].strokes.size && d.next == null && abs(d.mvp[0]) * d.w / 2f >= k * FAR_ENOUGH) small[layers[i]] = d
+            }
+            prepareBoard(split, mvp, target.width, target.height, base, moving, whole = true, skip = small.keys)
+            small.forEach { (l, d) -> base[l] = d }
+            target.bind()
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            drawBoard(comp, split, mvp, look, base, moving, screen = false)
+            val buf = GlUtil.byteBuffer(target.width * target.height * 4)
+            target.read(0, 0, target.width, target.height, buf)
+            return Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(buf) }
+        } finally {
+            val kept = far.values.toSet()
+            (base.values + moving.values).forEach { if (it !in kept) it.release() }
+            target.release()
+        }
     }
 
     /** Yang ada di bawah layer [split] hanya kertas yang belum disentuh sejak halamannya dibuka. */
@@ -993,62 +1279,238 @@ class PaintRenderer(
     private fun sharpSplit(docToScreen: FloatArray): Int {
         if (patternPreview || grayscale || proof) return -1
         val zoom = SharpZoom.scale(docToScreen)
-        val detailed = zoom >= SHARP_MIN_SCALE
-        if (!detailed && finePaper?.let { zoom >= it.from } != true) return -1
-        var split = -1
+        val detailed = boundless || zoom >= SHARP_MIN_SCALE
+        val fine = finePaper?.let { zoom >= it.from } == true
+        val moves = !detailed && layers.any { it.type == LayerType.OBJECT && effectiveVisible(it) && moving(it) }
+        if (!detailed && !fine && !moves) return -1
+        var split = if (boundless) layers.size else -1
         var vectors = 0
         for (i in layers.indices.reversed()) {
             val l = layers[i]
             if (!effectiveVisible(l) || effectiveOpacity(l) <= 0.001f) continue
-            if (floats.any { it.layer === l } || l === filterLayer || l === directLayer) break
+            if (floats.any { it.layer === l && it.tex != null } || l === filterLayer || l === directLayer) break
             if (!l.type.listed && erasing?.any { it.layer === l } == true) break
             if (!SharpZoom.screenBlendable(l.type, l.blend, l.clip, l.mask != null && l.maskEnabled)) break
             if (l.type == LayerType.VECTOR) {
-                if (detailed && vectors == SHARP_MAX_LAYERS) break
+                if (detailed && !boundless && vectors == SHARP_MAX_LAYERS) break
                 vectors++
                 split = i
-            } else if (l.type == LayerType.OBJECT && l.strokes.isNotEmpty()) split = i
+            } else if (l.type == LayerType.OBJECT && (boundless || l.strokes.isNotEmpty())) split = i
         }
-        return if (detailed || onlyPaper(split)) split else -1
+        if (detailed || fine && onlyPaper(split)) return split
+        return if (moves && split >= 0) (split until layers.size).firstOrNull { layers[it].type == LayerType.OBJECT && moving(layers[it]) } ?: -1 else -1
     }
+
+    private fun moving(l: Layer) = l.strokes.any { s -> s.obj?.let(objects::moves) == true }
 
     private fun intersects(b: FloatArray, r: FloatArray) = SharpZoom.intersects(b, r)
 
     /**
-     * Gambar goresan [layer] yang terlihat ke tekstur seukuran layar memakai [mvp] layar, jadi garis tetap
-     * tajam berapa pun zoom-nya. Goresan yang baru ditambah digambar susulan tanpa mengulang semuanya.
-     * Kembalikan 0 kalau goresan terlihat terlalu banyak (pemanggil memakai gambar layer biasa).
+     * Siapkan gambar [strokes] di [det] seukuran layar untuk tampilan [mvp], jadi garis tetap tajam berapa pun zoom-nya. Yang sudah
+     * tergambar dipakai lagi: goresan baru digambar susulan, yang berubah hanya di tempatnya, dan saat digeser hanya pinggir yang
+     * baru terlihat. Kalau zoomnya berganti di halaman yang padat, gambar barunya dicicil beberapa bingkai supaya gerakannya tetap
+     * lancar. Yang sedang diangkat [without] dilewati. [whole] = selesaikan sekarang juga.
+     *
+     * False = gambarnya belum pas untuk [mvp]; sementara itu pakai gambar terakhirnya ([drawDetail]) atau gambar layer biasa.
      */
-    private fun buildDetail(layer: Layer, mvp: FloatArray, w: Int, h: Int): Int {
-        val det = details.getOrPut(layer) { Detail() }
-        det.used = true
-        var d = det.gl
-        if (d == null || d.width != w || d.height != h) {
-            d?.release()
-            d = GlLayer(w, h); det.gl = d; det.epoch = -1
+    private fun refresh(det: Detail, strokes: List<VectorStroke>, mvp: FloatArray, w: Int, h: Int, without: FloatPart? = null, whole: Boolean = false, patient: Boolean = false): Boolean {
+        if (det.w != w || det.h != h || det.look != inkLook) { det.release(); det.w = w; det.h = h; det.look = inkLook; det.ready = false }
+        val lifts = without != null
+        if (det.epoch != vectorEpoch || det.asked != strokes.size || det.lifted !== without) {
+            val now = if (lifts) strokes.filterNot { without.lifts(it) } else ArrayList(strokes)
+            val change = InkChanges.between(det.drawn, now)
+            det.drawn = now
+            det.epoch = vectorEpoch; det.asked = strokes.size; det.lifted = without
+            if (change != null) {
+                if (change.from >= 0) { if (det.ready) paint(det, det.mvp, now, null, change.from) } else {
+                    det.dropNext()
+                    if (det.ready) InkClip.boundsOf(change.touched)?.let { box -> redrawBox(det, box) }
+                }
+            }
         }
-        val sameView = det.epoch == vectorEpoch && det.mvp.contentEquals(mvp)
-        val strokes = layer.strokes
-        if (sameView && det.count == strokes.size) return if (det.ok) d.texture else 0
-        if (!SharpZoom.visibleRect(mvp, visRect)) return 0
-        val from = if (sameView && det.ok && det.count < strokes.size) det.count else 0
-        if (from == 0) {
-            var visible = 0
-            for (s in strokes) if (s.bounds(tmp) && intersects(tmp, visRect)) visible++
-            System.arraycopy(mvp, 0, det.mvp, 0, 16)
-            det.epoch = vectorEpoch; det.count = strokes.size
-            det.ok = visible <= SHARP_MAX_STROKES
-            if (!det.ok) return 0
-            d.clear()
-        } else d.bind()
-        for (i in from until strokes.size) {
-            val s = strokes[i]
-            if (s.bounds(tmp) && intersects(tmp, visRect)) drawVector(s, d, mvp, visRect)
+        if (det.ready) {
+            val by = ViewShift.between(det.mvp, mvp, w, h)
+            if (by != null && abs(by[0]) < w && abs(by[1]) < h) {
+                if (by[0] != 0 || by[1] != 0) shift(det, by[0], by[1])
+                det.dropNext()
+                return true
+            }
+        }
+        if (whole || !patient && (!det.ready || weigh(det.drawn, mvp) <= budget())) {
+            det.dropNext()
+            paintAll(det, mvp)
+            return true
+        }
+        return advance(det, mvp)
+    }
+
+    /** Beban gambar satu bingkai (kira-kira stamp) supaya layarnya tetap lancar di perangkat ini; diukur, lihat [paint]. */
+    private fun budget() = (stampsPerMs * FRAME_SHARE_MS).coerceIn(LEAST_BUDGET, MOST_BUDGET)
+
+    private var stampsPerMs = 2000f
+    private var measuredAt = 0L
+
+    /** Kira-kira beban menggambar goresan yang terlihat di [mvp], sama satuannya dengan [budget]. */
+    private fun weigh(strokes: List<VectorStroke>, mvp: FloatArray): Float {
+        if (!SharpZoom.visibleRect(mvp, visRect)) return 0f
+        val most = MOST_BUDGET * 2; var sum = 0f
+        for (s in strokes) if (s.bounds(tmp) && intersects(tmp, visRect)) { sum += weight(s); if (sum > most) break }
+        return sum
+    }
+
+    private fun weight(s: VectorStroke) = shapes.guess(s) * if (s.brush.opacity < 1f) 2f else 1f
+
+    /** Gambar ulang semua yang terlihat di [mvp]. */
+    private fun paintAll(det: Detail, mvp: FloatArray) {
+        det.view(mvp)
+        det.ready = true
+        if (!det.blank) det.gl?.clear()
+        det.blank = true
+        paint(det, mvp, det.drawn, null, 0)
+    }
+
+    /** Kanvas [det]; dibuat saat pertama ada isinya, supaya layer kosong tidak memakan memori. */
+    private fun canvasOf(det: Detail): GlLayer = det.gl?.also { if (det.blank) it.clear() } ?: takeSpare(det.w, det.h).also { it.clear(); det.gl = it }
+
+    /** Gambar [strokes] mulai indeks [from] ke [det]; [part] (kotak piksel) = hanya di situ, setelah dikosongkan. */
+    private fun paint(det: Detail, mvp: FloatArray, strokes: List<VectorStroke>, part: IntArray?, from: Int) {
+        val seen = FloatArray(4)
+        if (part == null) { if (!SharpZoom.visibleRect(mvp, seen)) return } else SharpZoom.docBox(mvp, part, det.w, det.h, seen)
+        val list = ArrayList<VectorStroke>()
+        for (i in from until strokes.size) { val s = strokes[i]; if (s.bounds(tmp) && intersects(tmp, seen)) list.add(s) }
+        if (list.isEmpty() && det.blank) return
+        val gl = canvasOf(det)
+        det.blank = false
+        gl.bind()
+        if (part != null) {
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glScissor(part[0], part[1], part[2], part[3])
+            GLES20.glClearColor(0f, 0f, 0f, 0f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            clipped = true
+        }
+        val load = list.fold(0f) { a, s -> a + weight(s) }
+        measured(load) { drawInk(list, 0, list.size, gl, mvp, seen) }
+        if (part != null) { clipped = false; GLES20.glDisable(GLES20.GL_SCISSOR_TEST) }
+    }
+
+    /** Sesekali ukur seberapa cepat perangkat ini menggambar; menunggu GPU selesai, jadi tidak setiap kali. */
+    private fun measured(load: Float, draw: () -> Unit) {
+        val now = SystemClock.uptimeMillis()
+        if (load < LEAST_BUDGET || now - measuredAt < MEASURE_MS) { draw(); return }
+        measuredAt = now
+        GLES20.glFinish()
+        val began = System.nanoTime()
+        draw()
+        GLES20.glFinish()
+        stampsPerMs = (load / max(0.05f, (System.nanoTime() - began) / 1e6f)).coerceIn(1f, 1e6f)
+    }
+
+    /** Gambar [strokes] berurutan ke [target] yang sudah terikat; yang kuasnya sejenis digabung dalam satu perintah. */
+    private fun drawInk(strokes: List<VectorStroke>, from: Int, to: Int, target: GlLayer, mvp: FloatArray, clip: FloatArray?) {
+        val level = StampCache.levelOf(hypot(mvp[0] * target.width, mvp[1] * target.height) / 2f)
+        var i = from
+        while (i < to) {
+            val first = strokes[i]
+            if (first.obj == null && !first.erase && first.brush.opacity < 1f) { i = drawSheers(strokes, i, to, target, mvp, clip, level); continue }
+            if (first.obj != null || first.erase) { drawVector(first, target, mvp, clip, level); i++; continue }
+            GlUtil.normalBlend()
+            stamp.begin(mvp, first.brush, clip = clip, useSelection = false)
+            while (i < to) {
+                val s = strokes[i]
+                if (s.obj != null || s.erase || !s.brush.drawsLike(first.brush)) break
+                stamp.put(shapes.of(s, level)); i++
+            }
+            stamp.end()
         }
         GlUtil.normalBlend()
-        det.count = strokes.size
-        return d.texture
     }
+
+    /**
+     * Gambar goresan tembus pandang mulai [at] sekaligus dengan berikutnya yang kuasnya sama dan tidak bersentuhan: berganti
+     * sasaran gambar untuk tiap goresan jauh lebih mahal daripada menggambarnya. Hasil: indeks goresan sesudahnya.
+     */
+    private fun drawSheers(strokes: List<VectorStroke>, at: Int, to: Int, target: GlLayer, mvp: FloatArray, clip: FloatArray?, level: Int): Int {
+        val first = strokes[at]; var end = at + 1
+        val box = FloatArray(4)
+        if (!first.bounds(box)) return end
+        val boxes = arrayListOf(box)
+        while (end < to) {
+            val s = strokes[end]
+            if (s.obj != null || s.erase || !s.brush.drawsLike(first.brush)) break
+            val b = FloatArray(4)
+            if (!s.bounds(b) || boxes.any { intersects(it, b) }) break
+            boxes.add(b); end++
+        }
+        if (end == at + 1) { drawVector(first, target, mvp, clip, level); return end }
+        val group = StampList()
+        for (i in at until end) group.addAll(shapes.of(strokes[i], level))
+        val over = sheer(target, group, first.brush, mvp, clip)
+        target.bind(); GlUtil.normalBlend()
+        if (over != null) lay(over, first.brush.opacity)
+        return end
+    }
+
+    /** Gambar ulang hanya [box] (dokumen) di [det]. */
+    private fun redrawBox(det: Detail, box: FloatArray) {
+        val b = SharpZoom.pixelBox(box, det.mvp, det.w, det.h)
+        val x0 = max(0, b[0] - 1); val y0 = max(0, b[1] - 1); val x1 = min(det.w, b[0] + b[2] + 1); val y1 = min(det.h, b[1] + b[3] + 1)
+        if (x1 > x0 && y1 > y0) paint(det, det.mvp, det.drawn, intArrayOf(x0, y0, x1 - x0, y1 - y0), 0)
+    }
+
+    /** Geser isi [det] sejauh piksel utuh, lalu gambar pinggir yang baru terlihat. */
+    private fun shift(det: Detail, dx: Int, dy: Int) {
+        if (!det.blank) {
+            val old = det.gl!!
+            val to = takeSpare(det.w, det.h)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            old.bind()
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, to.texture)
+            GLES20.glCopyTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, max(dx, 0), max(dy, 0), max(-dx, 0), max(-dy, 0), det.w - abs(dx), det.h - abs(dy))
+            det.gl = to
+            giveSpare(old)
+        }
+        det.move(dx, dy)
+        for (part in ViewShift.revealed(dx, dy, det.w, det.h)) paint(det, det.mvp, det.drawn, part, 0)
+    }
+
+    /** Lanjutkan gambar untuk tampilan baru sebanyak satu bingkai. True = sudah selesai dan pas untuk [mvp]. */
+    private fun advance(det: Detail, mvp: FloatArray): Boolean {
+        val still = det.wanted.contentEquals(mvp)
+        System.arraycopy(mvp, 0, det.wanted, 0, 16)
+        // Gambar yang sedang dicicil untuk zoom lama tidak perlu diselesaikan kalau jarinya sudah berhenti.
+        if (det.next != null && still && ViewShift.between(det.nextMvp, mvp, det.w, det.h) == null) det.dropNext()
+        val gl = det.next ?: takeSpare(det.w, det.h).also { it.clear(); det.next = it; det.nextAt = 0; System.arraycopy(mvp, 0, det.nextMvp, 0, 16) }
+        val seen = FloatArray(4)
+        val list = ArrayList<VectorStroke>()
+        val most = budget(); var load = 0f
+        if (SharpZoom.visibleRect(det.nextMvp, seen)) while (det.nextAt < det.drawn.size && load < most) {
+            val s = det.drawn[det.nextAt++]
+            if (s.bounds(tmp) && intersects(tmp, seen)) { list.add(s); load += weight(s) }
+        }
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        gl.bind()
+        measured(load) { drawInk(list, 0, list.size, gl, det.nextMvp, seen) }
+        if (det.nextAt < det.drawn.size) { redraw(0L); return false }
+        det.gl?.let(::giveSpare)
+        det.gl = gl; det.next = null; det.blank = false; det.ready = true
+        det.view(det.nextMvp)
+        val by = ViewShift.between(det.mvp, mvp, det.w, det.h)
+        if (by != null && abs(by[0]) < det.w && abs(by[1]) < det.h) { if (by[0] != 0 || by[1] != 0) shift(det, by[0], by[1]); return true }
+        redraw(0L)
+        return false
+    }
+
+    /** Kanvas seukuran layar yang sedang tidak dipakai [Detail] mana pun; isinya bekas. */
+    private val spares = ArrayList<GlLayer>()
+
+    private fun takeSpare(w: Int, h: Int): GlLayer {
+        val i = spares.indexOfFirst { it.width == w && it.height == h }
+        return if (i >= 0) spares.removeAt(i) else GlLayer(w, h)
+    }
+
+    private fun giveSpare(gl: GlLayer) { spares.add(gl); while (spares.size > MAX_SPARES) spares.removeAt(0).release() }
 
     private fun ensureAcc() {
         if (accA == null) accA = GlLayer(docW, docH)
@@ -1062,7 +1524,7 @@ class PaintRenderer(
     private fun effectiveOpacity(l: Layer) = l.opacity * (groupOf(l)?.opacity ?: 1f)
 
     private fun layerTex(l: Layer): Int =
-        floats.firstOrNull { it.layer === l }?.preview?.texture ?: l.gl.texture
+        floats.firstOrNull { it.layer === l }?.tex?.preview?.texture ?: l.gl.texture
 
     /** Layer dasar clipping: layer non-clip terdekat di bawah [index]. */
     private fun clipBase(list: List<Layer>, index: Int): Layer? {
@@ -1209,7 +1671,11 @@ class PaintRenderer(
             is Command.ObjectsEdit -> objectsEdit(cmd)
             is Command.ObjectsOrder -> objectsOrder(cmd.to)
             is Command.Sketch -> showSketch(cmd.items)
-            is Command.SketchCommit -> sketchCommit(cmd.items)
+            is Command.SketchCommit -> sketchCommit(cmd.items, cmd.move)
+            is Command.Pick -> {
+                picked = cmd.seeds.mapNotNull { (id, seeds) -> find(id)?.let { l -> id to l.strokes.filterTo(HashSet()) { it.seed in seeds } } }.toMap()
+                publishPicks()
+            }
             is Command.Conceal -> {
                 if (cmd.layerId == null) { wordless?.obj?.let(objects::drop); wordless = null; wordlessOf = null } else {
                     concealWords = cmd.words
@@ -1318,7 +1784,7 @@ class PaintRenderer(
             is Command.PlaceCommit -> placeCommit(cmd)
             Command.PlaceCancel -> { placeImage?.release(); placeImage = null }
             is Command.TransformBegin -> transformBegin(cmd)
-            is Command.TransformUpdate -> { floatMesh = cmd.mesh; floatDirty = true }
+            is Command.TransformUpdate -> { floatMesh = cmd.mesh; floatDirty = true; if (trailing) showSketch(cmd.trail) }
             is Command.TransformCommit -> transformCommit(cmd)
             is Command.CopySelection -> copySelection(cmd)
             is Command.SelectionBox -> cmd.callback(selectionBox(cmd.layerIds))
@@ -1348,7 +1814,7 @@ class PaintRenderer(
             is Command.SaveFailed -> saveFailed(cmd.data)
             is Command.Export -> cmd.callback(runCatching { complete { export(cmd.transparent) } }.getOrNull())
             is Command.Sample -> cmd.callback(sample(cmd.x, cmd.y))
-            is Command.Snapshot -> cmd.callback(complete { readTexture(ensureComposite().texture, cmd.maxSide) })
+            is Command.Snapshot -> cmd.callback(complete { if (boundless) boardImage(cmd.part ?: boardFrame(), cmd.maxSide) else readTexture(ensureComposite().texture, cmd.maxSide) })
         }
     }
 
@@ -1411,7 +1877,7 @@ class PaintRenderer(
         remoteLog.clear()
         layers.clear()
         objects.clear()
-        concealed = null; sketch = emptyList()
+        concealed = null; sketch = emptyList(); trailing = false
         groups.clear()
         thumbs.clear()
         accA?.release(); accA = null
@@ -1419,8 +1885,10 @@ class PaintRenderer(
         composited = null
         compositedSplit = -1
         compositedSplitLayer = null
-        details.values.forEach { it.gl?.release() }
-        details.clear()
+        (details.values + floatDetails.values + far.values).forEach { it.release() }
+        details.clear(); floatDetails.clear(); far.clear()
+        spares.forEach { it.release() }
+        spares.clear(); shapes.clear()
         vectorEpoch++
         scratches.forEach { it.release() }
         scratches.clear()
@@ -1536,6 +2004,7 @@ class PaintRenderer(
         activeId = p.active?.takeIf { find(it) != null } ?: layers.last().id
         savedHead = p.head
         maxLayers = p.maxLayers
+        boundless = isBoard()
         touched.addAll(layers.map { it.id })
     }
 
@@ -1570,6 +2039,7 @@ class PaintRenderer(
         // Layer vektor digambar ulang dari goresannya (tile hasil gabung sinkron bisa berbeda dari goresan).
         // Tidak menandai perubahan, jadi membuka halaman tidak dianggap mengubahnya.
         for (l in layers) if (l.type.listed && l.strokes.isNotEmpty()) repaint(l)
+        boundless = isBoard()
         activeId = find(meta.activeLayerId)?.id ?: layers.last().id
         touched.addAll(layers.map { it.id })
         compositeDirty = true
@@ -1818,7 +2288,9 @@ class PaintRenderer(
         vectorEpoch++
         layer.gl.clear()
         layer.gl.bind()
-        for (s in layer.strokes) shown(layer, s)?.let { drawVector(it, layer.gl) }
+        inkLook++
+        val ink = layer.strokes.mapNotNull { shown(layer, it) }
+        drawInk(ink, 0, ink.size, layer.gl, canvasMvp, null)
         GlUtil.normalBlend()
     }
 
@@ -1832,13 +2304,13 @@ class PaintRenderer(
         return wordless
     }
 
-    private fun drawVector(s: VectorStroke, target: GlLayer, mvp: FloatArray = canvasMvp, clip: FloatArray? = null) {
+    private fun drawVector(s: VectorStroke, target: GlLayer, mvp: FloatArray = canvasMvp, clip: FloatArray? = null, level: Int = StampCache.FULL) {
         if (s.obj != null) {
             GlUtil.normalBlend()
             objects.draw(s, mvp, null, 1f, clip ?: floatArrayOf(0f, 0f, docW.toFloat(), docH.toFloat()), screen = false)
             return
         }
-        val st = s.stamps()
+        val st = shapes.of(s, level)
         val sheer = if (s.erase) null else sheer(target, st, s.brush, mvp, clip)
         if (sheer != null) target.bind()
         if (s.erase) GlUtil.eraseBlend() else GlUtil.normalBlend()
@@ -2033,7 +2505,8 @@ class PaintRenderer(
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         clipped = true
-        for (s in strokes) if (s.bounds(tmp) && intersects(tmp, rect)) drawVector(s, gl, clip = if (s.obj != null) rect else null)
+        val ink = strokes.filter { it.bounds(tmp) && intersects(tmp, rect) }
+        drawInk(ink, 0, ink.size, gl, canvasMvp, rect)
         clipped = false
         GlUtil.normalBlend()
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -2171,7 +2644,7 @@ class PaintRenderer(
         redrawThings((before - now) + (now - before))
     }
 
-    private fun sketchCommit(items: List<Pair<String, VectorStroke>>) {
+    private fun sketchCommit(items: List<Pair<String, VectorStroke>>, move: Command.Moving?) {
         showSketch(emptyList(), drop = false)
         val edits = ArrayList<Edit>()
         for ((id, group) in items.groupBy({ it.first }, { it.second })) {
@@ -2182,8 +2655,24 @@ class PaintRenderer(
             if (fresh.isNotEmpty()) { edits.add(VectorEdit(layer.id, ArrayList(layer.strokes))); appendVector(layer, fresh) }
             swapObjects(layer, swaps, 0L)?.let { edits.add(it) }
         }
+        if (move != null && move.ink.isNotEmpty()) for (layer in move.inkIds.mapNotNull { find(it) }) {
+            if (layer.type != LayerType.VECTOR) continue
+            val swaps = LinkedHashMap<VectorStroke, VectorStroke>()
+            for (s in layer.strokes) {
+                val b = s.box ?: continue
+                val by = move.ink.firstOrNull { b[0] >= it[0] && b[1] >= it[1] && b[2] <= it[2] && b[3] <= it[3] } ?: continue
+                swaps[s] = s.mapPoints { p -> p[0] += by[4]; p[1] += by[5] }
+            }
+            if (swaps.isEmpty()) continue
+            edits.add(VectorEdit(layer.id, ArrayList(layer.strokes)))
+            val out = layer.strokes.map { swaps[it] ?: it }
+            layer.strokes.clear(); layer.strokes.addAll(out)
+            redrawStrokes(layer, swaps.keys + swaps.values)
+            move.changes(InkChange(layer.id, layer.name, swaps.keys.toList(), swaps.values.toList())); revision++
+            move.moved(swaps.values.map { layer.id to it })
+        }
         if (edits.isEmpty()) return
-        items.first().let { (id, s) -> picked = mapOf(id to setOf(s)) }
+        if (move == null) items.first().let { (id, s) -> picked = mapOf(id to setOf(s)) }
         undo.push(edits.singleOrNull() ?: CompoundEdit(edits))
         revision++
         publishPicks()
@@ -2430,7 +2919,8 @@ class PaintRenderer(
         val cur = ArrayList(layer.strokes)
         layer.strokes.clear(); layer.strokes.addAll(e.strokes)
         e.strokes = cur
-        rasterize(layer)
+        // Halaman penuh tulisan terlalu lambat digambar ulang seluruhnya untuk satu goresan.
+        InkChanges.between(cur, layer.strokes)?.let { redrawStrokes(layer, it.touched) }
         return e
     }
 
@@ -2692,6 +3182,13 @@ class PaintRenderer(
         val layer = find(cmd.layerId) ?: return
         if (layer.type == LayerType.ADJUST) return
         val useSel = cmd.useSelection && selActive
+        if (useSel && cmd.trail.isNotEmpty()) {
+            // Yang mengikuti punya jalannya sendiri, jadi tidak ikut melayang.
+            val seeds = cmd.trail.mapTo(HashSet()) { it.second.seed }
+            picked = (listOf(cmd.layerId) + cmd.alsoIds).distinct().mapNotNull { find(it) }.associate { l -> l.id to pickedIn(l).filterTo(HashSet()) { it.obj == null || it.seed !in seeds } }
+            trailing = true
+            showSketch(cmd.trail)
+        }
         // Hemat memori GPU: layer tanpa goresan di dalam seleksi tidak perlu ikut.
         fun joins(l: Layer) = l.type != LayerType.ADJUST && (!l.type.listed || pickedIn(l).isNotEmpty())
         val parts = if (!useSel) listOf(layer) else (listOf(layer) + cmd.alsoIds.mapNotNull { find(it) }).distinct().filter(::joins).ifEmpty { listOf(layer) }
@@ -2699,9 +3196,12 @@ class PaintRenderer(
         System.arraycopy(cmd.bounds, 0, floatBounds, 0, 4)
         floatMesh = Mesh.identity(cmd.bounds, 1)
         floatDirty = true
+        vectorEpoch++
     }
 
     private fun floatPart(layer: Layer, useSel: Boolean): FloatPart {
+        if (boundless && layer.type.listed) return FloatPart(layer, null, picked = if (useSel) pickedIn(layer) else null)
+        if (useSel && !layer.type.listed) areaMask()
         val src = GlLayer(docW, docH)
         val rest = GlLayer(docW, docH)
         if (useSel && layer.type.listed) {
@@ -2711,8 +3211,8 @@ class PaintRenderer(
             for (s in layer.strokes) if (s in sel) drawVector(s, src)
             GlUtil.normalBlend()
             copyInto(layer.gl.texture, rest)
-            InkClip.boundsOf(sel)?.let { area -> redrawArea(rest, layer.strokes.filter { it !in sel }, area) }
-            return FloatPart(layer, src, rest, GlLayer(docW, docH), picked = sel)
+            InkClip.boundsOf(sel)?.let { area -> redrawArea(rest, layer.strokes.mapNotNull { if (it in sel) null else shown(layer, it) }, area) }
+            return FloatPart(layer, FloatTex(src, rest, GlLayer(docW, docH)), picked = sel)
         } else if (useSel) {
             src.bind(); GLES20.glDisable(GLES20.GL_BLEND)
             maskedShader.use(canvasMvp).tex("u_src", 0, layer.gl.texture).tex("u_mask", 1, selTex).f("u_alpha", 1f).f("u_invert", 0f)
@@ -2724,7 +3224,7 @@ class PaintRenderer(
         } else {
             copyInto(layer.gl.texture, src)
         }
-        return FloatPart(layer, src, rest, GlLayer(docW, docH))
+        return FloatPart(layer, FloatTex(src, rest, GlLayer(docW, docH)))
     }
 
     /** Tulisan tempelan digambar di teksturnya sendiri; layernya belum berubah sampai transform diterapkan. */
@@ -2732,13 +3232,14 @@ class PaintRenderer(
         releaseFloat()
         floats = cmd.strokes.mapNotNull { (id, list) ->
             val layer = (ObjectLayer.of(id)?.let { w -> objectLayer(w).also { it.visible = true } } ?: find(id))?.takeIf { it.type != LayerType.ADJUST } ?: return@mapNotNull null
+            if (boundless && layer.type.listed) return@mapNotNull FloatPart(layer, null, added = list)
             val src = GlLayer(docW, docH)
             src.bind()
             for (s in list) drawVector(s, src)
             GlUtil.normalBlend()
             val rest = GlLayer(docW, docH)
             copyInto(layer.gl.texture, rest)
-            FloatPart(layer, src, rest, GlLayer(docW, docH), added = list)
+            FloatPart(layer, FloatTex(src, rest, GlLayer(docW, docH)), added = list)
         }
         if (floats.isEmpty()) return
         System.arraycopy(cmd.bounds, 0, floatBounds, 0, 4)
@@ -2756,7 +3257,7 @@ class PaintRenderer(
             val px = ByteArray(w * h * 4).also { buf.get(it) }
             return cmd.callback(emptyMap(), PixelCut(px, w, h, x, y, 0, 0, w, h).bitmap(), b)
         }
-        val mask = selMask ?: return cmd.callback(emptyMap(), null, null)
+        if (!selActive) return cmd.callback(emptyMap(), null, null)
         val strokes = LinkedHashMap<String, List<VectorStroke>>()
         for (l in list) if (l.type.listed) {
             val sel = pickedIn(l)
@@ -2764,19 +3265,19 @@ class PaintRenderer(
         }
         InkClip.boundsOf(strokes.values.flatten().filter { !it.erase })?.let { return cmd.callback(strokes, null, it) }
 
-        val cut = cutPixels(list, mask) ?: return cmd.callback(emptyMap(), null, null)
+        val cut = cutPixels(list) ?: return cmd.callback(emptyMap(), null, null)
         cmd.callback(emptyMap(), cut.bitmap(), cut.box())
     }
 
     /** Kotak isi seleksi: goresan yang akan ikut terpilih ditambah piksel di layer gambar. */
     private fun selectionBox(ids: List<String>): FloatArray? {
-        val mask = selMask ?: return null
+        if (!selActive) return null
         val list = ids.mapNotNull { find(it) }
         val sel = picked ?: withGroups(list.filter { it.type.listed }.associate { it.id to pickedIn(it) }).also { picked = it }
         publishPicks()
         val seen = sel.values.flatMap { l -> l.filter { !it.erase } }
         val ink = InkClip.boundsOf(seen)
-        val pixels = cutPixels(list, mask)?.box()
+        val pixels = cutPixels(list)?.box()
         if (pixels == null) seen.singleOrNull()?.takeIf { it.obj != null }?.let { return it.quad }
         if (ink == null || pixels == null) return ink ?: pixels
         return floatArrayOf(min(ink[0], pixels[0]), min(ink[1], pixels[1]), max(ink[2], pixels[2]), max(ink[3], pixels[3]))
@@ -2884,9 +3385,10 @@ class PaintRenderer(
     }
 
     /** Gabungkan isi seleksi dari layer piksel di [list], lalu cari kotak yang benar-benar berisi. */
-    private fun cutPixels(list: List<Layer>, mask: ByteArray): PixelCut? {
+    private fun cutPixels(list: List<Layer>): PixelCut? {
         val raster = list.filter { !it.type.listed && it.type != LayerType.ADJUST }
         if (raster.isEmpty()) return null
+        val mask = areaMask() ?: return null
         val b = SelectionOps.bounds(mask, docW, docH) ?: return null
         val tmpL = GlLayer(docW, docH)
         tmpL.bind()
@@ -2910,7 +3412,7 @@ class PaintRenderer(
     private fun buildFloatPreview() {
         val mesh = floatMesh ?: return
         val tri = mesh.triangles(docW, docH)
-        for (p in floats) {
+        for (p in floats.mapNotNull { it.tex }) {
             copyInto(p.rest.texture, p.preview)
             p.preview.bind()
             GlUtil.normalBlend()
@@ -2926,7 +3428,16 @@ class PaintRenderer(
             val inkOnly = floats.all { it.layer.type == LayerType.VECTOR }
             if (!inkOnly) buildFloatPreview()
             val changes = ArrayList<InkChange>()
-            val edits = floats.map { commitPart(it, mesh, placed, changes) }
+            val edits = floats.mapTo(ArrayList()) { commitPart(it, mesh, placed, changes) }
+            if (trailing) {
+                trailing = false
+                showSketch(emptyList(), drop = false)
+                for ((id, group) in cmd.trail.groupBy({ it.first }, { it.second })) {
+                    val layer = find(id) ?: continue
+                    val now = group.associateBy { it.seed }
+                    swapObjects(layer, layer.strokes.filter { it.obj != null && it.seed in now }.associateWith { now[it.seed] }, 0L)?.let { edits.add(it) }
+                }
+            }
             undo.push(edits.singleOrNull() ?: CompoundEdit(edits))
             // Satu revisi per perubahan yang dikirim sendiri; lihat SyncSession.inkSink.
             if (inkOnly && changes.isNotEmpty()) changes.forEach { cmd.changes(it); revision++ } else revision++
@@ -2961,7 +3472,7 @@ class PaintRenderer(
         val keys = tilesIn(tmp, docW, docH)
         val before = LinkedHashMap<Long, TileSnap>()
         capture(layer.gl, keys, before)
-        copyInto(part.preview.texture, layer.gl)
+        copyInto(part.tex!!.preview.texture, layer.gl)
         markDirty(layer, keys, false)
         part.added?.forEach { log.add(layer.id to moveStroke(it, mesh)) }
         return PixelEdit(layer.id, before.values.toList())
@@ -2975,25 +3486,41 @@ class PaintRenderer(
     }
 
     private fun releaseFloat() {
-        floats.forEach { it.src.release(); it.rest.release(); it.preview.release() }
+        if (trailing) { trailing = false; showSketch(emptyList()) }
+        if (floats.any { it.tex == null }) vectorEpoch++
+        floats.forEach { p -> p.tex?.let { it.src.release(); it.rest.release(); it.preview.release() } }
         floats = emptyList()
         floatMesh = null
         compositeDirty = true
     }
 
+    /** Mask seleksi seukuran dokumen. Di papan tulis baru dibuat saat ada layer gambar yang memerlukannya. */
+    private fun areaMask(): ByteArray? {
+        selMask?.let { return it }
+        val a = selArea ?: return null
+        val path = Path().apply { moveTo(a[0], a[1]); for (i in 1 until a.size / 2) lineTo(a[i * 2], a[i * 2 + 1]); close() }
+        return SelectionOps.pathMask(docW, docH, path, 0f).also { selMask = it; selTex = GlUtil.alphaTexture(it, docW, docH, selTex) }
+    }
+
     /** Goresan [layer] yang termasuk seleksi. */
     private fun pickedIn(layer: Layer): Set<VectorStroke> {
         picked?.let { return it[layer.id].orEmpty() }
+        selArea?.let { a ->
+            val box = FrameMath.boundsOf(a)
+            return layer.strokes.filterTo(HashSet()) { s ->
+                s.obj?.locked != true && s.box?.let { SharpZoom.intersects(it, box) } == true && s.share(stepOf(s.box!!)) { x, y -> PenGestures.contains(a, x, y) } >= 0.5f
+            }
+        }
         val mask = selMask ?: return emptySet()
         return layer.strokes.filterTo(HashSet()) { it.obj?.locked != true && strokeInMask(it, mask) }
     }
 
+    /** Sepanjang garisnya, bukan per titik: garis lurus hanya punya dua titik. */
+    private fun stepOf(b: FloatArray) = max(2f, max(b[2] - b[0], b[3] - b[1]) / 64f)
+
     /** Goresan termasuk seleksi bila sebagian besar garisnya di dalam mask. */
     private fun strokeInMask(s: VectorStroke, mask: ByteArray): Boolean {
-        val b = s.box ?: return false
-        // Sepanjang garisnya, bukan per titik: garis lurus hanya punya dua titik.
-        val step = max(2f, max(b[2] - b[0], b[3] - b[1]) / 64f)
-        return s.share(step) { fx, fy ->
+        return s.share(stepOf(s.box ?: return false)) { fx, fy ->
             val x = fx.toInt(); val y = fy.toInt()
             x in 0 until docW && y in 0 until docH && mask[y * docW + x].toInt() != 0
         } >= 0.5f
@@ -3146,6 +3673,13 @@ class PaintRenderer(
     private fun setSelection(cmd: Command.SetSelection) {
         val mask = cmd.mask
         if (!cmd.keep) picked = null
+        selArea = cmd.area
+        if (cmd.area != null) {
+            selMask = null
+            selActive = true
+            stamp.selTexture = whiteTex
+            return
+        }
         if (mask == null || cmd.w != docW || cmd.h != docH) {
             selActive = false
             selMask = null
@@ -3301,7 +3835,7 @@ class PaintRenderer(
         }
         // Baru dianggap tersimpan setelah semuanya terbaca; kalau ada yang gagal, simpanan berikutnya membawa semuanya lagi.
         for (layer in kept) { layer.dirtyTiles.clear(); layer.dirtyMaskTiles.clear(); layer.strokesDirty = false }
-        val thumb = runCatching { ensureComposite().texture.let { t -> boardFrame()?.let { readTexture(t, THUMB_SIDE, it) } ?: readTexture(t, THUMB_SIDE) } }.getOrNull()
+        val thumb = runCatching { if (boundless) boardImage(boardFrame(), THUMB_SIDE, most = 1.6f) else readTexture(ensureComposite().texture, THUMB_SIDE) }.getOrNull()
         val wasResized = resized
         resized = false
         savedHead = head
@@ -3342,9 +3876,10 @@ class PaintRenderer(
         return bmp
     }
 
-    /** Bagian papan tulis yang terisi, untuk gambar mininya; null = halaman biasa atau karya. */
-    private fun boardFrame(): IntArray? {
-        if (docW != BoardFrame.SIDE || docH != BoardFrame.SIDE || layers.none { it.name == NotebookStore.PAPER_LAYER || NotebookStore.holdsInk(it.name, it.type) }) return null
+    private fun isBoard() = docW == BoardFrame.SIDE && docH == BoardFrame.SIDE && layers.any { it.name == NotebookStore.PAPER_LAYER || NotebookStore.holdsInk(it.name, it.type) }
+
+    /** Bagian papan tulis yang terisi, untuk gambar mininya. */
+    private fun boardFrame(): IntArray {
         var content: FloatArray? = null
         for (l in layers) {
             if (!l.visible || l.name == NotebookStore.PAPER_LAYER || l.type == LayerType.ADJUST) continue
@@ -3359,14 +3894,14 @@ class PaintRenderer(
     }
 
     /** Baca [part] (kiri, atas, kanan, bawah) tekstur seukuran dokumen menjadi bitmap dengan sisi terpanjang [maxSide]. */
-    private fun readTexture(tex: Int, maxSide: Int, part: IntArray = intArrayOf(0, 0, docW, docH)): Bitmap {
-        val w = part[2] - part[0]; val h = part[3] - part[1]
+    private fun readTexture(tex: Int, maxSide: Int): Bitmap {
+        val w = docW; val h = docH
         val scale = min(1f, maxSide.toFloat() / max(w, h))
         val tw = max(1, (w * scale).roundToInt())
         val th = max(1, (h * scale).roundToInt())
         val target = GlLayer(tw, th)
         val mvp = FloatArray(16)
-        Matrix.orthoM(mvp, 0, part[0].toFloat(), part[2].toFloat(), part[1].toFloat(), part[3].toFloat(), -1f, 1f)
+        Matrix.orthoM(mvp, 0, 0f, w.toFloat(), 0f, h.toFloat(), -1f, 1f)
         target.bind()
         GLES20.glDisable(GLES20.GL_BLEND)
         if (scale < 1f) shrink.draw(tex, mvp, docW.toFloat(), docH.toFloat(), 1f / scale)
@@ -3392,6 +3927,10 @@ class PaintRenderer(
 
     /** CL-02: warna komposit di titik dokumen (mengikuti blend mode dan adjustment). */
     private fun sample(x: Float, y: Float): Int {
+        if (boundless) {
+            val l = floor(x).toInt() - 1; val t = floor(y).toInt() - 1
+            return boardImage(intArrayOf(l, t, l + 3, t + 3), 24).let { b -> b.getPixel(((x - l) * 8).toInt().coerceIn(0, 23), ((y - t) * 8).toInt().coerceIn(0, 23)).also { b.recycle() } or (0xFF shl 24) }
+        }
         val comp = ensureComposite()
         val px = x.toInt().coerceIn(0, docW - 1)
         val py = y.toInt().coerceIn(0, docH - 1)
@@ -3435,8 +3974,19 @@ class PaintRenderer(
         const val SHARP_MIN_SCALE = 1.25f
         /** Layer vektor yang digambar tajam sekaligus (tiap layer memakai satu tekstur seukuran layar). */
         const val SHARP_MAX_LAYERS = 3
-        /** Batas goresan terlihat untuk detail tajam; di atas ini memakai gambar layer biasa. */
-        const val SHARP_MAX_STROKES = 2500
+        /** Bagian waktu satu bingkai untuk mencicil gambar goresan, dan batas bebannya; lihat [budget]. */
+        private const val FRAME_SHARE_MS = 5f
+        private const val LEAST_BUDGET = 3_000f
+        private const val MOST_BUDGET = 60_000f
+        private const val MEASURE_MS = 4_000L
+        private const val MAX_SPARES = 2
+        /** Sisi terpanjang gambar kecil seluruh isi papan, dan ketajaman yang masih cukup untuk peta mininya. */
+        private const val FAR_SIDE = 1536f
+        private const val FAR_ENOUGH = 0.6f
+        /** Permintaan gambar yang tidak dijawab selama ini dianggap hilang. */
+        private const val LOST_MS = 400L
+        /** Titik atau garis papan yang lebih rapat dari ini di layar dijarangkan. */
+        private const val SHEET_DP = 13f
         private const val DAB = 512
         private const val SHADOW_ZOOM = 0.6f
         /** Riwayat urungkan halaman yang disimpan di memori. */

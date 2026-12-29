@@ -1,5 +1,39 @@
 # Catatan perubahan
 
+## 0.17.0 (29 Desember 2026)
+
+### Papan tulis
+- **Papan yang penuh coretan tetap lancar digeser dan diperbesar.** Dulu semua coretan digambar ulang di setiap gerakan. Sekarang hanya bagian yang baru terlihat.
+- **Ruangnya kini jauh lebih luas**: dari 2,5 meter menjadi sekitar 100 × 100 meter. Menulis ke arah mana pun dari papan yang sudah ada langsung bisa.
+- **Bingkai**: beri nama satu bagian papan dari tombol # di dekat angka zoom, atau dari benda yang dipilih. Bingkai bisa ditampilkan satu per satu seperti presentasi, dan diekspor sendiri. Menggeser tepinya ikut membawa semua isinya.
+- **Ratakan dan bagi jarak**: pilih beberapa kotak, lalu ketuk **Ratakan** di bilah pilihan.
+- **Rapikan diagram**: pilih satu kotak yang tersambung. Seluruh diagramnya disusun ulang, dan tulisan tangan di dalam kotaknya ikut pindah.
+- Garis penghubung beserta labelnya tetap menempel saat beberapa kotak atau satu bingkai digeser sekaligus.
+- Kotak kecil lebih mudah digeser dari tengahnya tanpa sengaja mengubah ukurannya.
+
+### Folder
+- **Folder bisa diisi papan tulis**, bukan hanya buku. Di dalam folder, tombol **Tambah** berisi Buku baru, Papan tulis, dan Masukkan yang sudah ada.
+- Panel samping punya tempat sendiri untuk **Papan tulis**, dan kartu folder menghitung keduanya, misalnya "1 buku · 1 papan".
+- PDF dan pindaian yang diimpor saat sebuah folder dibuka langsung masuk ke folder itu.
+
+### Semua halaman
+- **Alamat web bisa diketuk**: alamat yang kamu ketik atau tempel menjadi biru dan terbuka di browser. Dengan alat Pilih, gunakan tombol **Buka link**. Alamatnya juga bisa diketuk di PDF hasil ekspor.
+- **Stiker GIF bergerak**: Sisipkan → Stiker GIF, dari berkas di galerimu.
+- **Tempel dari clipboard** kini menerima teks dan alamat web, tidak hanya gambar.
+
+### Perbaikan
+- **Hapus permanen dan Kosongkan Sampah kini juga menghapus salinannya di server saat itu juga.** Sebelumnya salinan di server baru hilang setelah 30 hari. Kalau servernya tidak terjangkau, aplikasi memberi tahu.
+- **Aplikasi tidak lagi berhenti mendadak** saat kamu menambah halaman di buku yang tersinkron lalu menulis di sana, sementara servernya tidak terjangkau. Tulisannya menunggu dan terkirim begitu tersambung lagi. Kesalahan ini sudah ada sejak versi awal.
+- Garis bawah dan tanda ejaan di papan tulis tidak lagi terlalu tebal.
+- Ekspor papan yang sangat lebar lebih kecil, karena titik kertasnya dijarangkan.
+- Dalam bahasa Inggris, tombol memutar benda tertulis "Rotate", bukan "Play".
+
+### Perlu diketahui
+- Papan tulis tetap punya batas, walau sangat jauh.
+- Tidak ada pencarian GIF di dalam aplikasi. Di gambar dan PDF hasil ekspor, GIF menjadi gambar diam.
+- Teman yang ikut menulis di papan sebaiknya memperbarui aplikasinya. Di versi lama, isi di luar area 2,5 meter tidak terlihat, GIF tidak bergerak, dan bingkai tampil sebagai kotak biasa.
+- Perbarui juga servernya. Server lama menolak komentar yang ditaruh jauh di luar area lama.
+
 ## 0.16.0 (29 Desember 2026)
 
 ### Papan tulis

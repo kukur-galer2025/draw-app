@@ -6,9 +6,11 @@ import com.drawpaint.app.data.PaperColor
 import com.drawpaint.app.data.PaperPattern
 import com.drawpaint.app.data.PaperSize
 import com.drawpaint.app.data.PaperSpec
+import com.drawpaint.app.data.PaperTemplates
 import com.drawpaint.app.engine.BoardFrame
 import com.drawpaint.app.engine.BrushPresets
 import com.drawpaint.app.engine.PageFit
+import com.drawpaint.app.engine.SheetLook
 import com.drawpaint.app.engine.VectorStroke
 import com.drawpaint.app.engine.finePx
 import com.drawpaint.app.ui.mapArea
@@ -50,18 +52,18 @@ class WhiteboardTest {
         assertEquals(0..3, pageRun(List(4) { false }, 2))
     }
 
-    @Test fun bagianTerisiSelaluDiDalamPapanDanMemuatIsinya() {
+    @Test fun bagianTerisiMemuatIsinyaDiManaPun() {
         val side = BoardFrame.SIDE
         val empty = BoardFrame.of(null)
         assertEquals(side / 2f, (empty[0] + empty[2]) / 2f, 1.5f); assertEquals(side / 2f, (empty[1] + empty[3]) / 2f, 1.5f)
         val contents = listOf(
             floatArrayOf(1600f, 1600f, 1601f, 1601f), floatArrayOf(0f, 0f, 40f, 20f), floatArrayOf(3190f, 3100f, 3200f, 3200f),
             floatArrayOf(100f, 1500f, 3100f, 1520f), floatArrayOf(1500f, 10f, 1510f, 3190f), floatArrayOf(0f, 0f, 3200f, 3200f), floatArrayOf(-50f, -50f, 3300f, 3300f),
+            floatArrayOf(-61000f, -20f, -60000f, 300f), floatArrayOf(-60000f, -60000f, 60000f, 60000f),
         )
         for (c in contents) {
             val f = BoardFrame.of(c)
-            assertTrue(f[0] >= 0 && f[1] >= 0 && f[2] <= side && f[3] <= side)
-            assertTrue(f[0] <= c[0].coerceAtLeast(0f) && f[1] <= c[1].coerceAtLeast(0f) && f[2] >= c[2].coerceAtMost(3200f) && f[3] >= c[3].coerceAtMost(3200f))
+            assertTrue(f[0] <= c[0] && f[1] <= c[1] && f[2] >= c[2] && f[3] >= c[3])
             val ratio = (f[2] - f[0]) / (f[3] - f[1]).toFloat()
             assertTrue("$ratio", ratio in 0.68f..2.05f)
         }
@@ -73,11 +75,28 @@ class WhiteboardTest {
         assertEquals(0f, PageFit.cover(-10f, 110f, 0f, 100f)); assertEquals(20f, PageFit.cover(0f, 60f, 0f, 100f))
     }
 
+    @Test fun polaEksporTidakPernahTerlaluRapat() {
+        assertEquals(10f, PaperTemplates.spread(10f, 1200f))
+        for (side in listOf(4_500f, 30_000f, 130_000f)) {
+            val g = PaperTemplates.spread(10f, side)
+            assertTrue("$side: $g", side / g <= 240f && side / g > 100f)
+            assertEquals(0f, (g / 10f) % 2f)
+        }
+        assertEquals(0f, PaperTemplates.spread(0f, 5000f))
+    }
+
+    @Test fun polaPapanDiLayarHanyaUntukKertasYangBisaDiulang() {
+        assertEquals(SheetLook.Kind.DOT, board.look!!.kind)
+        assertEquals(board.gapMm * board.pxPerMm, board.look!!.gap); assertEquals(0f, board.look!!.phase)
+        assertEquals(PaperTemplates.FIRST_LINE * board.pxPerMm, PaperSpec.board(PaperColor.WHITE, PaperPattern.LINED).look!!.phase)
+        assertNull(PaperSpec().look)
+    }
+
     @Test fun petaMemuatLayarDanIsinya() {
-        val a = mapArea(floatArrayOf(1000f, 1000f, 1400f, 1250f), floatArrayOf(1200f, 900f, 2000f, 1100f), 3200f, 3200f)
+        val a = mapArea(floatArrayOf(1000f, 1000f, 1400f, 1250f), floatArrayOf(1200f, 900f, 2000f, 1100f))
         assertTrue(a[0] <= 1000f && a[1] <= 900f && a[2] >= 2000f && a[3] >= 1250f)
-        val whole = mapArea(floatArrayOf(0f, 0f, 10f, 10f), floatArrayOf(0f, 0f, 3200f, 3200f), 3200f, 3200f)
-        assertTrue(whole[2] - whole[0] >= 3200f && whole[3] - whole[1] >= 3200f)
+        val far = mapArea(floatArrayOf(-9000f, -40f, -8000f, 600f), floatArrayOf(0f, 0f, 3200f, 3200f))
+        assertTrue(far[0] <= -9000f && far[1] <= -40f && far[2] >= 3200f && far[3] >= 3200f)
     }
 
     @Test fun kuasPapanSebandingDenganHalamanBiasa() {

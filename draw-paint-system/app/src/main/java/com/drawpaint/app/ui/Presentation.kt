@@ -92,9 +92,11 @@ private val LaserColor = Palette.Danger500
  * halaman sekarang (untuk laser), halaman berikutnya, waktu, dan kontrol. [onExit] menerima indeks halaman terakhir.
  *
  * Selotip penutup tetap menutup di semua layar sampai diketuk (dengan jari atau pen).
+ *
+ * Satu papan tulis bisa ditampilkan sebagian demi sebagian: isinya [pages] lalu berupa [slideId], dan [areas] = bagian tiap tampilan.
  */
 @Composable
-fun PresentationScreen(store: ArtworkStore, pages: List<String>, start: Int, title: String, tapes: List<Tape>, onExit: (Int) -> Unit) {
+fun PresentationScreen(store: ArtworkStore, pages: List<String>, start: Int, title: String, tapes: List<Tape>, areas: Map<String, Rect> = emptyMap(), onExit: (Int) -> Unit) {
     var index by remember { mutableStateOf(start.coerceIn(0, pages.lastIndex)) }
     var fingerLaser by remember { mutableStateOf(false) }
     var controlsAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -129,7 +131,7 @@ fun PresentationScreen(store: ArtworkStore, pages: List<String>, start: Int, tit
     }
     fun coversOf(page: String?): List<Tape> {
         val f = docSizes[page ?: return emptyList()] ?: return emptyList()
-        return Tapes.fractions(tapes.map { it.copy(l = it.l - f.left, t = it.t - f.top, r = it.r - f.left, b = it.b - f.top) }, page, f.width(), f.height())
+        return Tapes.fractions(tapes.map { it.copy(l = it.l - f.left, t = it.t - f.top, r = it.r - f.left, b = it.b - f.top) }, pageOfSlide(page), f.width(), f.height())
     }
     val pageTapes = coversOf(shownPage)
     val covers = pageTapes.filter { it.id !in revealed }
@@ -168,9 +170,9 @@ fun PresentationScreen(store: ArtworkStore, pages: List<String>, start: Int, tit
             // Disiapkan ulang kalau layar kedua baru tersambung dan lebih besar dari ukuran saat gambar dibuat.
             if (have == null || (renderedFor[id] ?: 0L) < tw.toLong() * th) {
                 // Ukuran dulu, baru gambarnya: halaman tidak pernah sempat tampil tanpa selotip.
-                if (id !in docSizes) withContext(Dispatchers.IO) { runCatching { store.meta(id).let { m -> OpenBoard.frame(store, id, m) ?: Rect(0, 0, m.width, m.height) } }.getOrNull() }
+                if (id !in docSizes) withContext(Dispatchers.IO) { runCatching { areas[id] ?: store.meta(id).let { m -> OpenBoard.frame(store, id, m) ?: Rect(0, 0, m.width, m.height) } }.getOrNull() }
                     ?.let { docSizes = docSizes + (id to it) }
-                val bmp = withContext(Dispatchers.IO) { runCatching { renderForScreen(store, id, tw, th) }.getOrNull() }
+                val bmp = withContext(Dispatchers.IO) { runCatching { renderForScreen(store, pageOfSlide(id), tw, th, areas[id]) }.getOrNull() }
                 if (bmp != null) {
                     cache[id] = bmp; renderedFor[id] = tw.toLong() * th
                     if (have != null && have !== bitmap && have !== nextBitmap) have.recycle()
@@ -404,10 +406,14 @@ private fun TapeCovers(tapes: List<Tape>, revealed: Set<String>, bw: Int, bh: In
     }
 }
 
+/** Tampilan ke-[n] dari halaman [page]. */
+internal fun slideId(page: String, n: Int) = "$page#$n"
+private fun pageOfSlide(id: String) = id.substringBefore('#')
+
 /** Halaman digabung seperti ekspor PDF, lalu diperkecil seukuran layar supaya hemat memori. */
-private fun renderForScreen(store: ArtworkStore, pageId: String, screenW: Int, screenH: Int): Bitmap {
+private fun renderForScreen(store: ArtworkStore, pageId: String, screenW: Int, screenH: Int, area: Rect? = null): Bitmap {
     val sw = max(1, screenW); val sh = max(1, screenH)
-    OpenBoard.frame(store, pageId)?.let { f ->
+    (area ?: OpenBoard.frame(store, pageId))?.let { f ->
         return OpenBoard.picture(store, pageId, (max(f.width(), f.height()) * min(sw.toFloat() / f.width(), sh.toFloat() / f.height()) * 1.25f).toInt().coerceIn(1, 4096), f)
     }
     val full = Flatten.page(store, pageId)

@@ -55,6 +55,13 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 41 | Pilih satu kertas tempel, ketuk **+** di sisinya, lalu geser kotak yang baru | Kotak baru tersambung panah, dan panahnya ikut | |
 | 42 | Sisipkan → Diagram dari AI, minta alur sederhana | Diagram muncul di tempat kosong dan kotaknya bisa diubah | |
 | 43 | Salin buku berisi tulisan tangan menjadi papan tulis | Semua halaman ada, tulisannya tajam, buku asli tidak berubah | |
+| 44 | Di papan, geser jauh ke luar, tulis dengan pena, tutup, lalu buka lagi | Tinta tepat di ujung pena dan tulisannya masih ada | |
+| 45 | Jadikan beberapa kotak dan tulisan satu bingkai, geser tepinya, lalu tampilkan satu per satu | Isi dan garisnya ikut, tiap bingkai memenuhi layar | |
+| 46 | Tulis di dalam kotak diagram, lalu Rapikan diagram | Kotak tersusun rapi, tulisannya tetap di dalam kotaknya | |
+| 47 | Tempel alamat web, lalu ketuk | Browser terbuka | |
+| 48 | Sisipkan GIF dari galeri dan dari papan ketik, lalu menulis di dekatnya | GIF bergerak, pena tidak tersendat | |
+| 49 | Buka papan yang dulu patah-patah karena penuh coretan, lalu geser, cubit, dan tulis | Gerakannya mengikuti jari, coretannya utuh dan tajam | |
+| 50 | Buat papan tulis di dalam folder, dan masukkan papan yang sudah ada | Keduanya tampil di folder itu | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

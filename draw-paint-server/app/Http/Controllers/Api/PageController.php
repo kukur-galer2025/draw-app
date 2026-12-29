@@ -98,10 +98,10 @@ class PageController extends Controller
         Gate::authorize('edit', $notebook);
         $data = $request->validate([
             'asset_id' => ['required', 'string', 'size:26'],
-            'width' => ['required', 'integer', 'min:1', 'max:20000'],
-            'height' => ['required', 'integer', 'min:1', 'max:20000'],
-            'left' => ['sometimes', 'integer', 'min:0', 'max:20000'],
-            'top' => ['sometimes', 'integer', 'min:0', 'max:20000'],
+            'width' => ['required', 'integer', 'min:1', 'max:200000'],
+            'height' => ['required', 'integer', 'min:1', 'max:200000'],
+            'left' => ['sometimes', 'integer', 'between:-100000,100000'],
+            'top' => ['sometimes', 'integer', 'between:-100000,100000'],
             'updated_at' => ['required', 'integer', 'min:0'],
             'text' => ['sometimes', 'array', 'max:'.config('collab.limits.page_text_lines')],
             'text.*.t' => ['required', 'string', 'max:1000'],

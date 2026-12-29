@@ -79,11 +79,14 @@ object FrameMath {
         return if (below) floatArrayOf(bx, by, bx - ux * arm, by - uy * arm) else floatArrayOf(tx, ty, tx + ux * arm, ty + uy * arm)
     }
 
+    /** Jangkauan pegangan di titik ini: di dalam [q] paling jauh sepertiga sisi terpendeknya, supaya tengahnya selalu untuk memindahkan. */
+    fun gripReach(x: Float, y: Float, q: FloatArray, reach: Float): Float =
+        if (inside(x, y, q)) min(reach, min(hypot(q[2] - q[0], q[3] - q[1]), hypot(q[6] - q[0], q[7] - q[1])) / 3f) else reach
+
     /** Bagian bingkai [q] yang dipegang di ([x], [y]). Di dalam kotak kecil hampir selalu berarti memindahkan, bukan memperbesar. */
     fun grip(x: Float, y: Float, q: FloatArray, knob: FloatArray?, reach: Float): Int {
         val inside = inside(x, y, q)
-        val side = min(hypot(q[2] - q[0], q[3] - q[1]), hypot(q[6] - q[0], q[7] - q[1]))
-        val near = nearest(x, y, q, if (inside) min(reach, side / 3f) else reach)
+        val near = nearest(x, y, q, gripReach(x, y, q, reach))
         if (knob != null) {
             val k = hypot(knob[2] - x, knob[3] - y)
             if (k < reach && (near < 0 || k < hypot(q[near * 2] - x, q[near * 2 + 1] - y))) return KNOB
@@ -147,9 +150,9 @@ object FrameMath {
     }
 
     /** Geseran supaya titik tengah kotak [q] tetap di halaman [w] x [h]: yang dipindah tidak bisa hilang keluar kertas. */
-    fun keepInside(q: FloatArray, w: Float, h: Float): FloatArray {
+    fun keepInside(q: FloatArray, w: Float, h: Float, low: Float = 0f): FloatArray {
         val c = center(q)
-        return floatArrayOf(c[0].coerceIn(0f, w) - c[0], c[1].coerceIn(0f, h) - c[1])
+        return floatArrayOf(c[0].coerceIn(low, w) - c[0], c[1].coerceIn(low, h) - c[1])
     }
 }
 

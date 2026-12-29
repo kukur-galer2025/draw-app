@@ -89,8 +89,9 @@ object PageLinks {
 sealed interface ShelfFilter {
     data object All : ShelfFilter
     data object Favorites : ShelfFilter
-    /** Buku tulis, tanpa dokumen impor. */
+    /** Buku tulis, tanpa papan tulis dan dokumen impor. */
     data object Books : ShelfFilter
+    data object Boards : ShelfFilter
     /** PDF, PowerPoint, Word, dan hasil pindai. */
     data object Documents : ShelfFilter
     /** Buku langsung di dalam folder [path] ("" = di luar folder); saat mencari, isi subfoldernya ikut. */
@@ -133,7 +134,8 @@ object Shelf {
     fun matches(nb: Notebook, filter: ShelfFilter, deep: Boolean = false) = when (filter) {
         ShelfFilter.All -> true
         ShelfFilter.Favorites -> nb.favorite
-        ShelfFilter.Books -> !nb.isDocument
+        ShelfFilter.Books -> !nb.isDocument && !nb.isBoard
+        ShelfFilter.Boards -> nb.isBoard
         ShelfFilter.Documents -> nb.isDocument
         is ShelfFilter.Folder -> Folders.normalize(nb.folder).let { if (deep) Folders.isUnder(it, filter.path) else it == filter.path }
         is ShelfFilter.Tag -> filter.name in nb.tags

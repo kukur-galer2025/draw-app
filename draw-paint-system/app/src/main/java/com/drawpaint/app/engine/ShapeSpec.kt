@@ -42,10 +42,14 @@ data class ShapeSpec(
      * panjang garisnya.
      */
     val elbow: List<Float>? = null,
+    /** Bingkai: persegi panjang bernama yang menandai satu bagian papan tulis. Isinya ikut saat bingkainya digeser. */
+    val frame: Boolean = false,
 ) {
     /** Garis dan panah: diatur dari kedua ujungnya, bukan dari kotaknya. */
     val straight get() = kind == ShapeKind.LINE || kind == ShapeKind.ARROW
     val filled get() = kind.closed && fill != 0
+    /** Garis penghubung bisa menempel di tepinya. */
+    val joins get() = kind.closed && !frame
 }
 
 /** Garis-garis pembentuk sebuah bentuk; tanpa Android supaya bisa dites. */
@@ -231,10 +235,15 @@ object ShapeLines {
     /** Panjang ujung panah untuk garis setebal [line] sepanjang [length]. */
     fun tip(line: Float, length: Float, px: Float = 1f) = min(line * 4f + 13f * px, max(line, length * 0.45f))
 
+    /** Tebal garis dan ujung panahnya di sekeliling jalur garisnya. */
+    fun margin(s: ShapeSpec, w: Float): Float {
+        val tips = s.start != Tip.NONE || s.end != Tip.NONE || s.kind == ShapeKind.AXES
+        return s.line / 2 + 1.5f + if (tips) tip(s.line, w, s.px) * 0.6f else 0f
+    }
+
     /** Sejauh apa gambarnya melewati kotak [w] x [h]. */
     fun outset(s: ShapeSpec, w: Float): Float {
-        val tips = s.start != Tip.NONE || s.end != Tip.NONE || s.kind == ShapeKind.AXES
-        return s.line / 2 + 1.5f + (if (tips) tip(s.line, w, s.px) * 0.6f else 0f) + (if (!s.straight) 0f else w * (s.elbow?.let { p -> p.indices.maxOfOrNull { if (it % 2 == 0) max(-p[it], p[it] - 1f) else abs(p[it]) }?.coerceAtLeast(0f) ?: 0f } ?: abs(s.bend)))
+        return margin(s, w) + (if (!s.straight) 0f else w * (s.elbow?.let { p -> p.indices.maxOfOrNull { if (it % 2 == 0) max(-p[it], p[it] - 1f) else abs(p[it]) }?.coerceAtLeast(0f) ?: 0f } ?: abs(s.bend)))
     }
 
     // ---------------------------------------------------------------- garis dari dua ujungnya
@@ -367,6 +376,31 @@ object ShapeLines {
         var best = Float.MAX_VALUE
         for (p in lines) for (i in 0 until p.size / 2 - 1) best = min(best, InkHit.pointSegment(x, y, p[i * 2], p[i * 2 + 1], p[i * 2 + 2], p[i * 2 + 3]))
         return best
+    }
+
+    /**
+     * Titik ([x], [y]) di dekat jalur [was] saat jalurnya menjadi [now]: tetap di bagian panjang yang sama, sejauh yang sama dari
+     * garisnya. Label garis memakainya supaya ikut garisnya.
+     */
+    fun carried(was: FloatArray, now: FloatArray, x: Float, y: Float): FloatArray {
+        var best = Float.MAX_VALUE; var at = 0f; var run = 0f; var px = x; var py = y
+        for (i in 0 until was.size / 2 - 1) {
+            val ax = was[i * 2]; val ay = was[i * 2 + 1]; val dx = was[i * 2 + 2] - ax; val dy = was[i * 2 + 3] - ay
+            val len = hypot(dx, dy)
+            val t = if (len < 1e-4f) 0f else (((x - ax) * dx + (y - ay) * dy) / (len * len)).coerceIn(0f, 1f)
+            val d = hypot(ax + dx * t - x, ay + dy * t - y)
+            if (d < best) { best = d; at = run + len * t; px = ax + dx * t; py = ay + dy * t }
+            run += len
+        }
+        var left = if (run < 1e-4f) 0f else at / run
+        val steps = List(max(0, now.size / 2 - 1)) { hypot(now[it * 2 + 2] - now[it * 2], now[it * 2 + 3] - now[it * 2 + 1]) }
+        left *= steps.sum()
+        for ((i, len) in steps.withIndex()) {
+            if (left > len && i < steps.lastIndex) { left -= len; continue }
+            val t = if (len < 1e-4f) 0f else (left / len).coerceIn(0f, 1f)
+            return floatArrayOf(now[i * 2] + (now[i * 2 + 2] - now[i * 2]) * t + x - px, now[i * 2 + 1] + (now[i * 2 + 3] - now[i * 2 + 1]) * t + y - py)
+        }
+        return floatArrayOf(x, y)
     }
 
     /** Bagian panjang [lines] yang memenuhi [test], 0..1. */

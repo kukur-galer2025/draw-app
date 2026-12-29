@@ -95,4 +95,13 @@ class ConnectorTest {
         }
         assertNull(Sprouts.place(ObjectMath.upright(900f, 400f, 100f, 80f), Elbow.RIGHT, 100f, 80f, 50f, emptyList(), 1000f, 1000f))
     }
+
+    @Test fun aLabelStaysAtTheSamePartOfItsLine() {
+        val was = floatArrayOf(0f, 0f, 100f, 0f)
+        // Garis lurus menjadi siku yang panjangnya 200: tengahnya di sudutnya.
+        assertArrayEquals(floatArrayOf(100f, -6f), ShapeLines.carried(was, floatArrayOf(0f, 0f, 100f, 0f, 100f, 100f), 50f, -6f), 0.01f)
+        assertArrayEquals(floatArrayOf(100f, 50f), ShapeLines.carried(was, floatArrayOf(0f, 0f, 100f, 0f, 100f, 100f), 75f, 0f), 0.01f)
+        assertArrayEquals(floatArrayOf(50f, -6f), ShapeLines.carried(was, was, 50f, -6f), 0.01f)
+        assertArrayEquals(floatArrayOf(3f, 4f), ShapeLines.carried(floatArrayOf(0f, 0f, 0f, 0f), floatArrayOf(0f, 0f, 0f, 0f), 3f, 4f), 0.01f)
+    }
 }

@@ -300,7 +300,7 @@ private fun ColumnScope.PaperOptions(draft: BookDraft, onChange: (BookDraft) -> 
                 }
             }
         }
-        if (paper.size.open) Text(tr("Ruang bebas 2,5 × 2,5 meter, seluas kira-kira seratus lembar A4. Dibuka di tengahnya."), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
+        if (paper.size.open) Text(tr("Ruang tanpa batas ke segala arah. Dibuka di tengahnya."), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
         if (paper.size.board) Text(tr("Papan persegi 42 × 42 cm. Bisa diperluas ke kanan dan ke bawah dari panel halaman."), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
         if (paper.size == PaperSize.CUSTOM) CustomSize(paper) { w, h -> paper { copy(customW = w, customH = h) } }
         if (draft.hasOrientation) Segmented(listOf(false to tr("Tegak"), true to tr("Mendatar")), paper.landscape, { v -> paper { copy(landscape = v) } }, Modifier.padding(top = 14.dp).widthIn(min = 240.dp))

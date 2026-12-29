@@ -38,6 +38,13 @@ class SelectionFrameTest {
         assertEquals(2, FrameMath.grip(122f, 122f, dot, null, 24f))
     }
 
+    @Test fun theMiddleOfALowBoxAlwaysMovesIt() {
+        val low = FrameMath.corners(floatArrayOf(0f, 0f, 240f, 86f))
+        // Titik tengah kotak berjarak 43 dari pegangan atasnya, dan pegangannya sendiri berjangkauan 48.
+        assertEquals(86f / 3f, FrameMath.gripReach(120f, 43f, low, 48f), 0.01f)
+        assertEquals(48f, FrameMath.gripReach(120f, -10f, low, 48f), 0.01f)
+    }
+
     @Test fun insideFollowsATurnedOrMirroredFrame() {
         val q = turned(box, 90f)
         assertTrue(FrameMath.inside(200f, 310f, q))

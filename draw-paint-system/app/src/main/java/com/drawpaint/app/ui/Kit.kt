@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -496,6 +498,7 @@ fun FieldRow(title: String, note: String? = null, value: String? = null, content
 // ---------------------------------------------------------------- lain-lain
 
 /** Layar atau daftar yang masih kosong, dengan ajakan langkah pertama. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EmptyState(icon: String, title: String, body: String, modifier: Modifier = Modifier, actions: (@Composable RowScope.() -> Unit)? = null) {
     Column(modifier.widthIn(max = 420.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -503,7 +506,7 @@ fun EmptyState(icon: String, title: String, body: String, modifier: Modifier = M
         Spacer(Modifier.height(4.dp))
         Text(title, color = TextPrimary, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Text(body, color = TextSecondary, fontSize = 14.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
-        if (actions != null) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), content = actions)
+        if (actions != null) FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
     }
 }
 

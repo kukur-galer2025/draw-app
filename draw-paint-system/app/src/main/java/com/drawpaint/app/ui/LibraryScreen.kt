@@ -118,6 +118,8 @@ private sealed interface Ask {
     class Dates(val nb: Notebook) : Ask
     class Delete(val books: List<Notebook>, val sketches: List<ArtworkSummary>) : Ask
     class NewFolder(val parent: String) : Ask
+    /** Memasukkan buku dan papan yang sudah ada ke folder [path]. */
+    class FillFolder(val path: String) : Ask
     class RenameFolder(val path: String) : Ask
     class MoveFolder(val path: String) : Ask
     class DeleteFolder(val path: String) : Ask
@@ -142,8 +144,7 @@ private class Shell(val lib: Library) {
 
     val state get() = lib.state
     val data get() = lib.data ?: LibraryData()
-    /** Folder yang sedang dibuka: tempat buku dan folder baru disimpan. */
-    val folder get() = (state.place as? Place.Folder)?.path.orEmpty()
+    val folder get() = state.folder
 
     fun newBook(paper: PaperSpec = lib.settings.defaultPaper, template: PageTemplate? = null) {
         val names = data.books.mapTo(HashSet()) { it.name }
@@ -194,6 +195,17 @@ private class Shell(val lib: Library) {
         ShelfOption("delete", tr("Hapus"), danger = true) { ask = Ask.Delete(emptyList(), listOf(s)) },
     )
 
+    /** Yang bisa ditambahkan ke folder [path] yang sedang dibuka. */
+    fun fillOptions(path: String) = listOfNotNull(
+        ShelfOption("book", tr("Buku baru")) { newBook() },
+        ShelfOption("whiteboard", tr("Papan tulis"), note = tr("Ruang bebas tanpa tepi halaman")) { newBoard() },
+        ShelfOption("notes", tr("Masukkan yang sudah ada")) { ask = Ask.FillFolder(path) }.takeIf { outside(path).isNotEmpty() },
+        ShelfOption("folder_add", tr("Folder baru di dalamnya")) { ask = Ask.NewFolder(path) }.takeIf { Folders.depth(path) < Folders.MAX_DEPTH },
+    )
+
+    /** Buku dan papan yang belum langsung di dalam folder [path]. */
+    fun outside(path: String) = data.books.filter { Folders.normalize(it.folder) != path }.sortedByDescending(data::touched)
+
     fun folderOptions(path: String) = listOfNotNull(
         ShelfOption("rename", tr("Ganti nama")) { ask = Ask.RenameFolder(path) },
         ShelfOption("folder", tr("Pindahkan ke folder")) { ask = Ask.MoveFolder(path) },
@@ -209,7 +221,7 @@ private fun rememberShell(lib: Library): Shell {
     val docs = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(lib::importAny) }
     val layered = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(lib::openLayered) }
     // Hasil pindaian kamera berupa PDF, jadi masuk lewat jalan yang sama dengan impor.
-    val scanner = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r -> DocScanner.pdf(r.data)?.let { lib.actions.importDoc(it, DocScanner.defaultName()) } }
+    val scanner = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r -> DocScanner.pdf(r.data)?.let { lib.actions.importDoc(it, DocScanner.defaultName(), lib.state.folder) } }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) lib.toast(tr("Izin notifikasi ditolak, jadi pengingat jadwal tidak akan muncul")) }
     sh.importImage = { images.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     sh.importDoc = { docs.launch(DocImport.MIME + "application/zip") }
@@ -412,9 +424,11 @@ private fun LazyGridItemScope.SketchItem(sh: Shell, a: ArtworkSummary, list: Boo
 @Composable
 private fun FolderItem(sh: Shell, d: LibraryData, f: FolderNode, modifier: Modifier) {
     var menu by remember { mutableStateOf(false) }
-    val covers = remember(d, f) { d.books.filter { Folders.isUnder(Folders.normalize(it.folder), f.path) }.sortedByDescending(d::touched).take(3).map(Covers::of) }
+    val inside = remember(d, f) { d.books.filter { Folders.isUnder(Folders.normalize(it.folder), f.path) }.sortedByDescending(d::touched) }
+    val covers = remember(inside) { inside.take(3).map(Covers::of) }
+    val boards = remember(inside) { inside.count { it.isBoard } }
     val sub = remember(d, f) { d.folderPaths.count { Folders.parent(it) == f.path } }
-    FolderCard(f, covers, sub, { sh.state.go(Place.Folder(f.path)) }, { menu = true }, modifier) { Dots(f.name, menu, { menu = it }) { sh.folderOptions(f.path) } }
+    FolderCard(f, covers, boards, sub, { sh.state.go(Place.Folder(f.path)) }, { menu = true }, modifier) { Dots(f.name, menu, { menu = it }) { sh.folderOptions(f.path) } }
 }
 
 /** Baris-baris kartu folder selebar layar; jumlah kolomnya terpisah dari kolom buku. */
@@ -438,7 +452,8 @@ private fun PlaceHead(sh: Shell, l: Listing, form: Form) {
     val place = s.place
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         if (place is Place.Folder) Crumbs(sh, place.path)
-        val count = listOfNotNull(tr("%1\$s folder", l.folders.size).takeIf { l.folders.isNotEmpty() }, tr("%1\$s buku", l.books.size).takeIf { l.books.isNotEmpty() },
+        val boards = l.books.count { it.isBoard }
+        val count = listOfNotNull(tr("%1\$s folder", l.folders.size).takeIf { l.folders.isNotEmpty() }, booksAndBoards(l.books.size - boards, boards).ifEmpty { null },
             tr("%1\$s sketsa", l.sketches.size).takeIf { l.sketches.isNotEmpty() }).joinToString(" · ")
         val tools: @Composable () -> Unit = {
             if (place != Place.Recent) SortButton(s.sort, s::sortBy)
@@ -451,7 +466,8 @@ private fun PlaceHead(sh: Shell, l: Listing, form: Form) {
                 if (count.isNotEmpty()) Text(count, color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
             }
             if (place is Place.Folder) {
-                if (Folders.depth(place.path) < Folders.MAX_DEPTH) IconBtn("folder_add", tr("Folder baru di dalamnya"), { sh.ask = Ask.NewFolder(place.path) }, tint = TextSecondary)
+                var add by remember { mutableStateOf(false) }
+                if (!l.empty) Box { AppButton(tr("Tambah"), { add = true }, kind = ButtonKind.TEXT, icon = "add", height = 44.dp); IconMenu(add, sh.fillOptions(place.path)) { add = false } }
                 var menu by remember { mutableStateOf(false) }
                 Box { IconBtn("dots", tr("Menu %1\$s", place.title), { menu = true }, tint = TextSecondary); IconMenu(menu, sh.folderOptions(place.path)) { menu = false } }
             }
@@ -524,7 +540,12 @@ private fun EmptyPlace(sh: Shell) {
             AppButton(tr("Impor dokumen"), { sh.importDoc() }, icon = "import")
             AppButton(tr("Pindai"), { sh.scan() }, kind = ButtonKind.OUTLINE, icon = "scan")
         }
-        is Place.Folder -> EmptyState("folder_open", tr("Folder ini masih kosong"), tr("Buat buku di sini, atau pindahkan buku yang sudah ada lewat menunya.")) { AppButton(tr("Buku baru"), { sh.newBook() }, icon = "add") }
+        is Place.Folder -> EmptyState("folder_open", tr("Folder ini masih kosong"), tr("Isi dengan buku catatan, papan tulis, atau yang sudah ada di rak.")) {
+            AppButton(tr("Buku baru"), { sh.newBook() }, icon = "book")
+            AppButton(tr("Papan tulis"), { sh.newBoard() }, kind = ButtonKind.OUTLINE, icon = "whiteboard")
+            if (sh.outside(p.path).isNotEmpty()) AppButton(tr("Masukkan yang sudah ada"), { sh.ask = Ask.FillFolder(p.path) }, kind = ButtonKind.TEXT, icon = "notes")
+        }
+        Place.Boards -> EmptyState("whiteboard", tr("Belum ada papan tulis"), tr("Ruang tanpa batas untuk menulis, menempel gambar, dan menyambung ide. Tidak ada tepi halaman.")) { AppButton(tr("Papan tulis baru"), { sh.newBoard() }, icon = "add") }
         is Place.Tag -> EmptyState("tag", tr("Tidak ada buku dengan tag ini"), tr("Tag \"%1\$s\" sudah tidak dipakai.", p.name))
         else -> FirstBook(sh)
     }
@@ -757,6 +778,7 @@ private fun Sheets(sh: Shell) {
         }
         is Ask.Delete -> DeleteSheet(a.books, a.sketches, d.links, ::close) { remote -> close(); sh.state.picked = null; lib.delete(a.books, a.sketches, remote) }
         is Ask.NewFolder -> FolderNameSheet(a.parent, d.folderPaths, ::close) { close(); lib.newFolder(it) }
+        is Ask.FillFolder -> FillFolderSheet(tr("Masukkan ke \"%1\$s\"", Folders.name(a.path)), lib.store, sh.outside(a.path), d.links, ::close) { close(); lib.moveTo(it, a.path) }
         is Ask.RenameFolder -> NameSheet(tr("Ganti nama folder"), Folders.name(a.path), tr("Simpan"), ::close, max = Shelf.MAX_NAME, check = { folderError(Folders.parent(a.path), it, d.folderPaths, a.path) }) {
             close(); lib.moveFolder(a.path, Folders.child(Folders.parent(a.path), it))
         }

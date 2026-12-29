@@ -118,13 +118,13 @@ internal fun LibraryDestinations(lib: Library, data: LibraryData, onNewFolder: (
     val s = lib.state
     fun on(p: Place) = s.place == p && s.query.isEmpty()
     if (main) {
-        listOf(Place.Home to null, Place.All to data.books.size, Place.Recent to null, Place.Favorites to data.books.count { it.favorite }, Place.Books to null,
+        listOf(Place.Home to null, Place.All to data.books.size, Place.Recent to null, Place.Favorites to data.books.count { it.favorite }, Place.Books to null, Place.Boards to data.books.count { it.isBoard },
             Place.Documents to data.books.count { it.isDocument }, Place.Sketches to data.sketches.size, Place.Templates to null)
             .forEach { (p, n) -> NavRow(p.icon, p.title, on(p), { s.go(p) }, count = n) }
         Spacer(Modifier.height(8.dp))
     }
     NavHeader(trMany("Folder")) { IconBtn("folder_add", tr("Folder baru"), onNewFolder, size = 40.dp, iconSize = 20.dp, tint = TextSecondary) }
-    if (data.folders.isEmpty()) Text(tr("Kelompokkan buku dalam folder. Folder bisa berisi folder lagi."), color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp,
+    if (data.folders.isEmpty()) Text(tr("Kelompokkan buku dan papan tulis dalam folder. Folder bisa berisi folder lagi."), color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp,
         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
     data.folders.filter { f -> Folders.trail(f.path).dropLast(1).none { it in s.closed } }.forEach { f ->
         val p = Place.Folder(f.path); val folded = f.path in s.closed
@@ -181,7 +181,7 @@ internal fun BrowsePane(lib: Library, data: LibraryData, onNewFolder: () -> Unit
     val s = lib.state
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(Place.Browse.title, color = TextPrimary, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-        listOf(Place.Recent to null, Place.Favorites to data.books.count { it.favorite }, Place.Books to null, Place.Documents to data.books.count { it.isDocument }, Place.Templates to null)
+        listOf(Place.Recent to null, Place.Favorites to data.books.count { it.favorite }, Place.Books to null, Place.Boards to data.books.count { it.isBoard }, Place.Documents to data.books.count { it.isDocument }, Place.Templates to null)
             .forEach { (p, n) -> NavRow(p.icon, p.title, false, { s.go(p) }, count = n) }
         Spacer(Modifier.height(8.dp))
         LibraryDestinations(lib, data, onNewFolder, main = false)
@@ -227,7 +227,7 @@ private fun RailItem(icon: String, label: String, selected: Boolean, modifier: M
 @Composable
 internal fun BottomNav(lib: Library, onCreate: () -> Unit, modifier: Modifier = Modifier) {
     val s = lib.state
-    val browsing = s.place is Place.Folder || s.place is Place.Tag || s.place in setOf(Place.Browse, Place.Recent, Place.Favorites, Place.Books, Place.Documents, Place.Templates, Place.Trash, Place.Settings)
+    val browsing = s.place is Place.Folder || s.place is Place.Tag || s.place in setOf(Place.Browse, Place.Recent, Place.Favorites, Place.Books, Place.Boards, Place.Documents, Place.Templates, Place.Trash, Place.Settings)
     Column(modifier.fillMaxWidth().background(ChromeColor)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(ChromeBorder))
         Row(Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {

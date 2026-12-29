@@ -65,6 +65,7 @@ Ukuran sentuhan hanya dipakai kalau perangkat pernah melaporkan sentuhan yang je
 - `MotionEventPredictor` memperpanjang garis di layar saja. Titik perkiraan tidak pernah disimpan.
 - Goresan pena dikirim langsung ke kanvas tanpa melewati Compose.
 - Kanvas disusun dari tile 256 px, dan hanya tile yang berubah yang digambar ulang dan disimpan.
+- Di papan tulis, tinta yang sudah tergambar ikut digeser dan hanya pinggir yang baru terlihat yang digambar. Titik cap yang jaraknya kurang dari satu piksel layar dilewati untuk pena bertepi keras. Saat zoom berganti di papan padat, gambarnya dicicil beberapa bingkai.
 
 Pengaturan → Pena & telapak → "Tampilkan jeda input" menunjukkan waktu dari sentuhan sampai GPU. Itu **bukan** jeda sampai layar. Cara mengukur yang terakhir ada di daftar uji.
 

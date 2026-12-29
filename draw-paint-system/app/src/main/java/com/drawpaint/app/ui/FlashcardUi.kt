@@ -447,14 +447,14 @@ internal class PageCache(private val store: ArtworkStore) {
 
     fun crop(side: CardSide, maxSide: Int = 1600): Bitmap = crop(side.pageId, maxSide) { _, _ -> floatArrayOf(side.l, side.t, side.r, side.b) }
 
-    /** Potongan [area] (dihitung dari lebar dan tinggi halamannya). */
+    /** Potongan [area] (dihitung dari lebar dan tinggi halamannya; 0 = papan tulis, tidak bertepi). */
     @Synchronized
     fun crop(pageId: String, maxSide: Int, area: (Int, Int) -> FloatArray): Bitmap {
         store.meta(pageId).let { m ->
             if (OpenBoard.has(m)) {
-                val a = area(m.width, m.height); val pad = 2
-                val f = Rect((a[0].roundToInt() - pad).coerceIn(0, m.width - 1), (a[1].roundToInt() - pad).coerceIn(0, m.height - 1), 0, 0)
-                f.right = (a[2].roundToInt() + pad).coerceIn(f.left + 1, m.width); f.bottom = (a[3].roundToInt() + pad).coerceIn(f.top + 1, m.height)
+                val a = area(0, 0); val pad = 2
+                val f = Rect(a[0].roundToInt() - pad, a[1].roundToInt() - pad, 0, 0)
+                f.right = max(f.left + 1, a[2].roundToInt() + pad); f.bottom = max(f.top + 1, a[3].roundToInt() + pad)
                 return OpenBoard.picture(store, pageId, maxSide, f)
             }
         }

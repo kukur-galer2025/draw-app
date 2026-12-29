@@ -16,12 +16,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.AppSettings
 import com.drawpaint.app.data.BoardTemplate
 import com.drawpaint.app.data.PaperSpec
+import com.drawpaint.app.engine.FrameMath
 import com.drawpaint.app.engine.ObjectArt
+import com.drawpaint.app.engine.VectorStroke
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,6 +68,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.drawpaint.app.data.PaperSize
 import com.drawpaint.app.engine.Elbow
+import com.drawpaint.app.engine.BoardFrame
 import com.drawpaint.app.engine.PaintEngine
 import com.drawpaint.app.tr
 import kotlinx.coroutines.flow.first
@@ -194,7 +198,7 @@ internal fun BoardMap(engine: PaintEngine, width: Int, height: Int, picture: Bit
  * pindah ke sana. [version] berganti setiap kali papannya tersimpan.
  */
 @Composable
-internal fun BoardNavigator(engine: PaintEngine, page: String, width: Int, height: Int, version: Any?, settings: AppSettings, modifier: Modifier = Modifier) {
+internal fun BoardNavigator(engine: PaintEngine, page: String, version: Any?, settings: AppSettings, modifier: Modifier = Modifier, onFrames: () -> Unit) {
     var seen by remember { mutableStateOf<FloatArray?>(null) }
     var zoom by remember { mutableIntStateOf(100) }
     DisposableEffect(engine) {
@@ -204,18 +208,24 @@ internal fun BoardNavigator(engine: PaintEngine, page: String, width: Int, heigh
         onDispose { stop() }
     }
     var open by remember { mutableStateOf(settings.boardMap) }
-    var picture by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Gambarnya dan bagian papan yang dimuatnya.
+    var picture by remember { mutableStateOf<Pair<ImageBitmap, IntArray>?>(null) }
     var content by remember { mutableStateOf<FloatArray?>(null) }
+    var spots by remember { mutableStateOf<Pair<FloatArray, Float>?>(null) }
+    var frames by remember { mutableStateOf(emptyList<FloatArray>()) }
     LaunchedEffect(engine, page, version, open) {
         if (!open) return@LaunchedEffect
         // Papan yang baru dibuka: sampai kanvasnya siap, isinya masih milik halaman sebelumnya.
         engine.state.first { it.ready && it.page == page }
         content = engine.contentBounds()
-        engine.snapshot(MAP_PIXELS) { picture = it.asImageBitmap() }
+        spots = withContext(Dispatchers.Default) { engine.contentSpots() }
+        frames = engine.frames().map { FrameMath.boundsOf(it.second.quad) }
+        val part = BoardFrame.of(content)
+        engine.snapshot(MAP_PIXELS, part) { picture = it.asImageBitmap() to part }
     }
     Column(modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(open, enter = fadeIn(soft(Motion.TOOLBAR)), exit = fadeOut(soft(Motion.TOOLBAR))) {
-            val area = seen?.let { mapArea(it, content, width.toFloat(), height.toFloat()) }
+            val area = seen?.let { mapArea(it, content) }
             val now by rememberUpdatedState(area)
             Box(
                 Modifier.floating(Radii.small, 6.dp).size(MAP_SIDE, MAP_SIDE * 0.66f).clip(Radii.small).solid().semantics { contentDescription = tr("Peta papan") }
@@ -233,7 +243,16 @@ internal fun BoardNavigator(engine: PaintEngine, page: String, width: Int, heigh
                 Canvas(Modifier.fillMaxSize()) {
                     val a = area ?: return@Canvas; val s = seen ?: return@Canvas
                     val k = size.width / (a[2] - a[0])
-                    picture?.let { drawImage(it, dstOffset = IntOffset((-a[0] * k).roundToInt(), (-a[1] * k).roundToInt()), dstSize = IntSize((width * k).roundToInt(), (height * k).roundToInt())) }
+                    // Isi yang jauh terlalu halus untuk gambarnya, jadi tempatnya ditandai.
+                    spots?.let { (p, cell) ->
+                        val side = maxOf(cell * k, 2.5.dp.toPx())
+                        for (i in 0 until p.size / 2) drawRect(TextSecondary.copy(alpha = 0.28f), Offset((p[i * 2] - a[0]) * k, (p[i * 2 + 1] - a[1]) * k), Size(side, side))
+                    }
+                    for (f in frames) drawRect(TextSecondary, Offset((f[0] - a[0]) * k, (f[1] - a[1]) * k), Size((f[2] - f[0]) * k, (f[3] - f[1]) * k), style = Stroke(1.dp.toPx()))
+                    picture?.let { (image, part) ->
+                        drawImage(image, dstOffset = IntOffset(((part[0] - a[0]) * k).roundToInt(), ((part[1] - a[1]) * k).roundToInt()),
+                            dstSize = IntSize(((part[2] - part[0]) * k).roundToInt(), ((part[3] - part[1]) * k).roundToInt()))
+                    }
                     val at = Offset((s[0] - a[0]) * k, (s[1] - a[1]) * k); val span = Size((s[2] - s[0]) * k, (s[3] - s[1]) * k)
                     drawRect(Accent.copy(alpha = 0.10f), at, span)
                     drawRect(Accent, at, span, style = Stroke(2.dp.toPx()))
@@ -242,6 +261,7 @@ internal fun BoardNavigator(engine: PaintEngine, page: String, width: Int, heigh
         }
         Row(Modifier.floating(Radii.button, 6.dp).clip(Radii.button).solid(), verticalAlignment = Alignment.CenterVertically) {
             IconBtn("map", if (open) tr("Sembunyikan peta") else tr("Tampilkan peta"), { open = !open; settings.boardMap = open }, tint = if (open) Accent else null, size = 40.dp, iconSize = 20.dp)
+            IconBtn("frame", tr("Bingkai"), onFrames, size = 40.dp, iconSize = 20.dp)
             var menu by remember { mutableStateOf(false) }
             Box {
                 val label = tr("Zoom %1\$s persen", zoom)
@@ -290,13 +310,66 @@ internal fun StickyPanel(last: Int, onPlace: (Int) -> Unit, onConnect: () -> Uni
 }
 
 private const val MAP_PIXELS = 1200
+private const val FRAME_PIXELS = 280
+
+/** Yang bisa dilakukan dengan satu bingkai di [FramePanel]. */
+internal interface FrameActions {
+    fun show(s: VectorStroke)
+    fun rename(layer: String, s: VectorStroke)
+    fun export(s: VectorStroke)
+    fun remove(layer: String, s: VectorStroke)
+    fun present(from: Int)
+    fun add()
+}
+
+/** Nama bingkai [s], atau nomornya ([i] mulai dari 0) bila belum diberi nama. */
+internal fun frameName(s: VectorStroke, i: Int) = s.obj?.text?.body?.text?.trim()?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Bingkai %1\$s", i + 1)
+
+/** Daftar bingkai di papan ini. [version] berganti setiap kali isi papannya berubah; [onWork] = sedang ada yang terpilih untuk dibingkai. */
+@Composable
+internal fun FramePanel(engine: PaintEngine, version: Any?, readOnly: Boolean, wrap: Boolean, act: FrameActions) {
+    val frames = remember(engine, version) { engine.frames() }
+    if (frames.isEmpty()) PanelNote(tr("Bingkai memberi nama satu bagian papan. Dari daftar ini kamu bisa langsung menuju bagian itu, menampilkannya satu per satu, atau mengekspornya sendiri."))
+    if (frames.isNotEmpty()) AppButton(tr("Tampilkan satu per satu"), { act.present(0) }, Modifier.fillMaxWidth(), icon = "present")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        frames.forEachIndexed { i, (layer, s) ->
+            val name = frameName(s, i)
+            val box = FrameMath.boundsOf(s.quad)
+            var picture by remember(s.seed) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(s, version) {
+                val part = intArrayOf(box[0].roundToInt(), box[1].roundToInt(), box[2].roundToInt(), box[3].roundToInt())
+                engine.snapshot(FRAME_PIXELS, part) { picture = it.asImageBitmap() }
+            }
+            Row(
+                Modifier.fillMaxWidth().clip(Radii.button).clickable(role = Role.Button) { act.show(s) }.padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.size(84.dp, 60.dp).clip(Radii.small).border(1.dp, ChromeBorder, Radii.small), contentAlignment = Alignment.Center) {
+                    picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                }
+                Text(name, Modifier.weight(1f), color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconBtn("dots", tr("Pilihan untuk %1\$s", name), { menu = true }, iconSize = 20.dp)
+                    IconMenu(menu, listOfNotNull(
+                        ShelfOption("present", tr("Tampilkan dari sini")) { act.present(i) },
+                        ShelfOption("export", tr("Ekspor bagian ini")) { act.export(s) },
+                        if (readOnly) null else ShelfOption("text", tr("Ganti nama")) { act.rename(layer, s) },
+                        if (readOnly) null else ShelfOption("delete", tr("Hapus bingkainya"), danger = true, note = tr("Isinya tetap ada")) { act.remove(layer, s) },
+                    )) { menu = false }
+                }
+            }
+        }
+    }
+    if (!readOnly) AppButton(if (wrap) tr("Bingkai yang terpilih") else tr("Tambah bingkai"), act::add, Modifier.fillMaxWidth(), kind = if (frames.isEmpty()) ButtonKind.FILL else ButtonKind.OUTLINE, icon = "add")
+}
 
 /** Bagian papan di peta: isi dan yang sedang terlihat, dengan sedikit jarak, berbanding 3:2. */
-internal fun mapArea(seen: FloatArray, content: FloatArray?, w: Float, h: Float): FloatArray {
+internal fun mapArea(seen: FloatArray, content: FloatArray?): FloatArray {
     val c = content ?: seen
     val l = minOf(seen[0], c[0]); val t = minOf(seen[1], c[1]); val r = maxOf(seen[2], c[2]); val b = maxOf(seen[3], c[3])
     val tall = maxOf((b - t) * 1.12f, (r - l) * 1.12f * 0.66f); val wide = tall / 0.66f
-    val x = ((l + r - wide) / 2f).coerceIn(minOf(0f, w - wide), maxOf(0f, w - wide)); val y = ((t + b - tall) / 2f).coerceIn(minOf(0f, h - tall), maxOf(0f, h - tall))
+    val x = (l + r - wide) / 2f; val y = (t + b - tall) / 2f
     return floatArrayOf(x, y, x + wide, y + tall)
 }
 

@@ -7,11 +7,11 @@ const val PLAN_EDGE_MM = 8f
 object PlanSpot {
     /**
      * Titik tengah untuk kotak [w] x [h]: di ([x], [y]) kalau tidak menimpa [content], kalau tidak di sampingnya dengan jarak [gap].
-     * Selalu di dalam halaman [docW] x [docH]; bila semuanya penuh, tetap di sekitar ([x], [y]).
+     * Selalu di dalam halaman, dari [low] sampai [docW] dan [docH]; bila semuanya penuh, tetap di sekitar ([x], [y]).
      */
-    fun of(w: Float, h: Float, x: Float, y: Float, content: FloatArray?, gap: Float, docW: Float, docH: Float): FloatArray {
-        fun inX(v: Float) = if (w >= docW) docW / 2 else v.coerceIn(w / 2, docW - w / 2)
-        fun inY(v: Float) = if (h >= docH) docH / 2 else v.coerceIn(h / 2, docH - h / 2)
+    fun of(w: Float, h: Float, x: Float, y: Float, content: FloatArray?, gap: Float, docW: Float, docH: Float, low: Float = 0f): FloatArray {
+        fun inX(v: Float) = if (w >= docW - low) (low + docW) / 2 else v.coerceIn(low + w / 2, docW - w / 2)
+        fun inY(v: Float) = if (h >= docH - low) (low + docH) / 2 else v.coerceIn(low + h / 2, docH - h / 2)
         val home = floatArrayOf(inX(x), inY(y))
         val c = content ?: return home
         val spots = listOf(
@@ -21,7 +21,7 @@ object PlanSpot {
         )
         return spots.firstOrNull { (a, b) ->
             val free = a + w / 2 <= c[0] || a - w / 2 >= c[2] || b + h / 2 <= c[1] || b - h / 2 >= c[3]
-            free && a - w / 2 >= -1f && a + w / 2 <= docW + 1f && b - h / 2 >= -1f && b + h / 2 <= docH + 1f
+            free && a - w / 2 >= low - 1f && a + w / 2 <= docW + 1f && b - h / 2 >= low - 1f && b + h / 2 <= docH + 1f
         } ?: home
     }
 

@@ -18,6 +18,7 @@ import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.PaperSpec
 import com.drawpaint.app.data.Recording
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -202,6 +203,11 @@ class Cloud(val account: AccountStore) {
         true
     } catch (e: ApiException) {
         if (e.status == 403 || e.status == 404) false else throw e
+    }
+
+    /** Hapus permanen buku yang sudah di Sampah server. Yang sudah tidak ada di sana dianggap berhasil. */
+    suspend fun purgeRemote(remoteId: String) {
+        try { api.delete("/api/v1/notebooks-trash/$remoteId") } catch (e: ApiException) { if (e.status != 403 && e.status != 404) throw e }
     }
 
     /** Ganti judul di server (perlu versi terbaru supaya tidak menimpa perubahan orang lain). */
@@ -540,6 +546,21 @@ object CloudSync {
                 r
             }
         }
+    }
+
+    /**
+     * Hapus permanen [items] dari perangkat ini, dan dari server untuk buku yang memang dihapus di semua perangkat.
+     * False = salinan di server belum terhapus (offline atau belum masuk); server membuangnya sendiri setelah 30 hari.
+     */
+    suspend fun removeTrash(cloud: Cloud?, store: ArtworkStore, items: List<TrashItem>): Boolean {
+        val trash = Trash(store)
+        items.forEach(trash::remove)
+        val remote = items.filter { it.remoteDeleted }.mapNotNull { it.remoteId }
+        if (remote.isEmpty()) return true
+        if (cloud == null || !cloud.account.signedIn) return false
+        var all = true
+        for (id in remote) try { cloud.purgeRemote(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { all = false }
+        return all
     }
 
     private const val MAX_PREVIEWS_PER_SYNC = 24

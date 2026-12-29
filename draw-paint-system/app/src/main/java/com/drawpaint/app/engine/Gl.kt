@@ -11,6 +11,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 private const val TAG = "DrawPaintGl"
@@ -244,7 +245,14 @@ class StampProgram(private val grainTexture: Int, private val fineTexture: Int, 
     private val uDocSize = GLES20.glGetUniformLocation(program, "u_doc_size")
     private val uTip = GLES20.glGetUniformLocation(program, "u_tip")
     private val uUseTip = GLES20.glGetUniformLocation(program, "u_use_tip")
-    private val vertices = GlUtil.floatBuffer(CHUNK * 6 * FLOATS_PER_VERTEX)
+    private val vertices = GlUtil.floatBuffer(CHUNK * FLOATS_PER_STAMP)
+    /** Diisi dulu di sini lalu disalin sekaligus: menulis satu-satu ke [vertices] beberapa kali lebih lambat. */
+    private val filled = FloatArray(CHUNK * FLOATS_PER_STAMP)
+    /** Dua segitiga per stamp dari keempat sudutnya. */
+    private val corners = GlUtil.byteBuffer(CHUNK * 6 * 2).asShortBuffer().apply {
+        for (i in 0 until CHUNK) for (k in CORNERS) put((i * 4 + k).toShort())
+        position(0)
+    }
 
     /** Mask seleksi (GL_ALPHA, orientasi bitmap) atau tekstur putih 1x1. */
     var selTexture = whiteTexture
@@ -269,6 +277,18 @@ class StampProgram(private val grainTexture: Int, private val fineTexture: Int, 
         useSelection: Boolean = true,
     ) {
         if (to <= from) return
+        begin(mvp, brush, alphaScale, clip, colorOverride, useSelection)
+        put(stamps, from, to)
+        end()
+    }
+
+    private var aspect = 1f
+    private var least = 0f
+    private var clip: FloatArray? = null
+    private var count = 0
+
+    /** Mulai deretan stamp dengan [brush] yang sama; isi dengan [put], tutup dengan [end]. Lihat [BrushSettings.drawsLike]. */
+    fun begin(mvp: FloatArray, brush: BrushSettings, alphaScale: Float = 1f, clip: FloatArray? = null, colorOverride: Int? = null, useSelection: Boolean = true) {
         GLES20.glUseProgram(program)
         GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
         val color = colorOverride ?: brush.color
@@ -294,18 +314,41 @@ class StampProgram(private val grainTexture: Int, private val fineTexture: Int, 
         bind(4, tip ?: whiteTexture, uTip)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
-        val aspect = brush.aspect.coerceIn(0.05f, 1f)
-        val least = if (brush.px < 1f) 0.5f / pxOn(mvp) else 0f
-        var count = 0
-        vertices.clear()
+        aspect = brush.aspect.coerceIn(0.05f, 1f)
+        least = if (brush.px < 1f) 0.5f / pxOn(mvp) else 0f
+        this.clip = clip
+        count = 0
+    }
+
+    fun put(stamps: StampList, from: Int = 0, to: Int = stamps.size) {
+        val clip = clip
+        val boxes = stamps.boxes
+        if (clip != null && boxes != null && from == 0 && to == stamps.size) {
+            // Potongan yang seluruhnya di luar area dilewati sekaligus.
+            for (k in 0 until boxes.size / 4) {
+                val b = k * 4
+                if (boxes[b + 2] + least < clip[0] || boxes[b] - least > clip[2] || boxes[b + 3] + least < clip[1] || boxes[b + 1] - least > clip[3]) continue
+                putEach(stamps, k * StampList.PIECE, min(to, (k + 1) * StampList.PIECE), clip)
+            }
+        } else putEach(stamps, from, to, clip)
+    }
+
+    private fun putEach(stamps: StampList, from: Int, to: Int, clip: FloatArray?) {
+        val d = stamps.data; val least = least; val aspect = aspect
+        val l = clip?.get(0) ?: 0f; val t = clip?.get(1) ?: 0f; val right = clip?.get(2) ?: 0f; val b = clip?.get(3) ?: 0f
         for (i in from until to) {
-            val x = stamps.x(i); val y = stamps.y(i); val r = max(stamps.r(i), least)
-            if (clip != null && (x + r < clip[0] || x - r > clip[2] || y + r < clip[1] || y - r > clip[3])) continue
-            putQuad(x, y, r, max(r * aspect, least), stamps.angle(i), stamps.a(i), stamps.p(i))
+            val k = i * StampList.STRIDE
+            val x = d[k]; val y = d[k + 1]; val r = max(d[k + 2], least)
+            if (clip != null && (x + r < l || x - r > right || y + r < t || y - r > b)) continue
+            putQuad(x, y, r, max(r * aspect, least), d[k + 4], d[k + 3], d[k + 5])
             count++
             if (count == CHUNK) { flush(count); count = 0 }
         }
+    }
+
+    fun end() {
         if (count > 0) flush(count)
+        count = 0; clip = null
     }
 
     private val viewport = IntArray(4)
@@ -322,28 +365,22 @@ class StampProgram(private val grainTexture: Int, private val fineTexture: Int, 
         GLES20.glUniform1i(loc, unit)
     }
 
-    private val cx = FloatArray(4)
-    private val cy = FloatArray(4)
-
+    /** Keempat sudut satu stamp: (-1,-1), (1,-1), (1,1), (-1,1). */
     private fun putQuad(x: Float, y: Float, hx: Float, hy: Float, angle: Float, a: Float, p: Float) {
-        val c = cos(angle); val s = sin(angle)
-        // Sudut: (-1,-1), (1,-1), (1,1), (-1,1)
-        for (k in 0 until 4) {
-            val ux = if (k == 1 || k == 2) 1f else -1f
-            val uy = if (k >= 2) 1f else -1f
-            cx[k] = x + c * ux * hx - s * uy * hy
-            cy[k] = y + s * ux * hx + c * uy * hy
-        }
-        v(0, -1f, -1f, a, p); v(1, 1f, -1f, a, p); v(2, 1f, 1f, a, p)
-        v(0, -1f, -1f, a, p); v(2, 1f, 1f, a, p); v(3, -1f, 1f, a, p)
-    }
-
-    private fun v(k: Int, u: Float, w: Float, a: Float, p: Float) {
-        vertices.put(cx[k]).put(cy[k]).put(u).put(w).put(a).put(p)
+        val f = filled; val i = count * FLOATS_PER_STAMP
+        // Setengah sumbu datar (ax, ay) dan tegak (bx, by).
+        var ax = hx; var ay = 0f; var bx = 0f; var by = hy
+        if (angle != 0f) { val c = cos(angle); val s = sin(angle); ax = c * hx; ay = s * hx; bx = -s * hy; by = c * hy }
+        f[i] = x - ax - bx; f[i + 1] = y - ay - by; f[i + 2] = -1f; f[i + 3] = -1f; f[i + 4] = a; f[i + 5] = p
+        f[i + 6] = x + ax - bx; f[i + 7] = y + ay - by; f[i + 8] = 1f; f[i + 9] = -1f; f[i + 10] = a; f[i + 11] = p
+        f[i + 12] = x + ax + bx; f[i + 13] = y + ay + by; f[i + 14] = 1f; f[i + 15] = 1f; f[i + 16] = a; f[i + 17] = p
+        f[i + 18] = x - ax + bx; f[i + 19] = y - ay + by; f[i + 20] = -1f; f[i + 21] = 1f; f[i + 22] = a; f[i + 23] = p
     }
 
     private fun flush(count: Int) {
         val stride = FLOATS_PER_VERTEX * 4
+        vertices.clear()
+        vertices.put(filled, 0, count * FLOATS_PER_STAMP)
         vertices.position(0)
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, stride, vertices)
         GLES20.glEnableVertexAttribArray(aPos)
@@ -356,7 +393,7 @@ class StampProgram(private val grainTexture: Int, private val fineTexture: Int, 
         vertices.position(5)
         GLES20.glVertexAttribPointer(aP, 1, GLES20.GL_FLOAT, false, stride, vertices)
         GLES20.glEnableVertexAttribArray(aP)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count * 6)
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, count * 6, GLES20.GL_UNSIGNED_SHORT, corners)
         GLES20.glDisableVertexAttribArray(aP)
         GLES20.glDisableVertexAttribArray(aAlpha)
         vertices.clear()
@@ -365,6 +402,8 @@ class StampProgram(private val grainTexture: Int, private val fineTexture: Int, 
     companion object {
         private const val CHUNK = 2048
         private const val FLOATS_PER_VERTEX = 6
+        private const val FLOATS_PER_STAMP = 4 * FLOATS_PER_VERTEX
+        private val CORNERS = intArrayOf(0, 1, 2, 0, 2, 3)
 
         private const val VS = """
             uniform mat4 u_mvp;
@@ -658,6 +697,12 @@ class GlImage(bitmap: Bitmap) {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
         GlUtil.setTextureParams()
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+    }
+
+    /** Ganti isinya dengan [bitmap] yang seukuran. */
+    fun update(bitmap: Bitmap) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
     }
 
     fun release() {

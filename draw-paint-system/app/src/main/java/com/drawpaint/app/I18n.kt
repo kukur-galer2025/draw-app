@@ -65,6 +65,7 @@ fun trMany(key: String): String = if (I18n.english) I18N_EN_MANY[key] ?: I18n.tr
 /** Bentuk jamak untuk [trMany]. */
 internal val I18N_EN_MANY: Map<String, String> = mapOf(
     "Buku catatan" to "Notebooks",
+    "Papan tulis" to "Whiteboards",
     "Favorit" to "Favorites",
     "Folder" to "Folders",
     "Kotak" to "Grid",

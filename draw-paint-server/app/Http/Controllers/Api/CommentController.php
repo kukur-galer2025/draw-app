@@ -40,8 +40,8 @@ class CommentController extends Controller
             'body' => ['required', 'string', 'max:2000'],
             'parent_id' => ['sometimes', 'nullable', 'string', 'size:26'],
             'page_id' => ['required_without:parent_id', 'nullable', 'string', 'size:26'],
-            'x' => ['required_without:parent_id', 'nullable', 'numeric', 'min:0', 'max:20000'],
-            'y' => ['required_without:parent_id', 'nullable', 'numeric', 'min:0', 'max:20000'],
+            'x' => ['required_without:parent_id', 'nullable', 'numeric', 'between:-100000,100000'],
+            'y' => ['required_without:parent_id', 'nullable', 'numeric', 'between:-100000,100000'],
         ]);
         abort_if(
             $notebook->comments()->count() >= config('collab.limits.comments_per_notebook'),

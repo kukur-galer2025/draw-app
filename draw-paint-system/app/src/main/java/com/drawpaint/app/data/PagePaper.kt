@@ -13,6 +13,7 @@ import com.drawpaint.app.engine.LayerMeta
 import com.drawpaint.app.engine.LayerType
 import com.drawpaint.app.engine.PaintRenderer
 import com.drawpaint.app.engine.QuarterTurn
+import com.drawpaint.app.engine.SheetLook
 import com.drawpaint.app.engine.TILE
 import com.drawpaint.app.tr
 import org.json.JSONArray
@@ -31,6 +32,9 @@ import kotlin.math.min
 sealed interface PagePaper : Closeable {
     /** Zoom (piksel layar per piksel halaman) mulai dari mana gambar ulangnya dipakai. */
     val from: Float
+
+    /** Pola papan tulis yang tidak bertepi; null = kertasnya hanya bisa dipakai sebagai gambar. */
+    val look: SheetLook? get() = null
 
     /** Isi [out] dengan bagian halaman mulai dari ([l], [t]), [scale] piksel per piksel halaman. */
     fun draw(out: Bitmap, l: Float, t: Float, scale: Float)
@@ -82,8 +86,11 @@ sealed interface PagePaper : Closeable {
                 val file = PdfSource.file(store, s.key)?.takeIf { it.exists() } ?: return null
                 return if (s.fits(meta) && PdfSource.print(store, id, layer.id) == s.paper) PdfPaper(file, s) else null
             }
-            return made(store, id, meta, layer, paper)?.takeIf { it.used.template.isEmpty() && !it.used.paper.plain }?.let { DrawnPaper(it.used, it.w, it.h) }
+            return made(store, id, meta, layer, paper)?.takeIf { it.used.template.isEmpty() && (!it.used.paper.plain || it.used.paper.size.open) }?.let { DrawnPaper(it.used, it.w, it.h) }
         }
+
+        /** Dugaan cepat pola papan [id] sebelum [of] memastikannya. */
+        fun guess(store: ArtworkStore, id: String, book: PaperSpec): SheetLook? = (noted(store.dir(id)).firstOrNull()?.takeIf { it.template.isEmpty() && it.turn == 0 }?.paper ?: book.forPage(true)).look
 
         /** Kertas halaman [id] sekarang. [book] = kertas bukunya. Membaca berkas: jangan dari thread utama. */
         fun sheet(store: ArtworkStore, id: String, book: PaperSpec): Sheet {
@@ -214,6 +221,7 @@ private class DrawnPaper(private val used: PagePaper.Used, private val w: Int, p
     /** Halamannya sebelum diputar. */
     private val turn = if (used.turn % 180 == 0) QuarterTurn(used.turn, w, h) else QuarterTurn(used.turn, h, w)
     override val from = PaintRenderer.SHARP_MIN_SCALE
+    override val look get() = if (used.turn == 0) spec.look else null
 
     override fun draw(out: Bitmap, l: Float, t: Float, scale: Float) {
         out.eraseColor(Color.TRANSPARENT)

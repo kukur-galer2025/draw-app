@@ -41,6 +41,10 @@ class CommentTest extends TestCase
         $base = "/api/v1/notebooks/{$nb->id}/comments";
 
         $this->postJson($base, ['page_id' => $this->firstPageId($nb), 'body' => 'Tanpa posisi'])->assertUnprocessable();
+        $this->postJson($base, ['page_id' => $this->firstPageId($nb), 'x' => 100001, 'y' => 1, 'body' => 'Terlalu jauh'])->assertUnprocessable();
+        // Papan tulis tidak bertepi: isinya boleh di kiri dan di atas titik nolnya.
+        $this->postJson($base, ['page_id' => $this->firstPageId($nb), 'x' => -5200.5, 'y' => -48000, 'body' => 'Jauh di kiri atas'])
+            ->assertCreated()->assertJsonPath('data.x', -5200.5);
         $this->postJson($base, ['page_id' => $this->firstPageId($otherNb), 'x' => 1, 'y' => 1, 'body' => 'Halaman buku lain'])
             ->assertUnprocessable();
     }

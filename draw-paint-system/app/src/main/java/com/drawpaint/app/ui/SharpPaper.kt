@@ -30,6 +30,12 @@ private const val REST_MS = 110L
 @Composable
 internal fun SharpPaper(engine: PaintEngine, store: ArtworkStore, page: String, paper: PaperSpec, version: Int) {
     LaunchedEffect(engine, page, version) {
+        if (paper.size.open) {
+            // Pola papan tulis digambar langsung oleh mesinnya; di sini cukup dipastikan bahwa kertasnya memang polos dari pola itu.
+            engine.putSheet(withContext(painter) { PagePaper.guess(store, page, paper) })
+            engine.putSheet(withContext(painter) { runCatching { PagePaper.of(store, page, paper)?.let { p -> p.look.also { p.close() } } }.getOrNull() })
+            return@LaunchedEffect
+        }
         val moves = Channel<Unit>(Channel.CONFLATED)
         val stop = engine.watchView { moves.trySend(Unit) }
         var sheet: PagePaper? = null

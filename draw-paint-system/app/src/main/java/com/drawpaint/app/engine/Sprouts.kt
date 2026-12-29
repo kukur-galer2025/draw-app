@@ -10,9 +10,10 @@ object Sprouts {
 
     /**
      * Sudut-sudut kembaran [q] (selebar [w], setinggi [h]) sejauh [gap] dari sisi [side]-nya. Bila tempatnya sudah berisi salah
-     * satu dari [taken] (kotak kiri, atas, kanan, bawah), dicari yang terdekat di sampingnya. Null = tidak muat di halaman.
+     * satu dari [taken] (kotak kiri, atas, kanan, bawah), dicari yang terdekat di sampingnya. Null = tidak muat di halaman, dari
+     * [low] sampai [docW] dan [docH].
      */
-    fun place(q: FloatArray, side: Int, w: Float, h: Float, gap: Float, taken: List<FloatArray>, docW: Float, docH: Float): FloatArray? {
+    fun place(q: FloatArray, side: Int, w: Float, h: Float, gap: Float, taken: List<FloatArray>, docW: Float, docH: Float, low: Float = 0f): FloatArray? {
         val ux = (q[2] - q[0]) / max(1e-3f, w); val uy = (q[3] - q[1]) / max(1e-3f, w)
         val vx = (q[6] - q[0]) / max(1e-3f, h); val vy = (q[7] - q[1]) / max(1e-3f, h)
         val across = side == Elbow.RIGHT || side == Elbow.LEFT
@@ -26,7 +27,7 @@ object Sprouts {
             val n = if (k % 2 == 1) (k + 1) / 2 else -k / 2
             val at = FloatArray(8) { q[it] + if (it % 2 == 0) ox + px * n else oy + py * n }
             val b = FrameMath.boundsOf(at)
-            if (b[0] < 0f || b[1] < 0f || b[2] > docW || b[3] > docH) continue
+            if (b[0] < low || b[1] < low || b[2] > docW || b[3] > docH) continue
             val room = gap * 0.2f
             if (taken.none { it[0] < b[2] + room && it[2] > b[0] - room && it[1] < b[3] + room && it[3] > b[1] - room }) return at
             if (spare == null) spare = at

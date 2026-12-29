@@ -113,7 +113,12 @@ class PaintEngine(
     }
 
     val stats = LatencyStats()
-    private val renderer = PaintRenderer(stats, totalMemBytes, Pictures::later, { wait -> main.postDelayed(::requestRedraw, wait) }) { main.post(::gpuTrouble) }
+    private val renderer = PaintRenderer(stats, totalMemBytes, Pictures::later, { wait -> main.postDelayed(::requestRedraw, wait) },
+        moveOn = { main.removeCallbacks(moveTick); main.postDelayed(moveTick, MovingPictures.STEP_MS) }) { main.post(::gpuTrouble) }
+    /** Gambar berikutnya untuk GIF di layar. Selama pena bekerja, semuanya berhenti supaya tulisannya tetap lancar. */
+    private val moveTick = object : Runnable {
+        override fun run() { if (mode == Mode.IDLE || mode == Mode.BLOCKED) requestRedraw() else main.postDelayed(this, MOVE_WAIT_MS) }
+    }
     private val front = GLFrontBufferedRenderer(view, renderer)
     private val predictor = MotionEventPredictor.newInstance(view)
     private val main = Handler(Looper.getMainLooper())
@@ -291,9 +296,13 @@ class PaintEngine(
     /** Bentuk yang sedang ditarik atau baru digambar, belum terpasang di kertas: id layer dan keadaannya sekarang. */
     private var bent: Pair<String, VectorStroke>? = null
     /** Garis yang ujungnya menempel di bentuk yang sedang digerakkan, jadi ikut bergerak. Angka = titik sambungannya, -1 = bebas. */
-    private class Tie(val layer: String, val line: VectorStroke, val start: Int, val end: Int)
+    private class Tie(val layer: String, val line: VectorStroke, val start: Int, val end: Int, val labels: List<Pair<String, VectorStroke>> = emptyList())
     private var ties: List<Tie> = emptyList()
+    /** Garis dari luar yang mengikuti beberapa benda yang sedang digeser sekaligus. */
+    private var trail: List<Trail> = emptyList()
     private var ports: FloatArray? = null
+    /** Bingkai yang sedang digeser beserta isinya; setelah dilepas, bingkainya saja yang terpilih lagi. */
+    private var frameDrag: Pair<String, Long>? = null
     /** Bentuk berisi tempat garis yang sedang ditarik bermula: ujungnya berangkat dari sisi yang menghadap ke pen. */
     private var lineFrom: VectorStroke? = null
     private var lineDrag = false
@@ -441,8 +450,8 @@ class PaintEngine(
         docH = h
         firstBox = if (homeScale != null && data != null) boundsOf(data.vectors.values) else null
         strokeLog.clear()
-        selection = null
-        grip = FrameMath.NONE; carrying = false; aligner = null; transforming = false; dragOutline = null
+        selection = null; chosen = null
+        grip = FrameMath.NONE; carrying = false; aligner = null; trail = emptyList(); transforming = false; dragOutline = null
         hold(null)
         pendingLoop = null
         if (mode == Mode.DRAW && eraseLayers != null) { eraseLayers = null; builder = null; drawPointer = INVALID; mode = Mode.BLOCKED }
@@ -519,14 +528,17 @@ class PaintEngine(
     }
 
     /**
-     * Papan tulis: tepinya tidak pernah terlihat, dibuka di tempat terakhir ([lastSpot]) atau dengan semua isinya di layar, paling besar [homeScale].
+     * Papan tulis: tidak bertepi, dibuka di tempat terakhir ([lastSpot]) atau dengan semua isinya di layar, paling besar [homeScale].
      * null = halaman biasa.
      */
     var homeScale: Float? = null
     /** Titik tengah papan (px dokumen) dan zoomnya saat terakhir ditinggalkan. */
     var lastSpot: FloatArray? = null
     private val free get() = homeScale != null
-    private val coverScale get() = if (docW > 0 && view.width > 0) max(view.width / docW.toFloat(), view.height / docH.toFloat()) else MIN_SCALE
+    /** Tepi kiri dan atas, kanan, dan bawah tempat isi halaman boleh berada; papan tulis jauh melampaui [docW] dan [docH]. */
+    private val lowEdge get() = if (free) -BoardFrame.REACH else 0f
+    private val rightEdge get() = docW + if (free) BoardFrame.REACH else 0f
+    private val bottomEdge get() = docH + if (free) BoardFrame.REACH else 0f
 
     /** Zoom dibanding ukuran nyatanya, atau dibanding piksel halaman kalau bukan papan. */
     fun zoomPercent(): Int = (currentScale() / (homeScale ?: 1f) * 100).roundToInt().coerceAtLeast(1)
@@ -550,9 +562,8 @@ class PaintEngine(
     private var firstBox: FloatArray? = null
 
     private fun around(x: Float, y: Float, scale: Float): Placement {
-        val a = area(); val s = scale.coerceIn(coverScale, MAX_SCALE)
-        val px = (a.l + a.r) / 2f - x * s; val py = (a.t + a.b) / 2f - y * s
-        return Placement(s, px + PageFit.cover(px, px + docW * s, 0f, view.width.toFloat()), py + PageFit.cover(py, py + docH * s, 0f, view.height.toFloat()))
+        val a = area(); val s = scale.coerceIn((homeScale ?: 1f) * DEEP_ZOOM, MAX_SCALE)
+        return Placement(s, (a.l + a.r) / 2f - x.coerceIn(lowEdge, rightEdge) * s, (a.t + a.b) / 2f - y.coerceIn(lowEdge, bottomEdge) * s)
     }
 
     /** Seluruh isi papan di layar, tidak lebih besar dari ukuran nyatanya; papan kosong kembali ke tengahnya. */
@@ -639,7 +650,7 @@ class PaintEngine(
         val bw = (r - l) + 2 * pad; val bh = (b - t) + 2 * pad
         val fit = min(a.w / bw, a.h / bh)
         val whole = min(a.w / docW, a.h / docH)
-        val scale = homeScale?.let { fit.coerceIn(coverScale, max(coverScale, it)) } ?: fit.coerceIn(whole, max(whole, 2.5f))
+        val scale = homeScale?.let { fit.coerceIn(it * DEEP_ZOOM, it) } ?: fit.coerceIn(whole, max(whole, 2.5f))
         viewMatrix.reset()
         viewMatrix.setScale(scale, scale)
         viewMatrix.postTranslate((a.l + a.r) / 2f - (l + r) / 2f * scale, (a.t + a.b) / 2f - (t + b) / 2f * scale)
@@ -759,11 +770,17 @@ class PaintEngine(
 
     /** Kotak isi area [outline] di halaman; lihat [AreaMath.box]. */
     fun contentBox(outline: FloatArray, words: List<FloatArray> = emptyList()): FloatArray = AreaMath.box(outline, linkedLayers().flatMap { inkOf(it.id) }, words).also { b ->
-        b[0] = b[0].coerceIn(0f, docW.toFloat()); b[1] = b[1].coerceIn(0f, docH.toFloat()); b[2] = b[2].coerceIn(0f, docW.toFloat()); b[3] = b[3].coerceIn(0f, docH.toFloat())
+        b[0] = b[0].coerceIn(lowEdge, rightEdge); b[1] = b[1].coerceIn(lowEdge, bottomEdge); b[2] = b[2].coerceIn(lowEdge, rightEdge); b[3] = b[3].coerceIn(lowEdge, bottomEdge)
     }
 
-    /** Salinan mask seleksi (lebar x tinggi dokumen, 0 = di luar) atau null bila tidak ada seleksi. */
-    fun selectionSnapshot(): Triple<ByteArray, Int, Int>? = selection?.let { Triple(it.copyOf(), docW, docH) }
+    /** Area yang sedang terpilih, atau null bila tidak ada seleksi. */
+    fun selectionSnapshot(): SelectedArea? {
+        chosen?.let { a -> return SelectedArea(FrameMath.boundsOf(a)) { x, y -> PenGestures.contains(a, x, y) } }
+        val m = selection?.copyOf() ?: return null; val w = docW; val h = docH
+        return SelectedArea(SelectionOps.bounds(m, w, h)?.let { b -> FloatArray(4) { b[it].toFloat() } }) { x, y ->
+            x >= 0f && y >= 0f && x < w && y < h && m[y.toInt() * w + x.toInt()].toInt() != 0
+        }
+    }
 
     /** CV-04: cermin tampilan canvas (tidak mengubah gambar). */
     fun flipView() {
@@ -972,8 +989,9 @@ class PaintEngine(
     fun saveFailed(data: SaveData) = post(Command.SaveFailed(data))
     fun export(transparent: Boolean, callback: (Bitmap?) -> Unit) =
         post(Command.Export(transparent) { bmp -> main.post { callback(bmp) } })
-    fun snapshot(maxSide: Int, callback: (Bitmap) -> Unit) =
-        post(Command.Snapshot(maxSide) { bmp -> callback(bmp) })
+    /** Gambar halaman bersisi terpanjang [maxSide]; di papan tulis hanya bagian yang terisi, atau [part] (kiri, atas, kanan, bawah). */
+    fun snapshot(maxSide: Int, part: IntArray? = null, callback: (Bitmap) -> Unit) =
+        post(Command.Snapshot(maxSide, part) { bmp -> callback(bmp) })
 
     /** Peran penonton di buku bersama: kanvas hanya bisa dilihat, digeser, dan di-zoom. */
     var readOnly = false
@@ -1041,7 +1059,23 @@ class PaintEngine(
 
     // ================================================================ seleksi (SL-xx)
 
-    fun selectAll() = setSelection(ByteArray(docW * docH) { -1 }, FrameMath.corners(floatArrayOf(0f, 0f, docW.toFloat(), docH.toFloat())))
+    fun selectAll() {
+        if (free) contentBounds()?.let { b -> select(FrameMath.corners(floatArrayOf(b[0] - 1f, b[1] - 1f, b[2] + 1f, b[3] + 1f))) }
+        else setSelection(ByteArray(docW * docH) { -1 }, FrameMath.corners(floatArrayOf(0f, 0f, docW.toFloat(), docH.toFloat())))
+    }
+
+    /** Pilih yang ada di dalam garis [area] (titik x, y). */
+    private fun select(area: FloatArray, feather: Float = 0f) {
+        if (!free) return setSelection(SelectionOps.pathMask(docW, docH, pathOf(area), feather), area)
+        selection = null; chosen = area
+        post(Command.SetSelection(null, 0, 0, area = area))
+        Held(area, null).let { hold(it); measure(it) }
+    }
+
+    /** Garis yang membatasi seleksi di papan tulis; halaman biasa memakai mask [selection]. */
+    private var chosen: FloatArray? = null
+    private val selecting get() = selection != null || chosen != null
+
     fun deselect() {
         if (carrying) settle()
         setSelection(null)
@@ -1060,7 +1094,7 @@ class PaintEngine(
         post(Command.VectorRestyle(ids, color, scale, listener.inkChanges()) { n -> main.post { done(n) } })
     }
     fun invertSelection() {
-        val s = selection ?: run { selectAll(); return }
+        val s = selection ?: run { if (chosen != null) deselect() else selectAll(); return }
         setSelection(SelectionOps.invert(s))
     }
     fun selectLayerContent() {
@@ -1076,7 +1110,7 @@ class PaintEngine(
     /** [area] = garis yang membentuk [mask] (titik x, y). Di buku catatan isinya langsung diberi kotak yang bisa digeser. */
     private fun setSelection(mask: ByteArray?, area: FloatArray = NO_POINTS) {
         val m = mask?.takeIf { it.size == docW * docH && !SelectionOps.isEmpty(it) }
-        selection = m
+        selection = m; chosen = null
         post(Command.SetSelection(m?.copyOf(), docW, docH))
         if (m == null || linkedNames.isEmpty()) hold(null) else Held(area, null).let { hold(it); measure(it) }
     }
@@ -1146,7 +1180,9 @@ class PaintEngine(
 
     /** Area seleksi mengikuti goresan yang sudah terpilih; goresannya sendiri tidak dipilih ulang. */
     private fun follow(area: FloatArray, quad: FloatArray) {
-        val m = SelectionOps.pathMask(docW, docH, pathOf(if (area.size >= 6) area else quad), 0f)
+        val at = if (area.size >= 6) area else quad
+        if (free) { chosen = at; post(Command.SetSelection(null, 0, 0, keep = true, area = at)); return }
+        val m = SelectionOps.pathMask(docW, docH, pathOf(at), 0f)
         selection = m
         post(Command.SetSelection(m.copyOf(), docW, docH, keep = true))
     }
@@ -1162,7 +1198,7 @@ class PaintEngine(
 
     /** Kotak tegak di sekeliling yang terpilih: isinya bila ada, selain itu areanya (px dokumen). */
     fun pickedBounds(): FloatArray? = (held?.quad ?: held?.area?.takeIf { it.size >= 6 })?.let { q ->
-        FrameMath.boundsOf(q).let { floatArrayOf(it[0].coerceAtLeast(0f), it[1].coerceAtLeast(0f), it[2].coerceAtMost(docW.toFloat()), it[3].coerceAtMost(docH.toFloat())) }
+        FrameMath.boundsOf(q).let { floatArrayOf(it[0].coerceAtLeast(lowEdge), it[1].coerceAtLeast(lowEdge), it[2].coerceAtMost(rightEdge), it[3].coerceAtMost(bottomEdge)) }
     }
 
     /** Putar yang terpilih di tempatnya. */
@@ -1212,8 +1248,8 @@ class PaintEngine(
         val q = h.quad ?: return
         val b = FrameMath.boundsOf(q)
         val step = COPY_MM * max(1f, pageMm)
-        val dx = if (b[2] + step > docW && b[0] - step >= 0f) -step else step
-        val dy = if (b[3] + step > docH && b[1] - step >= 0f) -step else step
+        val dx = if (b[2] + step > rightEdge && b[0] - step >= lowEdge) -step else step
+        val dy = if (b[3] + step > bottomEdge && b[1] - step >= lowEdge) -step else step
         if (h.layerId == null) return copySelected(pxPerMm) { clip -> if (clip != null) paste(clip, pxPerMm, floatArrayOf((clip.bounds[0] + clip.bounds[2]) / 2f + dx, (clip.bounds[1] + clip.bounds[3]) / 2f + dy)) }
         if (state.value.layers.size >= state.value.maxLayers) return listener.onMessage(tr("Halaman ini sudah penuh gambar"))
         val at = heldSeq
@@ -1239,7 +1275,8 @@ class PaintEngine(
         val w = pw * scale; val h = ph * scale
         val x = topLeft?.get(0) ?: (middle[0] - w / 2f); val y = topLeft?.get(1) ?: (middle[1] - h / 2f)
         setScale(scale, scale)
-        if (topLeft == null && (w > docW || h > docH)) postTranslate((docW - w) / 2f, (docH - h) / 2f)
+        if (free) postTranslate(x, y)
+        else if (topLeft == null && (w > docW || h > docH)) postTranslate((docW - w) / 2f, (docH - h) / 2f)
         else postTranslate(x.coerceIn(0f, max(0f, docW - w)), y.coerceIn(0f, max(0f, docH - h)))
     }
 
@@ -1257,7 +1294,7 @@ class PaintEngine(
         post(Command.ObjectsAdd(made, if (front) ObjectLayer.FRONT else ObjectLayer.BACK, pick = true))
         val q = if (quads.size == 1) quads[0] else framed(InkClip.boundsOf(made)!!)
         follow(q, q)
-        hold(Held(q, q))
+        hold(Held(q, q, shape = made.singleOrNull()?.takeIf { it.obj?.shape != null }?.let { (if (front) ObjectLayer.FRONT else ObjectLayer.BACK).id to it }))
         listener.onPicked(PickKind.OBJECT)
         return true
     }
@@ -1279,7 +1316,7 @@ class PaintEngine(
         val k = min(mm, min(docW * 0.96f / (b[2] - b[0]), docH * 0.96f / (b[3] - b[1])))
         val w = (b[2] - b[0]) * k; val h = (b[3] - b[1]) * k
         val (x, y) = seen()
-        val at = PlanSpot.of(w, h, x, y, contentBounds(), 24f * k, docW.toFloat(), docH.toFloat())
+        val at = PlanSpot.of(w, h, x, y, contentBounds(), 24f * k, rightEdge, bottomEdge, lowEdge)
         post(Command.ObjectsAdd(plan.things(at[0], at[1], k, ink, paper, px = finePx(mm), seed = ::newSeed), ObjectLayer.BACK))
         val a = area(); val pad = 32f * density
         place(around(at[0], at[1], min(homeScale ?: 1f, min((a.w - 2 * pad) / w, (a.h - 2 * pad) / h))), smooth = true, fitted = false)
@@ -1294,7 +1331,7 @@ class PaintEngine(
         val home = homeScale ?: return floatArrayOf(0f, 0f, docW.toFloat(), docH.toFloat())
         val v = area(); val (x, y) = seen(); val s = max(currentScale(), home)
         val w = min((v.r - v.l) / s, docW.toFloat()); val h = min((v.b - v.t) / s, docH.toFloat())
-        val l = (x - w / 2).coerceIn(0f, docW - w); val t = (y - h / 2).coerceIn(0f, docH - h)
+        val l = x - w / 2; val t = y - h / 2
         return floatArrayOf(l, t, l + w, t + h)
     }
 
@@ -1302,7 +1339,8 @@ class PaintEngine(
     fun room(): FloatArray = spot().let { floatArrayOf(it[2] - it[0], it[3] - it[1]) }
 
     private fun laid(sizes: List<FloatArray>, topLeft: FloatArray?): List<FloatArray> {
-        if (!free || topLeft != null) return ObjectMath.arrange(sizes, topLeft, seen(), docW.toFloat(), docH.toFloat())
+        if (!free) return ObjectMath.arrange(sizes, topLeft, seen(), docW.toFloat(), docH.toFloat())
+        if (topLeft != null) return ObjectMath.arrange(sizes, floatArrayOf(0f, 0f), floatArrayOf(0f, 0f), docW.toFloat(), docH.toFloat()).map { q -> FloatArray(8) { q[it] + topLeft[it % 2] } }
         val s = spot(); val (x, y) = seen()
         return ObjectMath.arrange(sizes, null, floatArrayOf(x - s[0], y - s[1]), s[2] - s[0], s[3] - s[1])
             .map { q -> FloatArray(8) { q[it] + s[it % 2] } }
@@ -1347,11 +1385,11 @@ class PaintEngine(
     /** Benda [seed] tidak digambar di kertas selama disunting di atasnya; [layerId] null = tampil lagi. */
     fun conceal(layerId: String?, seed: Long = 0L, words: Boolean = false, cell: Int = -1) = post(Command.Conceal(layerId, seed, words, cell))
 
-    /** Tempat untuk benda baru berukuran [w] x [h] di tengah yang sedang terlihat. */
-    fun placeFor(w: Float, h: Float): FloatArray {
+    /** Tempat untuk benda baru berukuran [w] x [h] di tengah yang sedang terlihat. Boleh di dalam bingkai, kecuali [frames]. */
+    fun placeFor(w: Float, h: Float, frames: Boolean = false): FloatArray {
         val q = laid(listOf(floatArrayOf(w, h)), null)[0]
-        val taken = state.value.layers.filter { it.type == LayerType.OBJECT && it.visible }.flatMap { l -> inkOf(l.id).filter { it.obj != null && !it.obj.locked }.map { it.quad } }
-        return ObjectMath.clearOf(q, taken, room()[0] * 0.02f, docW.toFloat(), docH.toFloat())
+        val taken = state.value.layers.filter { it.type == LayerType.OBJECT && it.visible }.flatMap { l -> inkOf(l.id).filter { it.obj != null && !it.obj.locked && (frames || it.obj.shape?.frame != true) }.map { it.quad } }
+        return ObjectMath.clearOf(q, taken, room()[0] * 0.02f, rightEdge, bottomEdge, lowEdge)
     }
 
     /** Ganti bentuk [old] di [layerId] menjadi [next]; garis yang menempel padanya ikut menyesuaikan. */
@@ -1368,7 +1406,20 @@ class PaintEngine(
 
     /** Buku catatan: gambar, teks, atau stiker langsung terpasang tepat di atas layer [above] dan terpilih, siap digeser. False = tidak muat. */
     fun placeObject(bitmap: Bitmap, name: String, above: String?, topLeft: FloatArray? = null): Boolean {
-        if (docW == 0 || above == null || state.value.layers.size >= state.value.maxLayers) { bitmap.recycle(); return false }
+        if (docW == 0) { bitmap.recycle(); return false }
+        if (free) {
+            // Di papan tulis gambarnya menjadi benda, karena gambar layer hanya ada di bagian tengahnya.
+            val w = bitmap.width.toFloat(); val h = bitmap.height.toFloat(); val page = epoch
+            Pictures.later {
+                val out = java.io.ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                bitmap.recycle()
+                val o = PageObject(w, h, image = Pictures.add(out.toByteArray()))
+                main.post { if (page == epoch) addObjects(listOf(o), name, topLeft = topLeft) }
+            }
+            return true
+        }
+        if (above == null || state.value.layers.size >= state.value.maxLayers) { bitmap.recycle(); return false }
         deselect()
         val pw = bitmap.width; val ph = bitmap.height
         // Di tengah bagian halaman yang sedang dilihat, bukan di tengah halaman yang mungkin sedang tidak terlihat.
@@ -1386,8 +1437,8 @@ class PaintEngine(
     private fun seen(): FloatArray {
         val v = area()
         val a = toDoc(v.l, v.t).copyOf(); val b = toDoc(v.r, v.b).copyOf()
-        fun mid(p: Float, q: Float, size: Int) = (min(p, q).coerceIn(0f, size.toFloat()) + max(p, q).coerceIn(0f, size.toFloat())) / 2f
-        return floatArrayOf(mid(a[0], b[0], docW), mid(a[1], b[1], docH))
+        fun mid(p: Float, q: Float, end: Float) = (min(p, q).coerceIn(lowEdge, end) + max(p, q).coerceIn(lowEdge, end)) / 2f
+        return floatArrayOf(mid(a[0], b[0], rightEdge), mid(a[1], b[1], bottomEdge))
     }
 
     /** IM-02: gambar ditampilkan melayang dan bisa digeser, diskalakan, diputar. */
@@ -1448,7 +1499,7 @@ class PaintEngine(
     /** TR-01: layer aktif (atau isi seleksi) melayang di dalam kotak transform. */
     fun beginTransform(layer: LayerInfo? = null) {
         if (held != null) deselect()
-        val sel = selection
+        val sel = selection; val within = chosen
         val linked = if (sel != null) linkedLayers() else emptyList()
         val active = layer ?: state.value.activeLayer
         val l = linked.firstOrNull { it.id == active?.id } ?: linked.firstOrNull() ?: active ?: return
@@ -1460,10 +1511,11 @@ class PaintEngine(
             transformDistort = false
             tCorners = boundsCorners(tMatrix)
             transforming = true
-            post(Command.TransformBegin(l.id, b, useSelection = sel != null, alsoIds = linked.map { it.id }))
+            post(Command.TransformBegin(l.id, b, useSelection = sel != null || within != null, alsoIds = linked.map { it.id }))
             sendTransform()
         }
-        if (sel != null) {
+        if (within != null) start(FrameMath.boundsOf(within))
+        else if (sel != null) {
             val b = SelectionOps.bounds(sel, docW, docH) ?: return
             start(floatArrayOf(b[0].toFloat(), b[1].toFloat(), b[2].toFloat(), b[3].toFloat()))
         } else {
@@ -1481,7 +1533,7 @@ class PaintEngine(
     fun copySelected(pxPerMm: Float?, done: (InkClip?) -> Unit) {
         val whole = held?.layerId
         val ids = if (whole != null) listOf(whole) else linkedLayers().map { it.id }.ifEmpty { listOfNotNull(state.value.activeLayerId) }
-        if ((selection == null && whole == null) || ids.isEmpty()) return done(null)
+        if ((!selecting && whole == null) || ids.isEmpty()) return done(null)
         post(Command.CopySelection(ids, whole != null) { strokes, image, bounds ->
             main.post { done(if (bounds == null) null else InkClip(strokes, image, bounds, pxPerMm)) }
         })
@@ -1497,17 +1549,17 @@ class PaintEngine(
         if (isTransforming) commitTransform()
         val (cx, cy) = at ?: seen()
         if (clip.image != null) {
-            val s = clip.scaleFor(pxPerMm, docW, docH)
+            val s = clip.scaleFor(pxPerMm, docW, docH, free)
             val w = max(1, (clip.width * s).roundToInt()); val h = max(1, (clip.height * s).roundToInt())
             // Salinan baru: gambar yang ditempatkan dilepas setelah dipasang, sedangkan tempelan bisa dipakai lagi.
             val bmp = Bitmap.createScaledBitmap(clip.image, w, h, true).let { if (it === clip.image) it.copy(Bitmap.Config.ARGB_8888, false) else it }
-            val corner = clip.topLeft(w.toFloat(), h.toFloat(), cx, cy, docW, docH)
+            val corner = clip.topLeft(w.toFloat(), h.toFloat(), cx, cy, docW, docH, free)
             if (linkedNames.isNotEmpty()) return placeObject(bmp, tr("Gambar"), linkedLayers().lastOrNull()?.id, corner)
             beginPlaceImage(bmp, fitExact = false, addLayerAbove = false, topLeft = corner)
             return true
         }
         fun usable(l: LayerInfo?) = l != null && l.visible && !l.locked && l.type != LayerType.ADJUST && l.type != LayerType.OBJECT
-        val placed = clip.place(pxPerMm, docW, docH, cx, cy)
+        val placed = clip.place(pxPerMm, docW, docH, cx, cy, free)
         // Salinan foto dan teks adalah benda baru, tidak terkunci.
         val groups = HashMap<Long, Long>().apply { put(0L, 0L) }
         val things = placed.strokes.values.flatten().filter { it.obj != null }
@@ -1523,7 +1575,7 @@ class PaintEngine(
             else (state.value.layers.firstOrNull { it.name == name && usable(it) } ?: fallback).id
             byLayer[id] = byLayer[id].orEmpty() + part.map { things[it] ?: it }
         }
-        if (selection != null || held != null) setSelection(null)
+        if (selecting || held != null) setSelection(null)
         if (linkedNames.isNotEmpty()) {
             post(Command.PasteBegin(byLayer, placed.bounds))
             post(Command.TransformCommit(pick = true, changes = listener.inkChanges(), moved = ::logMoved))
@@ -1577,7 +1629,7 @@ class PaintEngine(
     fun cancelTransform() {
         if (bent != null) { bent = null; ports = null; ties = emptyList(); post(Command.Sketch(emptyList())) }
         if (transforming || liquifying) post(Command.TransformCancel)
-        transforming = false; liquifying = false; carrying = false; aligner = null
+        transforming = false; liquifying = false; carrying = false; aligner = null; trail = emptyList()
         liqMesh = null
         showFrame()
     }
@@ -1590,27 +1642,68 @@ class PaintEngine(
     // ---------------------------------------------------------------- yang terpilih di buku catatan
 
     /** Angkat yang terpilih dari kertas supaya bisa digerakkan. */
-    private fun lift(h: Held, quad: FloatArray): Boolean {
+    private fun lift(h: Held, quad: FloatArray, moving: Set<Long> = picks.value.objects.mapTo(HashSet()) { it.second.seed }): Boolean {
         val layers = if (h.layerId != null) listOfNotNull(pickedLayer) else linkedLayers()
         val l = layers.firstOrNull() ?: return false
         tBounds = FrameMath.boundsOf(quad)
         tMatrix.reset()
         transformDistort = false
         transforming = true; carrying = true
-        post(Command.TransformBegin(l.id, tBounds, useSelection = h.layerId == null, alsoIds = layers.map { it.id }))
+        trail = if (h.layerId == null) trailOf(moving) else emptyList()
+        post(Command.TransformBegin(l.id, tBounds, useSelection = h.layerId == null, alsoIds = layers.map { it.id }, trail = trailed()))
         return true
+    }
+
+    /** Garis [line] mengikuti bentuk [from] dan [to] yang bergeser; null = ujung itu tetap di tempatnya. */
+    private class Trail(val layer: String, val line: VectorStroke, val from: Pair<VectorStroke, Int>?, val to: Pair<VectorStroke, Int>?, val labels: List<Pair<String, VectorStroke>>)
+
+    /** Garis yang menempel di benda-benda [moving] tetapi tidak bergeser utuh bersamanya. */
+    private fun trailOf(moving: Set<Long>): List<Trail> {
+        if (moving.isEmpty()) return emptyList()
+        fun Pair<VectorStroke, Int>?.goes() = this?.takeIf { it.first.seed in moving }
+        val l = joints().filter { j ->
+            val a = j.from.goes(); val b = j.to.goes()
+            (a != null || b != null) && !(j.line.seed in moving && (a != null || j.from == null) && (b != null || j.to == null))
+        }
+        val labels = labelsOf(l.map { it.line })
+        return l.map { Trail(it.layer, it.line, it.from.goes(), it.to.goes(), labels[it.line.seed].orEmpty()) }
+    }
+
+    /** Garis di [trail] beserta labelnya menurut geseran sekarang. */
+    private fun trailed(): List<Pair<String, VectorStroke>> {
+        if (trail.isEmpty()) return emptyList()
+        val now = HashMap<Long, VectorStroke>()
+        for (t in trail) for (s in listOfNotNull(t.from?.first, t.to?.first)) now.getOrPut(s.seed) { s.with(s.obj!!, s.quad.copyOf().also(tMatrix::mapPoints)) }
+        val route = router(now.values.toList())
+        return trail.flatMap { t ->
+            val spec = t.line.obj!!.shape!!
+            val e = ShapeLines.ends(spec, t.line.quad)
+            fun end(i: Int, tied: Pair<VectorStroke, Int>?) { if (tied != null) now.getValue(tied.first.seed).anchors().let { e[i] = it[tied.second * 2]; e[i + 1] = it[tied.second * 2 + 1] } }
+            end(0, t.from); end(2, t.to)
+            val line = if (spec.elbow == null) ShapeLines.relined(t.line, e[0], e[1], e[2], e[3]) else route(t.line, e, null)
+            listOf(t.layer to line) + t.labels.map { (id, l) -> id to carried(l, t.line, line) }
+        }
     }
 
     /** Pen yang memegang bingkai sekarang di ([x], [y]). */
     private fun carry(x: Float, y: Float) {
-        val h = held; val q = h?.quad
-        h?.shape?.let { return carryShape(it.first, it.second, x, y) }
+        var h = held; val q = h?.quad
+        h?.shape?.let { (id, s) ->
+            if (carrying || grip != FrameMath.INSIDE || s.obj?.shape?.frame != true) return carryShape(id, s, x, y)
+            // Bingkai yang digeser membawa isinya; ditarik sisinya, hanya bingkainya yang berubah.
+            val all = insideFrame(id, s)
+            post(Command.Pick(all))
+            frameDrag = id to s.seed
+            h = Held(q!!, q).also { held = it }
+            if (alignThings) aligner = Aligner(FrameMath.boundsOf(q), thingsBut(all.values.flatten().toHashSet()))
+            if (!lift(h!!, q, all.values.flatten().toHashSet())) { grip = FrameMath.NONE; mode = Mode.BLOCKED; return }
+        }
         if (!carrying && h != null && q != null) aligner = alignerOf(h, q)
         if (h == null || q == null || (!carrying && !lift(h, q))) { grip = FrameMath.NONE; mode = Mode.BLOCKED; return }
         tMatrix.set(pulled(q, grip, dragStart, x, y))
         if (grip == FrameMath.INSIDE) {
             val at = q.copyOf().also(tMatrix::mapPoints)
-            val back = FrameMath.keepInside(at, docW.toFloat(), docH.toFloat())
+            val back = FrameMath.keepInside(at, rightEdge, bottomEdge, lowEdge)
             tMatrix.postTranslate(back[0], back[1])
             if (back[0] != 0f || back[1] != 0f) aligner?.now = null
             // Gambar digeser per piksel utuh supaya tidak makin buram setiap kali dipindah.
@@ -1633,13 +1726,13 @@ class PaintEngine(
 
     /** Kotak semua benda di halaman ini selain yang di [skip]; garis tidak dijadikan patokan. [fixed] = termasuk alas yang terkunci. */
     private fun thingsBut(skip: Set<Long>, fixed: Boolean = true): List<FloatArray> = state.value.layers.filter { it.type == LayerType.OBJECT && it.visible }
-        .flatMap { inkOf(it.id) }.filter { it.obj != null && it.seed !in skip && it.obj.shape?.straight != true && (fixed || !it.obj.locked) }.map { FrameMath.boundsOf(it.quad) }
+        .flatMap { inkOf(it.id) }.filter { it.obj != null && it.seed !in skip && it.obj.shape?.straight != true && (fixed || !it.obj.locked && it.obj.shape?.frame != true) }.map { FrameMath.boundsOf(it.quad) }
 
     /** Geseran [dx], [dy] yang dibulatkan ke patokan terdekat. */
     private fun aligned(dx: Float, dy: Float): FloatArray {
         val a = aligner ?: return floatArrayOf(dx, dy)
         val b = a.box
-        val r = SnapLines.of(floatArrayOf(b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy), a.others, docW.toFloat(), docH.toFloat(), ALIGN_DP * density * docPerPx())
+        val r = SnapLines.of(floatArrayOf(b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy), a.others, if (free) Float.NaN else docW.toFloat(), if (free) Float.NaN else docH.toFloat(), ALIGN_DP * density * docPerPx())
         fun fresh(now: Float, old: Float?) = !now.isNaN() && now != old
         if (fresh(r.atX, a.now?.atX) || fresh(r.atY, a.now?.atY)) listener.onAligned()
         a.now = r
@@ -1653,7 +1746,7 @@ class PaintEngine(
         val o = s.obj!!; val spec = o.shape!!; val q = s.quad
         if (!carrying) {
             carrying = true
-            ties = if (spec.kind.closed) tiesOf(s) else emptyList()
+            ties = if (spec.joins) tiesOf(s) else emptyList()
             aligner = if (alignThings && !spec.straight) Aligner(FrameMath.boundsOf(q), thingsBut(setOf(s.seed))) else null
             // Pegangan yang disentuh sedikit meleset tidak membuat sisinya melompat ke ujung pen.
             val p = if (spec.straight) ShapeLines.ends(spec, q) else ShapeLines.handles(q)
@@ -1665,7 +1758,7 @@ class PaintEngine(
             grip == FrameMath.INSIDE || grip == FrameMath.KNOB -> {
                 val m = pulled(q, grip, dragStart, x, y)
                 val at = q.copyOf().also(m::mapPoints)
-                val back = if (grip == FrameMath.INSIDE) FrameMath.keepInside(at, docW.toFloat(), docH.toFloat()) else floatArrayOf(0f, 0f)
+                val back = if (grip == FrameMath.INSIDE) FrameMath.keepInside(at, rightEdge, bottomEdge, lowEdge) else floatArrayOf(0f, 0f)
                 if (back[0] != 0f || back[1] != 0f) aligner?.now = null
                 s.with(o, FloatArray(8) { at[it] + back[it % 2] })
             }
@@ -1708,12 +1801,35 @@ class PaintEngine(
     private fun tied(s: VectorStroke): List<Pair<String, VectorStroke>> {
         if (ties.isEmpty()) return emptyList()
         val a = s.anchors()
-        return ties.map { t ->
+        return ties.flatMap { t ->
             val e = ShapeLines.ends(t.line.obj!!.shape!!, t.line.quad)
             if (t.start >= 0) { e[0] = a[t.start * 2]; e[1] = a[t.start * 2 + 1] }
             if (t.end >= 0) { e[2] = a[t.end * 2]; e[3] = a[t.end * 2 + 1] }
-            t.layer to lined(t.line, e[0], e[1], e[2], e[3], moved = s)
+            val now = lined(t.line, e[0], e[1], e[2], e[3], moved = s)
+            listOf(t.layer to now) + t.labels.map { (id, l) -> id to carried(l, t.line, now) }
         }
+    }
+
+    /** Teks di atas garis (label), per tanda garisnya. Yang terpilih atau tidak menempel di garis mana pun tidak termasuk. */
+    private fun labelsOf(lines: List<VectorStroke>, but: Set<Long> = emptySet()): Map<Long, List<Pair<String, VectorStroke>>> {
+        if (lines.isEmpty()) return emptyMap()
+        val out = HashMap<Long, ArrayList<Pair<String, VectorStroke>>>()
+        for (l in state.value.layers) if (l.type == LayerType.OBJECT && l.visible) for (s in inkOf(l.id)) {
+            val o = s.obj ?: continue
+            if (o.locked || o.shape != null || o.text == null || s.seed in but) continue
+            val b = FrameMath.boundsOf(s.quad); val w = b[2] - b[0]; val h = b[3] - b[1]
+            val (line, far) = lines.map { it to ShapeLines.distance(it.shapeLines(), (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) }.minBy { it.second }
+            // Judul atau paragraf yang kebetulan dilewati garis bukan label.
+            if (far <= min(w, h) * 0.6f && min(w, h) <= ShapeLines.margin(line.obj!!.shape!!, line.obj.width) * ObjectMath.scaleX(line.quad, line.obj.width) * LABEL_LINES) out.getOrPut(line.seed) { ArrayList() }.add(l.id to s)
+        }
+        return out
+    }
+
+    /** Label [s] milik garis [was] setelah garisnya menjadi [now]. */
+    private fun carried(s: VectorStroke, was: VectorStroke, now: VectorStroke): VectorStroke {
+        val c = FrameMath.center(s.quad); val at = ShapeLines.carried(was.shapeLines()[0], now.shapeLines()[0], c[0], c[1])
+        val q = s.quad
+        return s.with(s.obj!!, FloatArray(8) { q[it] + at[it % 2] - c[it % 2] })
     }
 
     /** Titik sambungan satu bentuk: keempat titiknya, dan arah menjauh dari bentuknya di tiap titik. */
@@ -1728,9 +1844,12 @@ class PaintEngine(
      * Penyusun jalur garis siku menurut bentuk-bentuk di halaman sekarang ([moved] menggantikan yang bertanda sama): ujung yang
      * menempel di sebuah bentuk berangkat menjauh dari bentuk itu. Hasilnya boleh dipakai di thread lain.
      */
-    fun router(moved: VectorStroke? = null): (VectorStroke, FloatArray, Float?) -> VectorStroke {
+    fun router(moved: VectorStroke? = null) = router(listOfNotNull(moved))
+
+    private fun router(moved: List<VectorStroke>): (VectorStroke, FloatArray, Float?) -> VectorStroke {
         val near = max(2f, TIE_DP * density * docPerPx())
-        val shapes = shapesOnPage { it.obj!!.shape!!.kind.closed && it.seed != moved?.seed }.map { it.second } + listOfNotNull(moved?.takeIf { it.obj?.shape?.kind?.closed == true })
+        val seeds = moved.mapTo(HashSet()) { it.seed }
+        val shapes = shapesOnPage { it.obj!!.shape!!.joins && it.seed !in seeds }.map { it.second } + moved.filter { it.obj?.shape?.joins == true }
         fun sideAt(x: Float, y: Float): Int {
             for (s in shapes.asReversed()) {
                 val b = s.box ?: continue
@@ -1749,7 +1868,7 @@ class PaintEngine(
     // ---------------------------------------------------------------- bentuk yang langsung tersambung
 
     /** Bentuk yang sisinya boleh ditumbuhi bentuk baru; null = tidak ada, atau sedang dipindahkan. */
-    private fun sprouting() = held?.takeIf { !it.locked && bent == null && !transforming }?.shape?.takeIf { (_, s) -> s.obj!!.shape!!.kind.closed && !Tables.of(s.obj) }
+    private fun sprouting() = held?.takeIf { !it.locked && bent == null && !transforming }?.shape?.takeIf { (_, s) -> s.obj!!.shape!!.joins && !Tables.of(s.obj) }
 
     /**
      * Letak keempat tombol tambah di layar (px kanvas): atas, kanan, bawah, kiri dari bentuk yang terpilih, [away] px dari tepinya
@@ -1781,7 +1900,7 @@ class PaintEngine(
         val a = portsOf(s); val c = FrameMath.center(q)
         val spec = (tiesOf(s).firstOrNull()?.line?.obj?.shape ?: line).copy(bend = 0f)
         val w = ObjectMath.scaleX(q, 1f); val h = ObjectMath.scaleY(q, 1f)
-        val at = Sprouts.place(q, side, w, h, max(min(w, h) * 0.5f, spec.line * 12f + 40f * spec.px), thingsBut(emptySet(), fixed = false), docW.toFloat(), docH.toFloat()) ?: return null
+        val at = Sprouts.place(q, side, w, h, max(min(w, h) * 0.5f, spec.line * 12f + 40f * spec.px), thingsBut(emptySet(), fixed = false), rightEdge, bottomEdge, lowEdge) ?: return null
         val twin = VectorStroke(ObjectCodec.holder, ObjectMath.points(at), newSeed(), obj = o.copy(text = null, group = 0L))
         val b = portsOf(twin); val far = Elbow.opposite(side)
         val from = floatArrayOf(a.at[side * 2], a.at[side * 2 + 1]); val to = floatArrayOf(b.at[far * 2], b.at[far * 2 + 1])
@@ -1797,6 +1916,241 @@ class PaintEngine(
     private fun shapesOnPage(test: (VectorStroke) -> Boolean): List<Pair<String, VectorStroke>> = state.value.layers
         .filter { it.type == LayerType.OBJECT && it.visible }.flatMap { l -> inkOf(l.id).filter { it.obj?.shape != null && test(it) }.map { l.id to it } }
 
+    // ---------------------------------------------------------------- ratakan dan rapikan
+
+    /** Garis di halaman dan bentuk yang ditempeli ujung awal dan akhirnya, beserta titik sambungannya. */
+    private class Joint(val layer: String, val line: VectorStroke, val from: Pair<VectorStroke, Int>?, val to: Pair<VectorStroke, Int>?)
+
+    private fun joints(): List<Joint> {
+        val near = max(2f, TIE_DP * density * docPerPx())
+        val shapes = shapesOnPage { it.obj!!.shape!!.joins }.asReversed().mapNotNull { (_, s) -> s.box?.let { Triple(s, it, s.anchors()) } }
+        fun at(x: Float, y: Float) = shapes.firstNotNullOfOrNull { (s, b, a) ->
+            if (x < b[0] - near || x > b[2] + near || y < b[1] - near || y > b[3] + near) null else FrameMath.nearest(x, y, a, near).takeIf { it >= 0 }?.let { s to it }
+        }
+        return shapesOnPage { it.obj!!.shape!!.straight && !it.obj.locked }.mapNotNull { (id, line) ->
+            val e = ShapeLines.ends(line.obj!!.shape!!, line.quad)
+            val from = at(e[0], e[1]); val to = at(e[2], e[3])
+            if (from == null && to == null) null else Joint(id, line, from, to)
+        }
+    }
+
+    /**
+     * Geser benda-benda menurut tandanya di [by] (x, y) beserta garis yang menempel, sebagai satu urungan. [ways] = jalur baru untuk
+     * garis tertentu. [ink] = lihat [Command.Moving]. false = tidak ada yang berubah.
+     */
+    private fun relocate(by: Map<Long, FloatArray>, joints: List<Joint>, ways: Map<Long, GraphTidy.Way> = emptyMap(), ink: List<FloatArray> = emptyList()): Boolean {
+        val lines = joints.mapTo(HashSet()) { it.line.seed }
+        val moved = LinkedHashMap<Long, Pair<String, VectorStroke>>()
+        for (l in state.value.layers) if (l.type == LayerType.OBJECT && l.visible) for (s in inkOf(l.id)) {
+            val d = by[s.seed] ?: continue
+            if (s.obj == null || s.obj.locked || s.seed in lines || abs(d[0]) < 0.05f && abs(d[1]) < 0.05f) continue
+            val q = s.quad
+            moved[s.seed] = l.id to s.with(s.obj, FloatArray(8) { q[it] + d[it % 2] })
+        }
+        val route by lazy { router(moved.values.map { it.second }) }
+        val out = ArrayList(moved.values)
+        val labels = labelsOf(joints.map { it.line }, but = by.keys)
+        for (j in joints) {
+            val s = j.line; val way = ways[s.seed]; val spec = s.obj!!.shape!!
+            val a = j.from?.let { moved[it.first.seed]?.second }; val b = j.to?.let { moved[it.first.seed]?.second }
+            if (a == null && b == null && way == null) continue
+            val was = ShapeLines.ends(spec, s.quad); val e = was.copyOf()
+            fun end(i: Int, tied: Pair<VectorStroke, Int>?, now: VectorStroke?, port: Int?) {
+                if (tied == null) { by[s.seed]?.let { e[i] += it[0]; e[i + 1] += it[1] }; return }
+                val at = (now ?: tied.first).anchors(); val p = port ?: tied.second
+                e[i] = at[p * 2]; e[i + 1] = at[p * 2 + 1]
+            }
+            end(0, j.from, a, way?.out); end(2, j.to, b, way?.into)
+            out.add(j.layer to when {
+                way != null -> along(s, e, way)
+                abs(e[0] - was[0] - e[2] + was[2]) < 0.05f && abs(e[1] - was[1] - e[3] + was[3]) < 0.05f -> s.with(s.obj, FloatArray(8) { s.quad[it] + e[it % 2] - was[it % 2] })
+                spec.elbow == null -> ShapeLines.relined(s, e[0], e[1], e[2], e[3])
+                else -> route(s, e, null)
+            })
+            val now = out.last().second
+            labels[s.seed]?.forEach { (id, l) -> out.add(id to carried(l, s, now)) }
+        }
+        if (out.isEmpty()) return false
+        val inkIds = linkedLayers().filter { it.type == LayerType.VECTOR }.map { it.id }
+        post(Command.SketchCommit(out, Command.Moving(ink, inkIds, listener.inkChanges(), ::logMoved)))
+        reframe()
+        return true
+    }
+
+    /** Garis [s] dari ([e]0, 1) ke ([e]2, 3) lewat jalur [way]. */
+    private fun along(s: VectorStroke, e: FloatArray, way: GraphTidy.Way): VectorStroke {
+        val bar = ShapeLines.relined(s, e[0], e[1], e[2], e[3], 0f, way.out, way.into)
+        val lane = way.lane ?: return bar
+        val spec = bar.obj!!.shape!!; val m = ShapeLines.ends(spec, bar.quad)
+        val across = way.out == Elbow.LEFT || way.out == Elbow.RIGHT
+        val x = if (across) lane else (e[0] + e[2]) / 2; val y = if (across) (e[1] + e[3]) / 2 else lane
+        val bend = if (spec.elbow == null) ShapeLines.bendTo(m, x, y, ObjectCodec.MAX_BEND) else ShapeLines.shiftTo(spec, bar.quad, x, y, FAR_LANE)
+        return ShapeLines.relined(bar, e[0], e[1], e[2], e[3], bend, way.out, way.into)
+    }
+
+    /** Yang terpilih sebagai satuan yang diratakan: satu benda, atau satu kelompok. Garis yang menempel di bentuk mengikuti bentuknya. */
+    private fun unitsPicked(joints: List<Joint>): List<List<VectorStroke>> {
+        val lines = joints.mapTo(HashSet()) { it.line.seed }
+        labelsOf(joints.map { it.line }).values.forEach { l -> l.forEach { lines.add(it.second.seed) } }
+        return picks.value.takeIf { it.strokes == 0 }?.objects.orEmpty().map { it.second }.filter { !it.obj!!.locked }
+            .groupBy { if (it.obj!!.group != 0L) it.obj.group else it.seed }.values.filter { u -> u.any { it.seed !in lines } }
+    }
+
+    /** Banyaknya benda terpilih yang bisa diratakan. */
+    fun alignable(): Int = unitsPicked(joints()).size
+
+    /** Ratakan atau bagi jarak benda-benda yang terpilih. */
+    fun alignPicked(how: Align): Boolean {
+        val joints = joints(); val lines = joints.mapTo(HashSet()) { it.line.seed }
+        val units = unitsPicked(joints)
+        if (units.size < how.least) return false
+        val boxes = units.map { u -> FrameMath.boundsOf(u.filter { it.seed !in lines }.flatMap { it.quad.asList() }.toFloatArray()) }
+        val gap = COPY_MM * max(1f, pageMm)
+        val by = HashMap<Long, FloatArray>()
+        Arrange.shifts(boxes, how, gap, grow = free).forEachIndexed { i, d -> units[i].forEach { by[it.seed] = d } }
+        return relocate(by, joints)
+    }
+
+    /**
+     * Tata ulang kotak yang terpilih beserta semua kotak yang tersambung garis dengannya. Tulisan tangan, gambar, dan teks di dalam
+     * kotak ikut pindah, juga teks di atas garisnya. Null = berhasil, selain itu alasannya.
+     */
+    fun tidyDiagram(): String? {
+        val joints = joints()
+        val shapes = shapesOnPage { it.obj!!.shape!!.joins && !it.obj.locked }.map { it.second }
+        val at = shapes.withIndex().associate { (i, s) -> s.seed to i }
+        val tied = joints.mapNotNull { j -> val a = j.from?.let { at[it.first.seed] }; val b = j.to?.let { at[it.first.seed] }; if (a == null || b == null || a == b) null else Triple(j, a, b) }
+        val near = List(shapes.size) { ArrayList<Int>() }
+        for ((_, a, b) in tied) { near[a].add(b); near[b].add(a) }
+        val start = picks.value.objects.mapNotNull { at[it.second.seed] }
+        val taken = LinkedHashSet(start); val todo = ArrayDeque(start)
+        while (todo.isNotEmpty()) for (n in near[todo.removeFirst()]) if (taken.add(n)) todo.add(n)
+        val bounds = shapes.map { FrameMath.boundsOf(it.quad) }
+        fun size(b: FloatArray) = (b[2] - b[0]) * (b[3] - b[1])
+        fun holds(b: FloatArray, x: Float, y: Float) = x > b[0] && x < b[2] && y > b[1] && y < b[3]
+        fun holder(b: FloatArray, of: Collection<Int>) = of.filter { holds(bounds[it], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) && size(bounds[it]) > size(b) }.minByOrNull { size(bounds[it]) }
+        // Hiasan di dalam kotak bukan kotak tersendiri.
+        val nodes = taken.filter { n -> near[n].isNotEmpty() || holder(bounds[n], taken) == null }.sorted()
+        if (nodes.size < 2) return tr("Pilih kotak yang tersambung garis, atau beberapa kotak sekaligus")
+        if (nodes.size > GraphTidy.MOST) return tr("Terlalu banyak kotak untuk dirapikan sekaligus")
+        val slot = nodes.withIndex().associate { (i, n) -> n to i }
+        val links = tied.filter { it.second in slot && it.third in slot }
+
+        // Yang menumpang: benda lain di dalam kotak, dan teks di dekat garis.
+        val lines = joints.mapTo(HashSet()) { it.line.seed }; val own = nodes.mapTo(HashSet()) { shapes[it].seed }
+        val riders = HashMap<Long, Int>(); val labels = HashMap<Int, VectorStroke>()
+        for (l in state.value.layers) if (l.type == LayerType.OBJECT && l.visible) for (s in inkOf(l.id)) {
+            val o = s.obj ?: continue
+            if (o.locked || s.seed in own || s.seed in lines || o.shape?.frame == true) continue
+            val b = FrameMath.boundsOf(s.quad)
+            val inside = holder(b, nodes)
+            if (inside != null) { riders[s.seed] = inside; continue }
+            if (o.shape != null || o.text == null) continue
+            val x = (b[0] + b[2]) / 2; val y = (b[1] + b[3]) / 2
+            val (i, far) = links.indices.map { it to ShapeLines.distance(links[it].first.line.shapeLines(), x, y) }.minByOrNull { it.second } ?: continue
+            if (far <= max(b[3] - b[1], min(b[2] - b[0], (b[3] - b[1]) * 2)) && i !in labels) labels[i] = s
+        }
+        val edges = links.mapIndexed { i, (j, a, b) ->
+            val s = j.line.obj!!.shape!!
+            val turn = (if (s.end != Tip.NONE) 1 else 0) - (if (s.start != Tip.NONE) 1 else 0)
+            val label = labels[i]?.let { l -> FrameMath.boundsOf(l.quad).let { floatArrayOf(it[2] - it[0], it[3] - it[1]) } }
+            GraphTidy.Edge(slot.getValue(a), slot.getValue(b), turn, portsOf(j.from!!.first).sides[j.from.second], portsOf(j.to!!.first).sides[j.to.second], label, (labels[i]?.obj?.text?.fill ?: 0) != 0)
+        }
+        val boxes = nodes.map { bounds[it] }
+        val least = max(COPY_MM * max(1f, pageMm) * 2f, links.maxOfOrNull { (j) -> j.line.obj!!.shape!!.let { s -> (s.line * 6f + 26f * s.px) * ObjectMath.scaleX(j.line.quad, j.line.obj.width) * 1.6f } } ?: 0f)
+        fun fits(p: GraphTidy.Plan) = free || p.boxes.maxOf { it[2] } - p.boxes.minOf { it[0] } <= docW && p.boxes.maxOf { it[3] } - p.boxes.minOf { it[1] } <= docH
+        val plan = listOf(1f, 0.6f, 0.35f).firstNotNullOfOrNull { t -> GraphTidy.arrange(boxes, edges, least, t).takeIf(::fits) } ?: return tr("Susunannya tidak muat di halaman ini")
+        val all = floatArrayOf(plan.boxes.minOf { it[0] }, plan.boxes.minOf { it[1] }, plan.boxes.maxOf { it[2] }, plan.boxes.maxOf { it[3] })
+        val back = if (free) floatArrayOf(0f, 0f) else FrameMath.keepInside(FrameMath.corners(all), rightEdge, bottomEdge, lowEdge)
+
+        val by = HashMap<Long, FloatArray>(); val ink = ArrayList<FloatArray>()
+        nodes.forEachIndexed { i, n ->
+            val d = floatArrayOf(plan.boxes[i][0] - boxes[i][0] + back[0], plan.boxes[i][1] - boxes[i][1] + back[1])
+            by[shapes[n].seed] = d
+            ink.add(boxes[i] + d)
+        }
+        riders.forEach { (seed, n) -> by[seed] = by.getValue(shapes[n].seed) }
+        val ways = HashMap<Long, GraphTidy.Way>()
+        plan.ways.forEachIndexed { i, w ->
+            if (w == null) return@forEachIndexed
+            val across = w.out == Elbow.LEFT || w.out == Elbow.RIGHT
+            ways[links[i].first.line.seed] = GraphTidy.Way(w.out, w.into, w.lane?.let { it + if (across) back[0] else back[1] }, w.label)
+            labels[i]?.let { l -> val b = FrameMath.boundsOf(l.quad); by[l.seed] = floatArrayOf(w.label[0] + back[0] - (b[0] + b[2]) / 2, w.label[1] + back[1] - (b[1] + b[3]) / 2) }
+        }
+        ink.sortBy { size(it) }
+        relocate(by, joints, ways, ink)
+        // Susunan barunya bisa lebih tinggi atau lebih lebar daripada yang tadi terlihat.
+        keepSeen(all)
+        return null
+    }
+
+    // ---------------------------------------------------------------- bingkai
+
+    /** Semua bingkai di halaman ini dalam urutan membaca menurut sudut kiri atasnya: baris demi baris dari kiri ke kanan. */
+    fun frames(): List<Pair<String, VectorStroke>> = shapesOnPage { it.obj!!.shape!!.frame }.let { l ->
+        if (l.isEmpty()) l else GraphTidy.reading(l, l.minOf { ObjectMath.scaleY(it.second.quad, 1f) } * 0.5f) { t -> FrameMath.boundsOf(t.second.quad).let { floatArrayOf(it[0], it[1], it[0], it[1]) } }
+    }
+
+    /** Semua yang ada di dalam bingkai [s], per layer; bingkainya sendiri termasuk. */
+    private fun insideFrame(layer: String, s: VectorStroke): Map<String, Set<Long>> {
+        val q = s.quad
+        val out = linkedLayers().associate { l ->
+            l.id to inkOf(l.id).filterTo(ArrayList()) { t -> t.box?.let { FrameMath.inside((it[0] + it[2]) / 2, (it[1] + it[3]) / 2, q) && (t.obj == null || !holdsFrame(t, s)) } == true }.mapTo(HashSet()) { it.seed }
+        }
+        return out + (layer to out[layer].orEmpty() + s.seed)
+    }
+
+    /** [t] melingkupi bingkai [s], jadi bukan isinya. */
+    private fun holdsFrame(t: VectorStroke, s: VectorStroke): Boolean {
+        val a = FrameMath.boundsOf(t.quad); val b = FrameMath.boundsOf(s.quad)
+        return (a[2] - a[0]) * (a[3] - a[1]) >= (b[2] - b[0]) * (b[3] - b[1])
+    }
+
+    /** Pilih bingkai yang terpilih beserta semua isinya. */
+    fun pickInsideFrame() {
+        val (layer, s) = held?.shape?.takeIf { it.second.obj!!.shape!!.frame } ?: return
+        post(Command.Pick(insideFrame(layer, s)))
+        reframe()
+    }
+
+    /** Bingkai yang tadi digeser terpilih lagi sendirian. */
+    private fun dropFrame() {
+        val (id, seed) = frameDrag ?: return
+        frameDrag = null
+        post(Command.Pick(mapOf(id to setOf(seed))))
+        reframe()
+    }
+
+    /** Bawa [b] (kiri, atas, kanan, bawah) ke tengah layar, seutuhnya. */
+    fun showBox(b: FloatArray) { homeScale?.let { place(aroundBox(b, it), smooth = true, fitted = false) } }
+
+    /** Papan: perlihatkan [b] seutuhnya bila sebagiannya di luar layar atau tertutup bilah alat. */
+    fun keepSeen(b: FloatArray) {
+        if (free && here() != null) inView().let { v -> if (b[0] < v[0] || b[1] < v[1] || b[2] > v[2] || b[3] > v[3]) showBox(b) }
+    }
+
+    /**
+     * Petak-petak papan yang ada isinya, untuk peta kecil: pojok kiri atasnya (x, y berurutan) dan sisinya. Yang jauh dan kecil
+     * tetap terlihat di peta walaupun gambarnya terlalu halus.
+     */
+    fun contentSpots(): Pair<FloatArray, Float>? {
+        val all = contentBounds() ?: return null
+        val cell = max(max(all[2] - all[0], all[3] - all[1]) / MAP_CELLS, 1f)
+        val taken = LinkedHashSet<Long>()
+        for (l in linkedLayers()) for (s in inkOf(l.id)) {
+            val b = s.box ?: continue
+            // Hanya tepi bentuk yang berisi garis, supaya bingkai besar tidak menutup semuanya.
+            if (s.obj?.shape?.let { !it.filled } == true) continue
+            for (x in ((b[0] - all[0]) / cell).toInt()..((b[2] - all[0]) / cell).toInt()) for (y in ((b[1] - all[1]) / cell).toInt()..((b[3] - all[1]) / cell).toInt()) taken.add(x.toLong() shl 32 or y.toLong())
+        }
+        val out = FloatArray(taken.size * 2)
+        taken.forEachIndexed { i, k -> out[i * 2] = all[0] + (k shr 32) * cell; out[i * 2 + 1] = all[1] + (k and 0xFFFFFFFFL) * cell }
+        return out to cell
+    }
+
+    /** Kotak bingkai untuk yang terpilih, dengan ruang di sekelilingnya; null = tidak ada yang terpilih. */
+    fun roundPicked(margin: Float, title: Float): FloatArray? = pickedBounds()?.let { floatArrayOf(it[0] - margin, it[1] - margin - title, it[2] + margin, it[3] + margin) }
+
     private fun tiesOf(s: VectorStroke): List<Tie> {
         val a = s.anchors()
         val near = max(2f, TIE_DP * density * docPerPx())
@@ -1804,14 +2158,14 @@ class PaintEngine(
             val e = ShapeLines.ends(line.obj!!.shape!!, line.quad)
             val from = FrameMath.nearest(e[0], e[1], a, near); val to = FrameMath.nearest(e[2], e[3], a, near)
             if (from < 0 && to < 0) null else Tie(id, line, from, to)
-        }
+        }.let { l -> val labels = labelsOf(l.map { it.line }); l.map { t -> labels[t.line.seed]?.let { Tie(t.layer, t.line, t.start, t.end, it) } ?: t } }
     }
 
     /** Titik sambungan bentuk lain yang terdekat dari ([x], [y]); [ports] = semua titik bentuk itu, untuk ditampilkan. */
     private fun portAt(x: Float, y: Float, skip: Long): FloatArray? {
         val reach = PORT_REACH_DP * density * docPerPx()
         var best: FloatArray? = null; var bestD = reach * 2.5f
-        for ((_, s) in shapesOnPage { it.seed != skip && it.obj!!.shape!!.kind.closed }) {
+        for ((_, s) in shapesOnPage { it.seed != skip && it.obj!!.shape!!.joins }) {
             val b = s.box ?: continue
             if (x < b[0] - bestD || x > b[2] + bestD || y < b[1] - bestD || y > b[3] + bestD) continue
             val a = s.anchors()
@@ -1899,7 +2253,7 @@ class PaintEngine(
     private fun shapeGrip(s: VectorStroke, x: Float, y: Float, drawing: Boolean): Int {
         val reach = GRIP_DP * density * docPerPx()
         val straight = s.obj!!.shape!!.straight
-        val dot = FrameMath.nearest(x, y, dotsOf(s), reach)
+        val dot = FrameMath.nearest(x, y, dotsOf(s), if (straight) reach else FrameMath.gripReach(x, y, s.quad, reach))
         if (straight) return if (dot >= 0) ShapeLines.LINE + dot else if (s.onShape(x, y, reach / 2)) FrameMath.INSIDE else FrameMath.NONE
         val g = FrameMath.grip(x, y, s.quad, renderer.frame?.knob, reach)
         if (g in 0..FrameMath.KNOB) return g
@@ -1939,12 +2293,14 @@ class PaintEngine(
         bent?.let { carrying = false; return settleShape(it) }
         carrying = false; transforming = false
         val h = held; val q = h?.quad
-        if (h == null || q == null || tMatrix.isIdentity) { post(Command.TransformCancel); return showFrame() }
+        if (h == null || q == null || tMatrix.isIdentity) { trail = emptyList(); post(Command.TransformCancel); dropFrame(); return showFrame() }
         val m = android.graphics.Matrix(tMatrix)
-        post(Command.TransformCommit(pick = h.layerId == null, changes = listener.inkChanges(), moved = ::logMoved))
+        post(Command.TransformCommit(pick = h.layerId == null, changes = listener.inkChanges(), trail = trailed(), moved = ::logMoved))
+        trail = emptyList()
         val area = h.area.copyOf().also(m::mapPoints); val quad = q.copyOf().also(m::mapPoints)
         if (h.layerId == null) follow(area, quad)
         hold(Held(area, quad, h.layerId))
+        dropFrame()
     }
 
     /** Bingkai di atas kanvas mengikuti keadaan sekarang; tombol putarnya selalu dicarikan tempat yang terlihat. */
@@ -2012,7 +2368,7 @@ class PaintEngine(
         if (placing) { post(Command.PlaceUpdate(matrixValues(placeMatrix), placeOpacity)); return showFrame() }
         if (!transforming) return
         val c = currentCorners()
-        post(Command.TransformUpdate(Mesh.fromCorners(tBounds, c, if (transformDistort) 16 else 1)))
+        post(Command.TransformUpdate(Mesh.fromCorners(tBounds, c, if (transformDistort) 16 else 1), trailed()))
         showFrame()
     }
 
@@ -2422,9 +2778,12 @@ class PaintEngine(
     /** Bagian halaman terbuka yang terlihat ([seen]) dan yang sebaiknya digambar ulang ([box]), dalam piksel halaman, pada [scale]. */
     class PaperView(internal val epoch: Int, val seen: FloatArray, val box: FloatArray, val scale: Float, /** Ukuran [box] di layar (px). */ val width: Int, val height: Int)
 
-    /** Null kalau tidak ada bagian halaman yang terlihat. */
+    /** Pola papan tulis halaman yang sedang terbuka; null = pakai gambar kertasnya. */
+    fun putSheet(look: SheetLook?) { renderer.sheet = look?.let { epoch to it }; requestRedraw() }
+
+    /** Null kalau tidak ada bagian halaman yang terlihat, atau halamannya papan tulis: lihat [putSheet]. */
     fun paperView(): PaperView? {
-        if (docW == 0 || !state.value.ready || view.width == 0) return null
+        if (free || docW == 0 || !state.value.ready || view.width == 0) return null
         // Selama zoom tulis, di luar bidang kerjanya ada halaman pengingat dan bilahnya.
         val a = if (zoomRect != null) area() else PageFit.Area(0f, 0f, view.width.toFloat(), view.height.toFloat())
         val c = floatArrayOf(a.l, a.t, a.r, a.t, a.r, a.b, a.l, a.b)
@@ -2657,7 +3016,7 @@ class PaintEngine(
         if (SystemClock.uptimeMillis() - loop.at > LOOP_MS || !PenGestures.contains(loop.poly, d[0], d[1])) return false
         strokeLog.removeAll { it.seed == loop.key.seed && it.layerId == loop.layerId }
         post(Command.VectorTakeBack(loop.layerId, loop.key, listener.inkChanges()))
-        setSelection(SelectionOps.pathMask(docW, docH, pathOf(loop.poly), 0f), loop.poly)
+        select(loop.poly)
         listener.onLoopSelected()
         return true
     }
@@ -3168,7 +3527,7 @@ class PaintEngine(
         lasso.clear(); lasso.add(d[0]); lasso.add(d[1])
         mode = Mode.DRAG
         textDragging = grip == FrameMath.NONE && t == Tool.SELECT && pickText && textPicker != null
-        if (textDragging) { if (held != null || selection != null) deselect(); textPicker?.invoke(TextDrag.START, d[0], d[1]) }
+        if (textDragging) { if (held != null || selecting) deselect(); textPicker?.invoke(TextDrag.START, d[0], d[1]) }
         if (grip != FrameMath.NONE || textDragging) return
         when (t) {
             Tool.SELECT -> if (selectShape == SelectShape.BRUSH) {
@@ -3397,14 +3756,14 @@ class PaintEngine(
             if (tap && selectMode == SelectMode.NEW) tapSelect(dragEnd[0], dragEnd[1])
             return
         }
-        val shape = SelectionOps.pathMask(docW, docH, pathOf(area), selectFeather)
-        if (selectMode == SelectMode.NEW) setSelection(shape, area) else setSelection(SelectionOps.combine(selection, shape, selectMode))
+        if (free || selectMode == SelectMode.NEW) select(area, selectFeather)
+        else setSelection(SelectionOps.combine(selection, SelectionOps.pathMask(docW, docH, pathOf(area), selectFeather), selectMode))
         if (selectByButton) listener.onLoopSelected()
     }
 
     /** Ketukan memilih benda di titik itu; di tempat kosong, pilihannya dilepas. */
     fun tapSelect(x: Float, y: Float) {
-        if (selection != null || held != null) setSelection(null)
+        if (selecting || held != null) setSelection(null)
         if (linkedNames.isNotEmpty()) pickAt(x, y)
     }
 
@@ -3490,7 +3849,7 @@ class PaintEngine(
         if (now - lastSample < 40) return
         lastSample = now
         val d = toDoc(x, y)
-        if (d[0] < 0 || d[1] < 0 || d[0] >= docW || d[1] >= docH) return
+        if (d[0] < lowEdge || d[1] < lowEdge || d[0] >= rightEdge || d[1] >= bottomEdge) return
         post(Command.Sample(d[0], d[1]) { c -> main.post { listener.onColorPicked(c) } })
     }
 
@@ -3587,7 +3946,7 @@ class PaintEngine(
 
     /** Halaman tidak bisa hilang dari layar: sebagian tepinya selalu tertinggal supaya bisa ditarik kembali. */
     private fun leash() {
-        docBox.set(0f, 0f, docW.toFloat(), docH.toFloat())
+        docBox.set(lowEdge, lowEdge, rightEdge, bottomEdge)
         viewMatrix.mapRect(docBox)
         if (free) { viewMatrix.postTranslate(PageFit.cover(docBox.left, docBox.right, 0f, view.width.toFloat()), PageFit.cover(docBox.top, docBox.bottom, 0f, view.height.toFloat())); return }
         val a = area(); val keep = LEASH_DP * density
@@ -3599,7 +3958,8 @@ class PaintEngine(
 
     private fun clampScale(factor: Float): Float {
         val s = currentScale()
-        return (s * factor).coerceIn(if (free) coverScale else MIN_SCALE, MAX_SCALE) / s
+        // Papan yang isinya sangat luas bisa sudah lebih kecil daripada batas biasanya; dari situ hanya bisa diperbesar.
+        return (s * factor).coerceIn(homeScale?.let { min(it * LEAST_ZOOM, s) } ?: MIN_SCALE, MAX_SCALE) / s
     }
 
     private fun currentScale(): Float {
@@ -3931,17 +4291,27 @@ class PaintEngine(
         requestRedraw()
     }
 
+    /**
+     * Cukup satu gambar yang menunggu, karena gambarnya selalu memakai tampilan dan perintah terbaru. Tanpa ini, setiap sentuhan yang
+     * terbaca menambah antrean, dan di halaman yang padat layarnya makin tertinggal dari jari.
+     */
     private fun requestRedraw() {
-        if (front.isValid()) front.renderMultiBufferedLayer(emptyList())
+        if (front.isValid() && renderer.wanted()) front.renderMultiBufferedLayer(emptyList())
     }
 
     companion object {
         private const val INVALID = -1
+        /** Tinggi label garis paling banyak sekian kali ruang di sekeliling garisnya. */
+        private const val LABEL_LINES = 14f
+        private const val MOVE_WAIT_MS = 250L
         private val NO_POINTS = FloatArray(0)
         /** Laso kosong yang lebih kecil dari ini (mm) hanya ketukan yang meleset. */
         private const val SMALL_AREA_MM = 5f
         /** Jarak salinan dari aslinya. */
         private const val COPY_MM = 8f
+        private const val MAP_CELLS = 72
+        /** Geseran ruas tengah garis siku yang dirapikan, kali panjangnya; lihat [ShapeLines.shiftTo]. */
+        private const val FAR_LANE = 40f
         private const val FRAME_PAD_DP = 6f
         private const val KNOB_DP = 30f
         private const val MIN_FRAME_DP = 16f
@@ -4001,6 +4371,9 @@ class PaintEngine(
         private const val RING = 32
         private const val SNAP_DEG = 6f
         private const val MIN_SCALE = 0.05f
+        /** Papan tulis dibanding ukuran nyatanya: paling kecil lewat cubitan, dan paling kecil supaya isinya yang sangat luas tetap terlihat semua. */
+        private const val LEAST_ZOOM = 0.05f
+        private const val DEEP_ZOOM = 0.005f
         private const val MAX_SCALE = 32f
         private const val LIQ_GRID = 48
     }

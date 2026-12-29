@@ -3,6 +3,7 @@ package com.drawpaint.app.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import com.drawpaint.app.engine.Gif
 import com.drawpaint.app.engine.ImageLoader
 import com.drawpaint.app.engine.PageObject
 import com.drawpaint.app.engine.Pictures
@@ -13,14 +14,35 @@ import kotlin.math.min
 object Photos {
     /**
      * Foto di [uri], tegak sesuai arah kameranya, selebar paling banyak [room] (lebar, tinggi; px dokumen). Null = tidak bisa
-     * dibaca. Berkas aslinya tidak disalin mentah, jadi lokasi dan data kamera di dalamnya tidak ikut tersimpan.
+     * dibaca. Berkas aslinya tidak disalin mentah, jadi lokasi dan data kamera di dalamnya tidak ikut tersimpan. Kecuali GIF
+     * yang bergerak: isinya disimpan utuh. [still] dipanggil bila GIF-nya terlalu besar untuk bergerak.
      */
-    fun read(context: Context, uri: Uri, room: FloatArray): PageObject? {
+    fun read(context: Context, uri: Uri, room: FloatArray, still: () -> Unit = {}): PageObject? {
+        gif(context, uri, still)?.let { (bytes, info) ->
+            val s = min(1f, min(room[0] / info.width, room[1] / info.height))
+            return PageObject((info.width * s).coerceAtLeast(1f), (info.height * s).coerceAtLeast(1f), image = Pictures.add(bytes))
+        }
         val bmp = runCatching { ImageLoader.decode(context, uri, Pictures.MAX_SIDE).bitmap }.getOrNull() ?: return null
         val photo = runCatching { context.contentResolver.getType(uri) }.getOrNull().let { it == "image/jpeg" || it == "image/heic" || it == "image/heif" || it == "image/avif" }
         val s = min(1f, min(room[0] / bmp.width, room[1] / bmp.height))
         return of(bmp, bmp.width * s, bmp.height * s, photo).also { bmp.recycle() }
     }
+
+    private fun gif(context: Context, uri: Uri, still: () -> Unit): Pair<ByteArray, Gif.Info>? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { s ->
+            val head = ByteArray(6)
+            var n = 0
+            while (n < head.size) { val r = s.read(head, n, head.size - n); if (r < 0) return null; n += r }
+            if (!Gif.its(head)) return null
+            val out = ByteArrayOutputStream().apply { write(head) }
+            val part = ByteArray(64 * 1024)
+            while (out.size() <= Gif.MAX_BYTES) { val r = s.read(part); if (r < 0) break; out.write(part, 0, r) }
+            if (out.size() > Gif.MAX_BYTES) { still(); return null }
+            val bytes = out.toByteArray()
+            val info = Gif.read(bytes) ?: return null
+            if (info.moves) bytes to info else { if (info.frames > 1) still(); null }
+        }
+    }.getOrNull()
 
     /** [bmp] sebagai benda berukuran [width] x [height] px dokumen. [photo] = boleh dipadatkan seperti foto kamera. */
     fun of(bmp: Bitmap, width: Float, height: Float, photo: Boolean = false): PageObject {

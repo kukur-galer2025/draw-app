@@ -9,6 +9,8 @@ import kotlin.math.min
 object BoardFrame {
     /** Sisi papan tulis (piksel halaman), 2540 mm. */
     const val SIDE = 3200
+    /** Isi papan boleh sejauh ini (piksel halaman) di luar [SIDE]: kira-kira 100 × 100 meter, sejauh hitungan pecahannya masih teliti. */
+    const val REACH = 62_500f
     private const val MM = SIDE / 2540f
     private const val MARGIN = 10f * MM
     /** Paling kecil selembar A4 mendatar, supaya satu kata tidak memenuhi seluruh gambar. */
@@ -17,14 +19,13 @@ object BoardFrame {
     /** Lebar dibanding tinggi, supaya isinya yang memanjang tetap enak dilihat. */
     private val SHAPE = 0.7f..2f
 
-    /** Bagian (kiri, atas, kanan, bawah) papan [w] x [h] yang memuat [content]; papan kosong = tengahnya. */
-    fun of(content: FloatArray?, w: Int = SIDE, h: Int = SIDE): IntArray {
-        val c = content ?: floatArrayOf(w / 2f, h / 2f, w / 2f, h / 2f)
+    /** Bagian (kiri, atas, kanan, bawah) papan yang memuat [content], di mana pun letaknya; papan kosong = tengahnya. */
+    fun of(content: FloatArray?): IntArray {
+        val c = content ?: floatArrayOf(SIDE / 2f, SIDE / 2f, SIDE / 2f, SIDE / 2f)
         var wide = max(LEAST_W, c[2] - c[0] + 2 * MARGIN); var tall = max(LEAST_H, c[3] - c[1] + 2 * MARGIN)
         wide = max(wide, tall * SHAPE.start); tall = max(tall, wide / SHAPE.endInclusive)
-        wide = min(wide, w.toFloat()); tall = min(tall, h.toFloat())
-        val l = ((c[0] + c[2] - wide) / 2f).coerceIn(0f, w - wide); val t = ((c[1] + c[3] - tall) / 2f).coerceIn(0f, h - tall)
-        return intArrayOf(floor(l).toInt(), floor(t).toInt(), min(w, ceil(l + wide).toInt()), min(h, ceil(t + tall).toInt()))
+        val l = (c[0] + c[2] - wide) / 2f; val t = (c[1] + c[3] - tall) / 2f
+        return intArrayOf(floor(l).toInt(), floor(t).toInt(), ceil(l + wide).toInt(), ceil(t + tall).toInt())
     }
 
     /** Kotak yang memuat [a] dan [b]. */

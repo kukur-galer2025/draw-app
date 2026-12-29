@@ -69,6 +69,7 @@ sealed interface Place {
     data object Recent : Place
     data object Favorites : Place
     data object Books : Place
+    data object Boards : Place
     data object Documents : Place
     data object Sketches : Place
     data object Templates : Place
@@ -85,6 +86,7 @@ sealed interface Place {
         Recent -> tr("Terbaru")
         Favorites -> trMany("Favorit")
         Books -> trMany("Buku catatan")
+        Boards -> trMany("Papan tulis")
         Documents -> tr("Dokumen PDF")
         Sketches -> trMany("Sketsa")
         Templates -> trMany("Template")
@@ -96,14 +98,14 @@ sealed interface Place {
     }
 
     val icon: String get() = when (this) {
-        Home -> "home"; All -> "notes"; Recent -> "clock"; Favorites -> "star"; Books -> "book"; Documents -> "pdf"
+        Home -> "home"; All -> "notes"; Recent -> "clock"; Favorites -> "star"; Books -> "book"; Boards -> "whiteboard"; Documents -> "pdf"
         Sketches -> "sketchbook"; Templates -> "template"; is Folder -> "folder"; is Tag -> "tag"; Trash -> "delete"
         Settings -> "settings"; Browse -> "sidebar"
     }
 
     /** Saringan buku untuk tempat ini; null = bukan daftar buku. */
     val filter: ShelfFilter? get() = when (this) {
-        All -> ShelfFilter.All; Favorites -> ShelfFilter.Favorites; Books -> ShelfFilter.Books; Documents -> ShelfFilter.Documents
+        All -> ShelfFilter.All; Favorites -> ShelfFilter.Favorites; Books -> ShelfFilter.Books; Boards -> ShelfFilter.Boards; Documents -> ShelfFilter.Documents
         is Folder -> ShelfFilter.Folder(path); is Tag -> ShelfFilter.Tag(name)
         else -> null
     }
@@ -149,6 +151,8 @@ class LibraryState(private val settings: AppSettings) {
     /** Naik setiap kali pengguna memilih tujuan, juga tujuan yang sama. */
     var visits by mutableIntStateOf(0)
         private set
+    /** Folder yang sedang dibuka: tempat semua yang baru disimpan. "" = di luar folder. */
+    val folder get() = (place as? Place.Folder)?.path.orEmpty()
     val canGoBack get() = picked != null || query.isNotEmpty() || place != Place.Home
 
     private val grids = HashMap<Place, LazyGridState>()
@@ -195,8 +199,8 @@ class LibraryActions(
     val openSketch: (id: String, image: Uri?) -> Unit,
     /** Buka sketsa langsung di lembar ekspornya: hanya kanvas yang menghitung semua jenis layernya. */
     val exportSketch: (id: String) -> Unit,
-    /** PDF, PowerPoint, atau Word menjadi buku catatan; nama null = nama filenya. */
-    val importDoc: (Uri, String?) -> Unit,
+    /** PDF, PowerPoint, atau Word menjadi buku catatan; nama null = nama filenya, folder "" = di luar folder. */
+    val importDoc: (uri: Uri, name: String?, folder: String) -> Unit,
     val quickNote: () -> Unit,
     val account: () -> Unit,
     val join: () -> Unit,
@@ -365,7 +369,8 @@ class Library(
 
     /** Dokumen menjadi buku baru; buku atau cadangan Prima-Notes dibuka apa adanya. */
     fun importAny(uri: Uri) {
-        scope.launch { if (withContext(Dispatchers.IO) { Backup.isBackup(context, uri) }) restoreBackup(uri) else actions.importDoc(uri, null) }
+        val folder = state.folder
+        scope.launch { if (withContext(Dispatchers.IO) { Backup.isBackup(context, uri) }) restoreBackup(uri) else actions.importDoc(uri, null, folder) }
     }
 
     /** Jalankan [then] setelah pemiliknya membuka kunci buku ini, atau langsung bila bukunya tidak dikunci. */
