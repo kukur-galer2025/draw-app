@@ -1,5 +1,15 @@
 # Catatan perubahan
 
+## Web, 30 Desember 2026 (setelah 0.19.0)
+
+- **Menulis dari browser**: buka buku di laptop, lalu ketuk **Tulis**. Ada pena, stabilo, penghapus, teks, urungkan, ulangi, dan tambah halaman. Bisa di halaman biasa dan papan tulis.
+- Tulisannya langsung muncul di aplikasi yang membuka halaman yang sama, dan sebaliknya.
+- Pena stylus di browser memakai tekanan aslinya. Setelah pena dipakai, jari hanya menggeser.
+- Saat internet putus, coretan disimpan di browser dan dikirim setelah tersambung lagi.
+- Hanya pemilik dan pengedit yang bisa menulis. Pelihat tetap hanya membaca.
+
+Bentuk, gambar, tabel, dan layer hanya bisa dilihat di browser. Aplikasinya tidak berubah, jadi cukup memperbarui server.
+
 ## 0.19.0 (30 Desember 2026)
 
 - **Teks di dalam gambar kini bisa dicari**: slide yang diimpor sebagai gambar, foto papan tulis, tangkapan layar, dan PDF hasil pindaian. Hasilnya bertanda gambar, dan ketukannya langsung menuju letak kata itu. Gambarnya dibaca di perangkat, tidak dikirim ke mana pun.

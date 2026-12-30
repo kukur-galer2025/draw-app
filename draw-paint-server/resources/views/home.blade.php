@@ -66,7 +66,7 @@
   <section class="wrap hero">
     <div class="hero-text">
       <h1>Satu buku untuk tulisan tangan, PDF, dan gambar.</h1>
-      <p>Tulis dengan pena atau jari di tablet dan HP Android, juga tanpa internet. Buka lagi di laptop lewat browser.</p>
+      <p>Tulis dengan pena atau jari di tablet dan HP Android, juga tanpa internet. Lanjutkan di laptop lewat browser.</p>
       <div class="cta">
         <a class="btn primary" href="{{ route('download') }}">Unduh untuk Android</a>
         <a class="btn" href="{{ route('viewer') }}">Buka catatan di browser</a>
@@ -111,7 +111,7 @@
   <section class="band"><div class="wrap row">
     <div>
       <h2>Menulis bersama di halaman yang sama</h2>
-      <p>Kirim link undangan, lalu tulis dari perangkat masing-masing. Teman yang memakai laptop atau iPhone bisa membaca dan berkomentar lewat browser.</p>
+      <p>Kirim link undangan, lalu tulis dari perangkat masing-masing. Teman yang memakai laptop atau iPhone ikut menulis, membaca, dan berkomentar lewat browser.</p>
       <ul class="points">
         <li>Goresan teman muncul langsung di layarmu</li>
         <li>Sebut @nama di komentar supaya ia mendapat pemberitahuan</li>

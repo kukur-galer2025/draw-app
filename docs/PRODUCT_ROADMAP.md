@@ -53,12 +53,12 @@ Arti status: **Verified** = dibuat, lolos tes, dan dicoba di emulator. **Impleme
 | Bagian | Status | Catatan |
 |---|---|---|
 | Sinkron dan kolaborasi langsung | Verified | Diuji satu emulator dan klien uji, belum dua perangkat asli |
-| Penampil web | Verified | Membaca dan berkomentar |
+| Penampil web | Verified | Membaca, berkomentar, dan menulis |
 | Bantuan AI (ringkasan, kartu otomatis) | Verified | Gemini, dengan Groq dan OpenRouter sebagai cadangan. Dicoba dengan kunci asli dan catatan contoh |
 | Cari teks di dalam gambar | Verified | Dibaca di perangkat dengan ML Kit. Hanya huruf Latin cetak |
 | Tanya catatanku | Verified | Dicoba dengan kunci asli dan catatan contoh. Butuh server 0.19.0 |
 | Terjemahkan bagian terpilih | Verified | Tulisan, gambar, dan teks PDF. Butuh server 0.19.0 |
-| Menulis dari browser | Pending | |
+| Menulis dari browser | Verified | Pena, stabilo, penghapus, teks, dan halaman baru. Bentuk, gambar, dan layer hanya bisa dilihat. Dicoba di Chrome dan emulator |
 | Ekspor SVG dan ekspor sebagian halaman | Verified | |
 | Tabel | Verified | Sel diisi ketikan atau tulisan pena |
 | Tautan balik | Verified | |

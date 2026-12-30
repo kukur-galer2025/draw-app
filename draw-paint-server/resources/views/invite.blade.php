@@ -13,10 +13,10 @@
     <div class="actions">
     <a class="btn primary" id="open" href="{{ $intentUrl }}">Buka di aplikasi Prima-Notes</a>
     <a class="btn" href="{{ $appUrl }}">Tidak terbuka? Coba link ini</a>
-    <a class="btn" href="{{ route('viewer') }}#/invite/{{ $token }}">Tidak pakai Android? Lihat di browser</a>
+    <a class="btn" href="{{ route('viewer') }}#/invite/{{ $token }}">Tidak pakai Android? Buka di browser</a>
     <a class="btn" href="{{ route('download') }}">Belum punya aplikasinya? Unduh</a>
     </div>
-    <small>Pastikan aplikasi Prima-Notes sudah terpasang dan kamu sudah masuk. Di browser, catatan bisa dibaca, dikomentari, dan rekamannya didengarkan, tetapi belum bisa ditulisi. Link ini bersifat pribadi, jangan dibagikan ke orang yang tidak dikenal.</small>
+    <small>Pastikan aplikasi Prima-Notes sudah terpasang dan kamu sudah masuk. Di browser, catatan bisa dibaca, dikomentari, dan rekamannya didengarkan. Kalau undangannya mengizinkan, catatannya juga bisa ditulisi. Link ini bersifat pribadi, jangan dibagikan ke orang yang tidak dikenal.</small>
     <script>
       // Chrome on Android handles intent:// links; other browsers get the plain scheme.
       if (!/Android/i.test(navigator.userAgent)) document.getElementById('open').href = @json($appUrl);

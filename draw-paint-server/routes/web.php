@@ -21,7 +21,7 @@ Route::redirect('/privacy', '/privasi', 301);
 Route::get('/unduh', [DownloadController::class, 'page'])->name('download');
 Route::get('/unduh/draw-paint.apk', [DownloadController::class, 'apk'])->middleware('throttle:invite-preview')->name('download.apk');
 
-// Read-only notebook viewer for members without the Android app (iPhone, laptop).
+// Notebooks in the browser: reading for every member, writing for owners and editors (iPhone, laptop).
 Route::view('/app', 'viewer')->name('viewer');
 
 // Invite landing page: opens the app, or explains how to get it.

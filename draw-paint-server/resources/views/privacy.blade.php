@@ -31,6 +31,9 @@
   </ul>
   <p>Data dikirim lewat koneksi terenkripsi (HTTPS/WSS). Anggota buku bersama bisa melihat isi buku itu sesuai perannya (pemilik, editor, atau pembaca).</p>
 
+  <h2>Menulis lewat browser</h2>
+  <p>Tulisan yang belum sampai ke server disimpan dulu di browser yang kamu pakai, lalu dihapus dari sana setelah terkirim. Di komputer bersama, tunggu sampai muncul "Tersimpan" sebelum menutup halamannya. Browser juga mengingat status masukmu dan pilihan alat tulis terakhirmu.</p>
+
   <h2>Layanan Google yang dipakai aplikasi</h2>
   <ul>
     <li><strong>Pengenal tulisan tangan (ML Kit):</strong> model diunduh sekali lalu berjalan di perangkat. Tulisanmu tidak dikirim.</li>

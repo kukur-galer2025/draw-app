@@ -10,7 +10,7 @@ class WebViewerTest extends TestCase
     {
         $this->get('/app')->assertOk()
             ->assertSee(json_encode(url('/api/v1')), false)
-            ->assertSee('viewer.js', false);
+            ->assertSeeInOrder(['page-art.js', 'editor.js', 'viewer.js'], false);
     }
 
     public function test_invite_page_offers_the_browser_viewer(): void

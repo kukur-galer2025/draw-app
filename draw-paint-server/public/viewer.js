@@ -1,6 +1,6 @@
 // Penampil web Prima-Notes: masuk, daftar buku, lihat halaman (gambar pratinjau dari aplikasi),
 // daftar isi, rekaman dengan sorotan tulisan dan transkrip, komentar dengan @nama, notifikasi, serta akun.
-// Menulis di halaman tetap di aplikasi Android.
+// Menulis di halaman ada di editor.js, dibuka lewat tombol Tulis untuk pemilik dan editor buku.
 // Semua teks dari server dipasang lewat textContent, tidak pernah lewat innerHTML.
 (() => {
   'use strict';
@@ -101,6 +101,7 @@
     book: 'M6 4h12v16H7.5A1.5 1.5 0 0 1 6 18.5zM6 18.5A1.5 1.5 0 0 1 7.5 17H18',
     pages: 'M8 4h11v13H8zM5 7.5V20h11',
     list: 'M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01',
+    pen: 'M4.5 19.5l1-4.5L16 4.5l3.5 3.5L9 18.5zM13.5 7l3.5 3.5',
     mic: 'M12 4a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 12 4zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3',
   };
 
@@ -239,6 +240,18 @@
     }
     if (!res.ok) throw new ApiError(res.status, json);
     return json;
+  }
+
+  /** Permintaan mentah untuk editor: isinya teks JSON, berkas, atau formulir; jawabannya Response. */
+  async function request(path, { method = 'GET', body } = {}) {
+    const headers = { Accept: 'application/json', Authorization: `Bearer ${token}` };
+    if (typeof body === 'string') headers['Content-Type'] = 'application/json';
+    if (socketId) headers['X-Socket-ID'] = socketId;
+    const res = await fetch(API + path, { method, headers, body });
+    if (res.ok) return res;
+    const json = await res.json().catch(() => null);
+    if (res.status === 401 && token) { const hash = location.hash; signOutLocal(); loginView(hash, 'Sesi berakhir. Masuk lagi untuk melanjutkan.'); }
+    throw new ApiError(res.status, json);
   }
 
   /** Gambar mini selebar `width` piksel. Dikecilkan setengah demi setengah; kalau sekali jadi, garis tipisnya bergerigi atau hilang. */
@@ -788,7 +801,7 @@
 
   // ------------------------------------------------------------------ penampil buku
 
-  async function notebookView(id, threadToOpen = null) {
+  async function notebookView(id, threadToOpen = null, startPage = null) {
     show(header('Memuat…'), el('div', { class: 'center' }, el('p', { class: 'muted', text: 'Memuat buku…' })));
     let nb, pages, recordings, comments, people;
     try {
@@ -804,6 +817,33 @@
       errorView(err.status === 403 || err.status === 404 ? 'Buku ini tidak ada atau kamu bukan anggotanya.' : err.message);
       return;
     }
+
+    // ---- menulis (editor.js): hanya pemilik dan editor
+    const canWrite = (nb.role === 'owner' || nb.role === 'editor') && !!me && !!window.PrimaEditor?.supported;
+    let editor = null;
+    const writing = { el, icon, ICONS, me, nb, request,
+      onPage: () => announce(true),
+      onPreview: (pid, preview) => {
+        const node = pageNodes.get(pid);
+        if (!node || !preview) return;
+        const first = !node.preview;
+        node.preview = preview;
+        if (first) { node.box.querySelector('.none')?.remove(); renderPlaceholder(node); }
+        drawThumb(pid);
+        loadVisible();
+      },
+      onClose: ({ page, changed }) => {
+        editor = null;
+        if (changed) { notebookView(id, null, page); return; }
+        document.getElementById(`page-${page}`)?.scrollIntoView({ block: 'start' });
+        announce(true);
+        writeBtn?.focus();
+        refresh();
+      } };
+    const write = () => { if (!editor && pages.length) { viewer.classList.remove('open'); audio.pause(); editor = window.PrimaEditor.open(writing, visiblePage() || pages[0].id); } };
+    const writeBtn = canWrite ? el('button', { class: 'btn small primary write', type: 'button', 'aria-label': 'Tulis di halaman ini', onclick: write }, icon('pen'), el('span', { text: 'Tulis' })) : null;
+    if (canWrite) window.PrimaEditor.resume(writing);
+    cleanup.push(() => { const open = editor; editor = null; open?.destroy(); });
 
     let zoom = 1;
     const liveBadge = el('span', { class: 'live', role: 'status' });
@@ -869,7 +909,7 @@
 
     function renderPlaceholder(node) {
       if (!node.preview) {
-        node.box.prepend(el('div', { class: 'none', text: 'Pratinjau halaman ini belum ada. Pratinjau dibuat otomatis setelah halaman diubah atau dibuka di aplikasi Android.' }));
+        node.box.prepend(el('div', { class: 'none', text: `Gambar halaman ini belum ada. Gambarnya dibuat otomatis setelah halaman ditulisi atau dibuka di aplikasi Android.${canWrite ? ' Ketuk Tulis untuk membukanya di sini.' : ''}` }));
       } else {
         node.box.style.aspectRatio = `${node.preview.width} / ${node.preview.height}`;
       }
@@ -1382,7 +1422,7 @@
     }
 
     function announce(force = false) {
-      const pid = visiblePage();
+      const pid = editor ? editor.page : visiblePage();
       if (!force && pid === myPage) return;
       myPage = pid;
       if (me && live) live.whisper('viewing', { user_id: me.id, page_id: pid });
@@ -1494,7 +1534,7 @@
     renderRecordings();
     pagesMain.append(...pages.map(buildPage));
     readSettings();
-    show(header(nb.title, { actions: [whoBox, liveBadge, placeBtn, menuBtn] }), viewer, dialog);
+    show(header(nb.title, { actions: [whoBox, liveBadge, writeBtn, placeBtn, menuBtn] }), viewer, dialog);
     pageButtons.forEach((btn) => thumbObserver.observe(btn));
     renderComments();
     setZoom(1);
@@ -1502,6 +1542,8 @@
       const t = threads().find((x) => x.root.id === threadToOpen);
       if (t) { openTab('comments'); document.getElementById(`page-${t.root.page_id}`)?.scrollIntoView({ block: 'start' }); openThread(threadToOpen); }
     }
+
+    if (startPage) document.getElementById(`page-${startPage}`)?.scrollIntoView({ block: 'start' });
 
     // Perubahan dari anggota lain: langsung lewat Reverb; pengecekan berkala tetap jalan sebagai cadangan
     // (tiap 20 detik saat tidak tersambung, tiap 60 detik saat tersambung).
@@ -1511,7 +1553,7 @@
           api(`/notebooks/${id}/pages`).then((r) => r.data),
           api(`/notebooks/${id}/recordings`).then((r) => r.data),
         ]);
-        if (fresh.map((p) => p.id).join() !== pages.map((p) => p.id).join()) { if (!dialog.open) notebookView(id); return; }
+        if (fresh.map((p) => p.id).join() !== pages.map((p) => p.id).join()) { if (!dialog.open && !editor) notebookView(id); return; }
         fresh.forEach((p) => {
           const node = pageNodes.get(p.id);
           if (!node || !p.preview || node.preview?.asset_id === p.preview.asset_id) return;
@@ -1573,6 +1615,7 @@
 
     let live = null;
     live = hub.join(`presence-notebook.${id}`, (event, data) => {
+      editor?.event(event, data);
       if (event !== 'notebook.changed') { onPresence(event, data); return; }
       if (!data) return;
       const d = data.data || {};

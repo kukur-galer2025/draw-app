@@ -215,8 +215,65 @@
   .row { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin-top:16px; }
   .row.left { justify-content:flex-start; margin-top:0; }
 
+  /* Menulis di halaman (editor.js) */
+  html.writing, html.writing body { overflow:hidden; overscroll-behavior:none; }
+  .editor { position:fixed; inset:0; z-index:20; display:flex; flex-direction:column; background:var(--desk); user-select:none; -webkit-user-select:none; }
+  .ed-bar { flex:none; display:flex; align-items:center; gap:8px; min-height:60px; padding:8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); border-bottom:1px solid var(--line); background:var(--card); }
+  .ed-bar .btn:disabled, .ed-tools .btn:disabled { opacity:.35; }
+  .ed-pages { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:2px; }
+  .ed-where { min-width:128px; text-align:center; line-height:1.25; }
+  .ed-where b { display:block; font-size:16px; font-variant-numeric:tabular-nums; }
+  .ed-where small { display:block; min-height:16px; font-size:13px; color:var(--muted); }
+  .ed-where small.bad { color:var(--danger); font-weight:600; }
+  .ed-undo { display:flex; gap:2px; }
+  .ed-done { padding-inline:8px 14px; gap:4px; }
+  .ed-stage { position:relative; flex:1; min-height:0; overflow:hidden; touch-action:none; cursor:crosshair; outline:none; }
+  .ed-stage[data-tool="hand"], .ed-stage.grab { cursor:grab; }
+  .ed-stage.grabbing { cursor:grabbing; }
+  .ed-stage[data-tool="text"] { cursor:text; }
+  .ed-canvas { position:absolute; inset:0; width:100%; height:100%; }
+  .ed-live { pointer-events:none; }
+  .ed-words { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+  .ed-text { position:absolute; left:0; top:0; transform-origin:0 0; margin:0; border:0; border-radius:0; resize:none; overflow:hidden; outline:2px solid #5856d6; pointer-events:auto; user-select:text; -webkit-user-select:text; overflow-wrap:break-word; }
+  .ed-text:focus-visible { outline-color:#5856d6; }
+  .ed-note { position:absolute; inset:0; display:grid; place-items:center; margin:0; padding:24px; text-align:center; color:var(--muted); pointer-events:none; }
+  .ed-note:empty, .ed-note[hidden] { display:none; }
+  .ed-tools { position:absolute; left:50%; bottom:max(16px, env(safe-area-inset-bottom)); transform:translateX(-50%); max-width:calc(100% - 16px); padding:6px; border:1px solid var(--line); border-radius:22px; background:var(--card); box-shadow:var(--shadow-2); }
+  .ed-row, .ed-options { display:flex; align-items:center; justify-content:center; gap:4px; }
+  .ed-options { min-height:48px; margin-bottom:4px; padding-bottom:4px; border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none; justify-content:safe center; }
+  @media (min-width: 1000px) {
+    .ed-tools { display:flex; flex-direction:row-reverse; align-items:center; }
+    .ed-options { min-height:0; margin:0 0 0 6px; padding:0 0 0 6px; border:0; border-left:1px solid var(--line); }
+  }
+  .ed-tools .sep { flex:none; width:1px; height:24px; margin:0 4px; background:var(--line); }
+  .ed-tools .btn { flex:none; width:48px; min-height:48px; padding:0; border-radius:15px; }
+  .ed-tools .btn[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
+  .ed-tools .ed-zoom { width:64px; font-size:14px; font-variant-numeric:tabular-nums; }
+  .ed-hint { padding:0 14px; font-size:14px; line-height:1.35; color:var(--muted); text-align:center; }
+  .ed-color, .ed-size { flex:none; display:grid; place-items:center; width:44px; height:44px; padding:0; border:0; border-radius:14px; background:none; cursor:pointer; }
+  .ed-color:hover, .ed-size:hover { background:var(--raised); }
+  .ed-color > span { width:26px; height:26px; border-radius:50%; box-shadow:inset 0 0 0 1px rgba(128,128,140,.55); }
+  .ed-color[aria-pressed="true"] > span, .ed-color.on > span { box-shadow:0 0 0 2px var(--card), 0 0 0 4.5px var(--accent); }
+  .ed-own { position:relative; }
+  .ed-own > span { background:conic-gradient(#e5484d, #f5a623, #46a758, #0091ff, #8e4ec6, #e5484d); }
+  .ed-own input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+  .ed-own:focus-within { outline:2px solid var(--accent); outline-offset:-2px; }
+  .ed-size { color:var(--muted); }
+  .ed-size[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
+  .ed-dot { display:block; border-radius:50%; background:currentColor; }
+  .ed-letter { font-weight:700; line-height:1; }
+  .ed-toast { position:absolute; left:50%; top:76px; transform:translateX(-50%); width:max-content; max-width:min(440px, calc(100% - 24px)); padding:11px 18px; border:1px solid var(--line); border-radius:16px; background:var(--card); box-shadow:var(--shadow-2); font-size:15px; line-height:1.4; text-align:center; }
+
   .menu { display:none; }
   @media (max-width: 900px) {
+    .ed-bar { gap:0; padding-inline:6px; }
+    .ed-pages { gap:0; }
+    .ed-done { width:44px; padding:0; }
+    .ed-done span { display:none; }
+    .ed-where { min-width:0; flex:0 1 128px; }
+    .ed-where small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .ed-tools { width:max-content; }
+    .ed-tools .ed-row .sep { display:none; }
     .bar { padding:8px 10px; gap:2px; min-height:60px; }
     .bar .title { font-size:16px; }
     .bar .btn:not(.icon-btn) { width:44px; min-height:44px; padding:0; }
@@ -244,6 +301,8 @@
     .player audio { order:3; flex:1 0 100%; }
     .desk:has(.player:not([hidden])) .zoom { bottom:132px; }
   }
+  @media (max-width: 560px) { .ed-options { flex-wrap:wrap; row-gap:0; } .ed-options .sep { flex-basis:100%; width:0; height:0; margin:0; } }
+  @media (max-width: 420px) { .ed-bar .icon-btn { width:40px; min-height:44px; padding:0; } .ed-row { gap:0; } .ed-color { width:40px; } }
   @media (max-width: 480px) { .people { display:none; } .bar .wordmark { font-size:17px; } }
   @media (min-width: 901px) { .veil { display:none; } }
 </style>
@@ -252,6 +311,8 @@
 <div id="app" aria-live="polite"></div>
 <noscript><p style="padding:24px">Penampil ini butuh JavaScript.</p></noscript>
 <script>window.DRAWPAINT = { api: @json(url('/api/v1')) };</script>
+<script src="{{ asset('page-art.js') }}?v={{ filemtime(public_path('page-art.js')) }}" defer></script>
+<script src="{{ asset('editor.js') }}?v={{ filemtime(public_path('editor.js')) }}" defer></script>
 <script src="{{ asset('viewer.js') }}?v={{ filemtime(public_path('viewer.js')) }}" defer></script>
 </body>
 </html>

@@ -68,6 +68,8 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 54 | Cari satu kata yang ada di slide PPT atau foto papan tulis | Halamannya muncul bertanda gambar, dan katanya tersorot saat dibuka | |
 | 55 | Lainnya → Tanya catatanku, tanyakan sesuatu yang pernah kamu catat | Jawabannya benar dan link sumbernya membuka halaman yang tepat | |
 | 56 | Lingkari satu kalimat tulisan tangan → Terjemahkan → Taruh di halaman | Terjemahannya tampil di dekatnya tanpa menutupi tulisan | |
+| 57 | Buka satu buku di laptop (`/app`), ketuk Tulis, tulis satu kata selagi buku yang sama terbuka di pad | Tulisannya muncul di pad dalam beberapa detik | |
+| 58 | Tulis dan ketik di pad selagi halaman itu terbuka di laptop | Keduanya muncul di laptop tanpa memuat ulang | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

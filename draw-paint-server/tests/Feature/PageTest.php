@@ -144,6 +144,26 @@ class PageTest extends TestCase
             'text' => [['t' => 'x', 'b' => [1, 2]]]])->assertUnprocessable();
     }
 
+    public function test_a_preview_from_the_browser_keeps_the_recognized_handwriting(): void
+    {
+        $owner = $this->user();
+        $nb = $this->notebookOf($owner);
+        $page = $this->firstPageId($nb);
+        $url = "/api/v1/notebooks/{$nb->id}/pages/{$page}/preview";
+        $size = ['width' => 800, 'height' => 1100];
+        $this->as($owner);
+        $this->putJson($url, ['asset_id' => $this->thumbnail($nb, 0xFF0000), ...$size, 'updated_at' => 1000,
+            'text' => [['t' => 'Tulisan tangan', 'b' => [1, 2, 3, 4]]]])->assertOk();
+
+        $this->putJson($url, ['asset_id' => $this->thumbnail($nb, 0x00FF00), ...$size, 'updated_at' => 2000, 'keep_text' => true])
+            ->assertOk()->assertJsonMissingPath('preview.keep_text');
+        $this->assertSame([['t' => 'Tulisan tangan', 'b' => [1, 2, 3, 4]]], Page::find($page)->text);
+
+        $this->putJson($url, ['asset_id' => $this->thumbnail($nb, 0x0000FF), ...$size, 'updated_at' => 3000, 'keep_text' => true,
+            'text' => [['t' => 'Tulisan tangan', 'b' => [9, 9, 9, 9]], ['t' => 'Ketikan', 'b' => [5, 6, 7, 8]]]])->assertOk();
+        $this->assertSame([['t' => 'Tulisan tangan', 'b' => [1, 2, 3, 4]], ['t' => 'Ketikan', 'b' => [5, 6, 7, 8]]], Page::find($page)->text);
+    }
+
     public function test_page_preview_keeps_newest_render_and_frees_the_old_image(): void
     {
         $owner = $this->user();

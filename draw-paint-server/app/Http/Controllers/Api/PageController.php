@@ -91,7 +91,8 @@ class PageController extends Controller
      * when nothing else uses it. An older render (by `updated_at`, ms) never replaces a newer one.
      * A whiteboard sends only its written part: `left` and `top` say where that part starts, in page pixels.
      * Optional `text` (lines `{t, b: [l, t, r, b]}` in page pixels) makes the page searchable
-     * in the viewer; it is stored with the render it came with.
+     * in the viewer; it is stored with the render it came with. The browser editor cannot read handwriting,
+     * so it sends `keep_text`: the stored lines stay and only typed lines that are new are added.
      */
     public function preview(Request $request, Notebook $notebook, Page $page): JsonResponse
     {
@@ -107,23 +108,26 @@ class PageController extends Controller
             'text.*.t' => ['required', 'string', 'max:1000'],
             'text.*.b' => ['sometimes', 'array', 'size:4'],
             'text.*.b.*' => ['numeric'],
+            'keep_text' => ['sometimes', 'boolean'],
         ]);
+        $keepText = (bool) ($data['keep_text'] ?? false);
         $text = array_key_exists('text', $data)
             ? array_map(fn (array $line): array => ['t' => $line['t'], 'b' => $line['b'] ?? null], $data['text'])
             : null;
-        unset($data['text']);
+        unset($data['text'], $data['keep_text']);
         $asset = $notebook->assets()->whereKey($data['asset_id'])->first();
         abort_if(! $asset, 422, 'Aset pratinjau tidak ditemukan di buku ini.');
         abort_if($asset->kind !== 'thumbnail', 422, 'Aset harus berjenis thumbnail.');
 
         /** @var array{0: array<string, int|string>, 1: bool, 2: string|null} $result */
-        $result = DB::transaction(function () use ($page, $data, $text): array {
+        $result = DB::transaction(function () use ($page, $data, $text, $keepText): array {
             $locked = Page::whereKey($page->id)->lockForUpdate()->first();
             $current = $locked->preview;
             if ($current !== null && (int) ($current['updated_at'] ?? 0) > $data['updated_at']) {
                 return [$current, false, null];
             }
-            $locked->forceFill(['preview' => $data, 'text' => $text])->save();
+            $lines = $keepText ? $this->withNewLines($locked->text ?? [], $text ?? []) : $text;
+            $locked->forceFill(['preview' => $data, 'text' => $lines ?: null])->save();
 
             return [$data, true, $current['asset_id'] ?? null];
         });
@@ -137,6 +141,19 @@ class PageController extends Controller
         }
 
         return response()->json(['preview' => $preview]);
+    }
+
+    /**
+     * @param  list<array{t: string, b: list<int|float>|null}>  $stored
+     * @param  list<array{t: string, b: list<int|float>|null}>  $typed
+     * @return list<array{t: string, b: list<int|float>|null}>
+     */
+    private function withNewLines(array $stored, array $typed): array
+    {
+        $known = array_column($stored, 't', 't');
+        $new = array_filter($typed, fn (array $line): bool => ! isset($known[$line['t']]));
+
+        return array_slice([...$stored, ...array_values($new)], 0, config('collab.limits.page_text_lines'));
     }
 
     /** Set the full page order in one call: { "order": [pageId, pageId, ...] }. */
