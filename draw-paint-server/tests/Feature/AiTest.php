@@ -294,6 +294,71 @@ class AiTest extends TestCase
         Http::assertNothingSent();
     }
 
+    /** @param array<string, mixed> $data */
+    private function askAi(string $what, array $data): TestResponse
+    {
+        return $this->post("/api/v1/ai/{$what}", $data + ['language' => 'id'], ['Accept' => 'application/json']);
+    }
+
+    public function test_a_question_is_answered_from_the_pages_with_where_it_came_from(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini(['found' => true, 'answer' => ' Rapatnya hari Selasa. ', 'pages' => [2, 2, 7, 0, 'x', 1]]))]);
+        $this->as($this->user());
+
+        $this->askAi('ask', ['question' => 'Kapan rapatnya?', 'pages' => [['text' => 'satu'], ['text' => 'rapat Selasa']]])->assertOk()
+            ->assertExactJson(['found' => true, 'answer' => 'Rapatnya hari Selasa.', 'pages' => [1, 0], 'by' => 'Google Gemini', 'left' => 29]);
+
+        Http::assertSent(fn (Request $r) => str_contains($r['contents'][0]['parts'][4]['text'], 'Kapan rapatnya?')
+            && str_contains($r['system_instruction']['parts'][0]['text'], 'answer in Indonesian'));
+    }
+
+    public function test_an_answer_that_is_not_in_the_notes_is_never_passed_on(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini(['found' => false, 'answer' => 'Mungkin hari Rabu.', 'pages' => [1]]))]);
+        $this->as($this->user());
+
+        $this->askAi('ask', ['question' => 'Kapan?', 'pages' => [['text' => 'satu']]])->assertOk()
+            ->assertJsonPath('found', false)->assertJsonPath('answer', '')->assertJsonPath('pages', []);
+    }
+
+    public function test_search_words_come_from_the_question_alone(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini(['terms' => ['kata depan', ' preposition ', '', 'kata depan', ['x'], "object\nof"]]))]);
+        $this->as($this->user());
+
+        $this->askAi('terms', ['question' => 'Apa itu preposisi?'])->assertOk()->assertJsonPath('terms', ['kata depan', 'preposition', 'object of']);
+        $this->askAi('terms', ['question' => 'Apa?', 'pages' => [['text' => 'isi']]])->assertUnprocessable();
+        Http::assertSentCount(1);
+    }
+
+    public function test_writing_is_translated_into_the_chosen_language(): void
+    {
+        Http::fake(['*' => Http::response($this->gemini(['source' => 'The cat sat.', 'translation' => 'Kucing itu duduk.']))]);
+        $this->as($this->user());
+
+        $this->askAi('translate', ['to' => 'id', 'pages' => [['image' => UploadedFile::fake()->image('a.jpg', 40, 60)]]])->assertOk()
+            ->assertExactJson(['source' => 'The cat sat.', 'translation' => 'Kucing itu duduk.', 'by' => 'Google Gemini', 'left' => 29]);
+        Http::assertSent(fn (Request $r) => str_contains(json_encode($r->data()), 'into Indonesian'));
+    }
+
+    public function test_incomplete_questions_and_translations_never_reach_google(): void
+    {
+        Http::fake();
+        $this->as($this->user());
+        $page = [['text' => 'x']];
+        $this->askAi('ask', ['pages' => $page])->assertUnprocessable();
+        $this->askAi('ask', ['question' => 'Apa?'])->assertUnprocessable();
+        $this->askAi('ask', ['question' => str_repeat('x', 501), 'pages' => $page])->assertUnprocessable();
+        $this->askAi('translate', ['to' => 'xx', 'pages' => $page])->assertUnprocessable();
+        $this->askAi('translate', ['to' => 'en', 'pages' => [...$page, ...$page]])->assertUnprocessable();
+        Http::assertNothingSent();
+    }
+
+    public function test_the_app_is_told_what_this_server_can_do(): void
+    {
+        $this->getJson('/api/v1/config')->assertOk()->assertJsonPath('ai.ask', true)->assertJsonPath('ai.translate.0', 'id');
+    }
+
     public function test_bad_requests_never_reach_google(): void
     {
         Http::fake();

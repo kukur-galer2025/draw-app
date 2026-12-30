@@ -80,6 +80,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::post('summary', [AiController::class, 'summary'])->name('summary');
             Route::post('cards', [AiController::class, 'cards'])->name('cards');
             Route::post('diagram', [AiController::class, 'diagram'])->name('diagram');
+            Route::post('ask', [AiController::class, 'ask'])->name('ask');
+            Route::post('terms', [AiController::class, 'terms'])->name('terms');
+            Route::post('translate', [AiController::class, 'translate'])->name('translate');
         });
 
         Route::get('notebooks', [NotebookController::class, 'index'])->name('notebooks.index');

@@ -126,6 +126,7 @@ import com.drawpaint.app.data.TimelapseEncoder
 import com.drawpaint.app.data.Tools
 import com.drawpaint.app.data.VersionInfo
 import com.drawpaint.app.data.Workspace
+import com.drawpaint.app.data.cloud.PagePreview
 import com.drawpaint.app.data.cloud.CloudRole
 import com.drawpaint.app.data.cloud.Comments
 import com.drawpaint.app.data.cloud.PendingOps
@@ -212,6 +213,7 @@ import com.drawpaint.app.data.BuiltInPalettes
 import com.drawpaint.app.data.DocScanner
 import com.drawpaint.app.data.DocText
 import com.drawpaint.app.data.Flatten
+import com.drawpaint.app.data.FreeSpot
 import com.drawpaint.app.data.InkLine
 import com.drawpaint.app.data.MathInk
 import com.drawpaint.app.data.Notebook
@@ -263,9 +265,9 @@ private fun panelOf(t: Tool) = when (t) {
     else -> null
 }
 /** Tombol yang tidak mengubah isi, jadi tetap ada saat membaca dan bagi yang hanya boleh melihat. */
-private val READING_ACTIONS = setOf("gallery", "pages", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "split", "record", "summary", "cards", "tape", "focus", "flow", "settings")
+private val READING_ACTIONS = setOf("gallery", "pages", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "split", "record", "summary", "ask", "cards", "tape", "focus", "flow", "settings")
 /** Tombol di luar daftar alat yang bisa diatur pengguna. */
-private val NOTE_EXTRAS = listOf("undo", "redo", "record", "summary", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "flow", "paper", "turnpage", "rename", "versions", "settings")
+private val NOTE_EXTRAS = listOf("undo", "redo", "record", "summary", "ask", "search", "bookmark", "questions", "news", "comments", "share", "export", "present", "flow", "paper", "turnpage", "rename", "versions", "settings")
 private val DRAW_EXTRAS = listOf("undo", "redo", "export", "workspace", "rename", "versions", "canvas", "settings")
 private val PAGES_WIDTH = 248.dp
 private val PANEL_WIDTH = 360.dp
@@ -459,6 +461,9 @@ fun EditorScreen(
     val noteCloud = remember { Cloud.get(context) }
     val aiOffer = if (note != null) rememberAiOffer(noteCloud) else null
     var aiTask by remember(note?.notebook?.id) { mutableStateOf<AiTask?>(null) }
+    val askState = remember(note?.notebook?.id) { AskState() }
+    var asking by remember(note?.notebook?.id) { mutableStateOf(false) }
+    var translating by remember(note?.pageId) { mutableStateOf<TranslateAsk?>(null) }
     var planSheet by remember { mutableStateOf(false) }
     var diagramSheet by remember(note?.notebook?.id) { mutableStateOf(false) }
     /** Ringkasan (halaman, teks) yang menunggu halaman barunya terbuka. */
@@ -2490,6 +2495,7 @@ fun EditorScreen(
             "tidy" -> if (note == null) null else button { tidy(onlyPicked = false) }
             // Halaman yang dikirim adalah yang tersimpan, jadi goresan terakhir harus sudah ikut.
             "summary" -> if (aiOffer == null) null else button { saveNow { panel = null; aiTask = AiTask.SUMMARY } }
+            "ask" -> if (aiOffer?.ask != true) null else button { saveNow { panel = null; asking = true } }
             "paper" -> if (note == null || readOnly) null else button { saveNow { paperFor = artworkId } }
             "turnpage" -> if (note == null || readOnly || openBoard) null else button { turnPages(listOf(artworkId), 90) }
             "focus" -> button(focusState != null) { showFocus = true }
@@ -2673,11 +2679,46 @@ fun EditorScreen(
         }
     }
 
+    /** Terjemahkan yang sedang terpilih. Tulisan tangan dan foto dikirim sebagai gambar bagian itu saja; ketikan cukup teksnya. */
+    fun translatePicked(): Action? {
+        val page = note?.pageId
+        if (page == null || aiOffer == null || aiOffer.translate.isEmpty()) return null
+        return Action("language", tr("Terjemahkan")) {
+            val area = selectedArea() ?: return@Action
+            val typed = picks.objects.flatMap { (_, s) -> s.obj?.let(Tables::words).orEmpty() }.joinToString("\n") { it.body.text.replace(RichText.MARK.toString(), "") }.trim()
+            val typedOnly = typed.isNotEmpty() && picks.strokes == 0 && picks.objects.all { it.second.obj?.image == null }
+            val holds = engine?.selectionSnapshot()?.holds.takeIf { picked == PickKind.INK }
+            saveNow {
+                translating = TranslateAsk(typed, if (typedOnly) null else ({ out ->
+                    val ink = if (holds != null) HandwritingIndex.visibleInk(store, page, holds) else emptyList()
+                    if (ink.isNotEmpty()) PagePreview.ink(ink, out) else PagePreview.area(store, page, area, out)
+                }), area)
+            }
+        }
+    }
+    /** Terjemahan [text] sebagai teks ketikan di dekat [area], di tempat yang belum terisi. */
+    fun placeTranslation(text: String, area: FloatArray) {
+        val mm = pxPerMm ?: return
+        val px = ((area[3] - area[1]) / text.lines().size * 0.6f).coerceIn(3.4f * mm, 6f * mm)
+        val edge = 6f * mm
+        val page = floatArrayOf(edge, edge, doc.width - edge, doc.height - edge)
+        // Di kanan hanya kalau barisnya tidak menjadi terlalu pendek.
+        val beside = page[2] - area[2] - edge
+        val room = if (openBoard) 120f * mm else if (beside >= 55f * mm) beside else page[2] - area[0].coerceIn(page[0], doc.width * 0.5f)
+        val box = TextArt.fit(TextSpec(RichText.plain(text), px, noteInk(), wrap = px, room = room))
+        val taken = doc.layers.filter { it.visible && it.type.listed }.flatMap { l -> engine?.inkOf(l.id).orEmpty().filter { !it.erase }.mapNotNull { it.box } }
+        addThings(listOf(box), tr("Teks"), FreeSpot.near(area, box.width, box.height, taken, page, 3f * mm))
+    }
     /** Tindakan untuk teks dokumen yang dipilih. */
     fun docTextActions(p: DocPick) = object : DocTextActions {
         private fun marks(vararg names: String) = doc.layers.filter { it.name in names && it.type == LayerType.VECTOR && it.visible }
             .associate { l -> l.id to DocMarks.under(engine?.inkOf(l.id).orEmpty(), p.boxes) }.filterValues { it.isNotEmpty() }
         override fun copy() { copyPlain(context, p.chosen); p.clear() }
+        override val translate: (() -> Unit)? = if (aiOffer?.translate.isNullOrEmpty()) null else ({
+            val b = p.boxes
+            if (b.isNotEmpty()) translating = TranslateAsk(p.chosen, null, floatArrayOf(b.minOf { it[0] }, b.minOf { it[1] }, b.maxOf { it[2] }, b.maxOf { it[3] }))
+            p.clear()
+        })
         override fun highlight(color: Int) {
             val e = engine ?: return
             // Stabilo lama di teks yang sama diganti warnanya, bukan ditumpuk.
@@ -2788,7 +2829,7 @@ fun EditorScreen(
                     RecolorMenu(recolors, null, { close(); recolorPicked(it) }) { close(); recolorSheet = true }
                 }) {} else null,
                 if (inkIsVector) Action("thickness", tr("Tebal"), icon = "weight", menu = { ThicknessMenu { engine?.resizeSelectedStrokes(it) } }) {} else null,
-                copy, cut, twin, turn, action("totext"), remind, others(about), delete, done,
+                copy, cut, twin, turn, action("totext"), translatePicked(), others(listOfNotNull(remind) + about), delete, done,
             )
             PickKind.OBJECT -> listOfNotNull(
                 if (photo != null) Action("trim", tr("Pangkas"), icon = "crop") { trimPhoto() } else null,
@@ -2840,6 +2881,7 @@ fun EditorScreen(
                     ), close)
                 }) {},
                 others(listOfNotNull(
+                    if (words || photo != null) translatePicked() else null,
                     copy.takeIf { pickedShapes.isNotEmpty() }, cut,
                     if (picks.objects.size == 1 && pickedShapes.singleOrNull()?.joins == true && pickedShapes[0].kind != ShapeKind.TABLE) Action("diagram", tr("Rapikan diagram")) { tidyDiagram() } else null,
                     if (pickedShapes.isNotEmpty()) Action("rotate", tr("Putar 90°")) { engine?.turnPicked(90f) } else null,
@@ -2851,7 +2893,7 @@ fun EditorScreen(
                 ) + listOfNotNull(remind) + about), delete, done,
             )
             PickKind.LOCKED -> listOf(Action("lock", tr("Buka kunci")) { engine?.lockPicked(false) }, done)
-            else -> listOfNotNull(action("paste"), remind) + about + done
+            else -> listOfNotNull(action("paste"), translatePicked(), remind) + about + done
         }
     }
     /** Berderet di satu baris: di sebelah bar alat (tablet) atau di atasnya (HP). */
@@ -3528,6 +3570,23 @@ fun EditorScreen(
             },
             onDismiss = { aiTask = null },
         )
+    }
+    if (asking && note != null && aiOffer?.ask == true) AskSheet(
+        aiOffer, noteCloud, settings, store, askState, here = note.notebook, books = { note.notebooks.list().filter { !it.locked || it.id == note.notebook.id } }, onDismiss = { asking = false },
+    ) { hit ->
+        asking = false
+        val page = hit.page
+        val index = note.notebook.pages.indexOf(page.id)
+        if (page.notebook.id != note.notebook.id) note.onPlace(NoteRequest.Place(page.notebook.id, page.id, hit.line?.bounds))
+        else if (index >= 0) {
+            pendingFocus = hit.line?.let { page.id to it.bounds }
+            if (index != note.pageIndex) goToPage(index)
+        }
+    }
+    translating?.let { ask ->
+        if (note != null && aiOffer != null) TranslateSheet(aiOffer, noteCloud, settings, ask,
+            onPlace = if (readOnly || reading) null else ({ text -> translating = null; engine?.deselect(); ask.area?.let { placeTranslation(text, it) } }),
+            onDismiss = { translating = null })
     }
     /** Susunan [plan] ke halaman yang terbuka. */
     fun addPlan(plan: BoardPlan) {

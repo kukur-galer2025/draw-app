@@ -179,7 +179,13 @@ object PdfImport {
      * Halaman PDF sebagai gambar, [per] lembar sekali [each]. Mengembalikan jumlah halaman yang dibaca. Gambarnya bergaris tepi
      * tipis, karena halaman putih di papan putih tidak terlihat batasnya.
      */
-    suspend fun sheets(context: Context, uri: Uri, per: Int, onProgress: (Int, Int) -> Unit, each: (List<DocBoard.Sheet>) -> Unit): Int = open(context, uri) { pdf, _ ->
+    suspend fun sheets(context: Context, store: ArtworkStore, uri: Uri, per: Int, onProgress: (Int, Int) -> Unit, each: (List<DocBoard.Sheet>) -> Unit): Int = open(context, uri) { pdf, file ->
+        // Teksnya disimpan supaya gambarnya tetap bisa dicari; hasil pindai tidak punya teks dan dibaca saat dicari.
+        val source = runCatching { PdfFile.open(context, file) }.getOrNull()
+        try { sheets(store, pdf, source, per, onProgress, each) } finally { quietly { source?.close() } }
+    }
+
+    private suspend fun sheets(store: ArtworkStore, pdf: PdfRenderer, source: PdfFile?, per: Int, onProgress: (Int, Int) -> Unit, each: (List<DocBoard.Sheet>) -> Unit): Int {
         val total = min(pdf.pageCount, MAX_PAGES)
         if (total == 0) throw PdfImportException(tr("PDF tidak berisi halaman"))
         val part = ArrayList<DocBoard.Sheet>()
@@ -193,7 +199,10 @@ object PdfImport {
                     b.eraseColor(Color.WHITE) // halaman PDF bisa transparan
                     page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     Canvas(b).drawRect(1.5f, 1.5f, b.width - 1.5f, b.height - 1.5f, edge)
-                    DocBoard.Sheet(BookBoard.photo(b, SHEET_SIDE), page.width / 72f * 25.4f, page.height / 72f * 25.4f)
+                    val id = BookBoard.photo(b, SHEET_SIDE)
+                    val lines = source?.let { s -> runCatching { s.lines(i, k) }.getOrNull() } ?: PdfText.extract(page, k)
+                    if (lines.isNotEmpty()) runCatching { PictureText.save(store, id, lines, b.width.toFloat(), b.height.toFloat()) }
+                    DocBoard.Sheet(id, page.width / 72f * 25.4f, page.height / 72f * 25.4f)
                 } finally {
                     b.recycle()
                 }
@@ -201,7 +210,7 @@ object PdfImport {
             if (part.size == per || i == total - 1) { each(part.toList()); part.clear() }
             onProgress(i + 1, total)
         }
-        total
+        return total
     }
 
     private suspend fun renderPages(

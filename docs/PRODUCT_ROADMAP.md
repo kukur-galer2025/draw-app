@@ -55,6 +55,9 @@ Arti status: **Verified** = dibuat, lolos tes, dan dicoba di emulator. **Impleme
 | Sinkron dan kolaborasi langsung | Verified | Diuji satu emulator dan klien uji, belum dua perangkat asli |
 | Penampil web | Verified | Membaca dan berkomentar |
 | Bantuan AI (ringkasan, kartu otomatis) | Verified | Gemini, dengan Groq dan OpenRouter sebagai cadangan. Dicoba dengan kunci asli dan catatan contoh |
+| Cari teks di dalam gambar | Verified | Dibaca di perangkat dengan ML Kit. Hanya huruf Latin cetak |
+| Tanya catatanku | Verified | Dicoba dengan kunci asli dan catatan contoh. Butuh server 0.19.0 |
+| Terjemahkan bagian terpilih | Verified | Tulisan, gambar, dan teks PDF. Butuh server 0.19.0 |
 | Menulis dari browser | Pending | |
 | Ekspor SVG dan ekspor sebagian halaman | Verified | |
 | Tabel | Verified | Sel diisi ketikan atau tulisan pena |
@@ -67,7 +70,7 @@ Sengaja tidak dibuat: format `.goodnotes` (tertutup), ekspor Anki, langganan, da
 ## Aturan fitur AI
 
 1. Aplikasi hanya memanggil server sendiri. Kunci API tersimpan di `.env` server, tidak pernah di APK.
-2. Panggilannya `POST /api/v1/ai/summary` dan `/ai/cards`. Rinciannya di README server.
+2. Panggilannya `POST /api/v1/ai/…` (ringkasan, kartu, diagram, tanya, terjemahan). Rinciannya di README server.
 3. Pengiriman pertama selalu meminta persetujuan, menyebutkan apa yang dikirim dan ke mana. Persetujuan berlaku per akun dan diminta lagi kalau daftar layanannya berubah.
 4. Tombolnya tidak ditampilkan selama server belum mengaktifkannya di `/config`.
 5. Urutannya Gemini, Groq, lalu OpenRouter. Yang kuotanya habis, sibuk, atau kuncinya ditolak dilewati otomatis, dan aplikasi menyebutkan siapa yang menjawab.

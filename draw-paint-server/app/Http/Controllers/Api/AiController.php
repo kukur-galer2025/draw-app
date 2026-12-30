@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 
 /**
- * Summaries, flashcards and diagrams from pages the app sends along (multipart: pages[i][image], pages[i][text],
- * language); a diagram can also come from a typed prompt. Works for notebooks that are not in the cloud too, and keeps
- * nothing.
+ * Summaries, flashcards, diagrams, answers and translations from pages the app sends along (multipart: pages[i][image],
+ * pages[i][text], language); a diagram can also come from a typed prompt. Works for notebooks that are not in the cloud
+ * too, and keeps nothing.
  */
 class AiController extends Controller
 {
@@ -22,6 +22,8 @@ class AiController extends Controller
     private const MAX_TEXT = 20000;
 
     private const MAX_PROMPT = 2000;
+
+    private const MAX_QUESTION = 500;
 
     public function __construct(private readonly NoteAi $ai) {}
 
@@ -45,6 +47,35 @@ class AiController extends Controller
                 'kind' => ['required', Rule::in(['auto', 'flow', 'mind', 'timeline'])],
                 'pages' => ['sometimes', 'array', 'min:1', 'max:'.config('collab.ai.max_pages')],
             ],
+        );
+    }
+
+    /** A question about the pages the app found and showed to the person. */
+    public function ask(Request $request): JsonResponse
+    {
+        return $this->answer(
+            $request,
+            fn (array $pages, string $language, array $data) => $this->ai->answer($pages, trim($data['question']), $language),
+            ['question' => ['required', 'string', 'max:'.self::MAX_QUESTION]],
+        );
+    }
+
+    /** Search words for a question, when the app found no page with its own words. */
+    public function terms(Request $request): JsonResponse
+    {
+        return $this->answer(
+            $request,
+            fn (array $pages, string $language, array $data) => $this->ai->terms(trim($data['question']), $language),
+            ['question' => ['required', 'string', 'max:'.self::MAX_QUESTION], 'pages' => ['prohibited']],
+        );
+    }
+
+    public function translate(Request $request): JsonResponse
+    {
+        return $this->answer(
+            $request,
+            fn (array $pages, string $language, array $data) => $this->ai->translate($pages[0], $data['to']),
+            ['to' => ['required', Rule::in(array_keys(NoteAi::LANGUAGES))], 'pages' => ['required', 'array', 'size:1']],
         );
     }
 

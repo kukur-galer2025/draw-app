@@ -17,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,14 +34,11 @@ import com.drawpaint.app.data.DiagramKind
 import com.drawpaint.app.data.DiagramLayout
 import com.drawpaint.app.data.Flashcards
 import com.drawpaint.app.data.PageSpan
-import com.drawpaint.app.data.cloud.ApiException
 import com.drawpaint.app.data.cloud.Cloud
 import com.drawpaint.app.data.cloud.NoteAi
 import com.drawpaint.app.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class AiTask { SUMMARY, CARDS }
@@ -79,15 +75,12 @@ internal fun AiSheet(
     onCards: (List<NoteAi.Card>) -> Unit, onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val me = cloud.account.user.collectAsState().value?.id ?: return
     var agreed by remember { mutableStateOf(settings.aiConsent) }
     val here = pages.indexOf(pageId).coerceAtLeast(0)
     var span by remember { mutableStateOf(AiPages.HERE) }
     var some by remember { mutableStateOf(PageSpan.format((here until minOf(pages.size, here + 3)).toList())) }
-    var progress by remember { mutableStateOf<String?>(null) }
-    var job by remember { mutableStateOf<Job?>(null) }
-    var trouble by remember { mutableStateOf<String?>(null) }
+    val call = rememberAiCall(cloud)
     var result by remember { mutableStateOf<AiResult?>(null) }
     var text by remember { mutableStateOf("") }
     val cards = remember { mutableStateListOf<NoteAi.Card>() }
@@ -101,35 +94,17 @@ internal fun AiSheet(
 
     fun run() {
         val list = chosen?.map(pages::get) ?: return
-        trouble = null
-        progress = tr("Menghubungi server…")
-        job = scope.launch {
-            try {
-                // Layanan yang dipakai server bisa bertambah: kalau begitu persetujuannya ditanyakan lagi sebelum ada yang dikirim.
-                cloud.checkAi(again = true)
-                val now = cloud.ai.value?.second
-                if (now?.consent(me) != agreed) {
-                    if (now == null) trouble = tr("Fitur AI belum aktif di server ini.")
-                    return@launch
-                }
-                if (task == AiTask.SUMMARY) NoteAi.summary(cloud.api, store, list, context.cacheDir) { progress = it }.let { text = it.content; result = AiResult.Summary(it.by) }
-                else NoteAi.cards(cloud.api, store, list, context.cacheDir) { progress = it }.let { a ->
-                    cards.clear(); cards.addAll(a.content.filterNot { it.front.lowercase() in known })
-                    result = AiResult.Cards(a.by)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Jatah harian juga berstatus 429, tapi menunggu sebentar tidak menolong.
-                trouble = if (e is ApiException && e.code?.startsWith("ai_") == true) e.message else cloudError(e)
-            } finally {
-                progress = null
+        call.send(me, agreed) { say ->
+            if (task == AiTask.SUMMARY) NoteAi.summary(cloud.api, store, list, context.cacheDir, say).let { text = it.content; result = AiResult.Summary(it.by) }
+            else NoteAi.cards(cloud.api, store, list, context.cacheDir, say).let { a ->
+                cards.clear(); cards.addAll(a.content.filterNot { it.front.lowercase() in known })
+                result = AiResult.Cards(a.by)
             }
         }
     }
 
-    progress?.let { say ->
-        WorkSheet(if (task == AiTask.SUMMARY) tr("Meringkas") else tr("Membuat kartu"), say, null) { job?.cancel() }
+    call.progress?.let { say ->
+        WorkSheet(if (task == AiTask.SUMMARY) tr("Meringkas") else tr("Membuat kartu"), say, null) { call.cancel() }
         return
     }
     val title = if (task == AiTask.SUMMARY) tr("Ringkas dengan AI") else tr("Buat kartu dengan AI")
@@ -150,7 +125,7 @@ internal fun AiSheet(
                 task == AiTask.SUMMARY -> PanelNote(tr("Tulisan tangan, ketikan, dan isi PDF ikut dibaca. Hasilnya bisa kamu perbaiki sebelum dipakai."))
                 else -> PanelNote(tr("Kamu bisa memeriksa, mengubah, dan membuang kartunya sebelum disimpan."))
             }
-            trouble?.let { Text(it, color = Danger, fontSize = 14.sp, lineHeight = 20.sp) }
+            Trouble(call.trouble)
         }
         text.isBlank() && done is AiResult.Summary || cards.isEmpty() && done is AiResult.Cards -> AppSheet(title, onDismiss, footer = {
             AppButton(tr("Tutup"), onDismiss, kind = ButtonKind.TEXT)
@@ -217,44 +192,22 @@ internal fun CardEditSheet(front: String, back: String, onDismiss: () -> Unit, o
 @Composable
 internal fun DiagramSheet(offer: NoteAi.Offer, cloud: Cloud, settings: AppSettings, store: ArtworkStore, pageId: String, onDismiss: () -> Unit, onDone: (BoardPlan) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val me = cloud.account.user.collectAsState().value?.id ?: return
     var agreed by remember { mutableStateOf(settings.aiConsent) }
     var prompt by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf<DiagramKind?>(null) }
     var here by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<String?>(null) }
-    var job by remember { mutableStateOf<Job?>(null) }
-    var trouble by remember { mutableStateOf<String?>(null) }
+    val call = rememberAiCall(cloud)
     if (agreed != offer.consent(me)) {
         AiConsent(offer, cloud, onDismiss) { agreed = offer.consent(me); settings.aiConsent = agreed }
         return
     }
-    fun run() {
-        trouble = null
-        progress = tr("Menghubungi server…")
-        job = scope.launch {
-            try {
-                // Layanan yang dipakai server bisa bertambah: kalau begitu persetujuannya ditanyakan lagi sebelum ada yang dikirim.
-                cloud.checkAi(again = true)
-                val now = cloud.ai.value?.second
-                if (now?.consent(me) != agreed || !now.diagram) {
-                    if (now?.diagram != true) trouble = tr("Fitur AI belum aktif di server ini.")
-                    return@launch
-                }
-                val made = NoteAi.diagram(cloud.api, store, prompt, kind, if (here) listOf(pageId) else emptyList(), context.cacheDir) { progress = it }.content
-                if (made.nodes.size < 2) trouble = tr("AI tidak menemukan yang bisa digambar. Coba tulis permintaannya lebih rinci.")
-                else onDone(withContext(Dispatchers.Default) { DiagramLayout.of(made, DiagramLayout.measured) })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                trouble = if (e is ApiException && e.code?.startsWith("ai_") == true) e.message else cloudError(e)
-            } finally {
-                progress = null
-            }
-        }
+    fun run() = call.send(me, agreed, { it.diagram }) { say ->
+        val made = NoteAi.diagram(cloud.api, store, prompt, kind, if (here) listOf(pageId) else emptyList(), context.cacheDir, say).content
+        if (made.nodes.size < 2) call.trouble = tr("AI tidak menemukan yang bisa digambar. Coba tulis permintaannya lebih rinci.")
+        else onDone(withContext(Dispatchers.Default) { DiagramLayout.of(made, DiagramLayout.measured) })
     }
-    progress?.let { say -> WorkSheet(tr("Membuat diagram"), say, null) { job?.cancel() }; return }
+    call.progress?.let { say -> WorkSheet(tr("Membuat diagram"), say, null) { call.cancel() }; return }
     AppSheet(tr("Diagram dari AI"), onDismiss, width = 560.dp, footer = {
         AppButton(tr("Batal"), onDismiss, kind = ButtonKind.TEXT)
         AppButton(tr("Buat diagram"), ::run, icon = "sparkle", enabled = prompt.isNotBlank() || here)
@@ -267,13 +220,13 @@ internal fun DiagramSheet(offer: NoteAi.Offer, cloud: Cloud, settings: AppSettin
         }
         SettingGroup(null) { ToggleRow(tr("Pakai isi halaman ini"), here, { here = it }, tr("Halaman yang terbuka ikut dikirim sebagai bahannya.")) }
         PanelNote(tr("Yang kamu tulis dikirim ke %1\$s. Jangan tulis hal rahasia, dan periksa hasilnya karena AI bisa salah.", offer.services.first()))
-        trouble?.let { Text(it, color = Danger, fontSize = 14.sp, lineHeight = 20.sp) }
+        Trouble(call.trouble)
     }
 }
 
 /** Persetujuan sebelum halaman pertama kali dikirim. Menyebut layanan yang benar-benar aktif di server. */
 @Composable
-private fun AiConsent(offer: NoteAi.Offer, cloud: Cloud, onDismiss: () -> Unit, onAgree: () -> Unit) {
+internal fun AiConsent(offer: NoteAi.Offer, cloud: Cloud, onDismiss: () -> Unit, onAgree: () -> Unit) {
     val context = LocalContext.current
     val backup = offer.services.drop(1)
     AppSheet(tr("Sebelum memakai AI"), onDismiss, width = 560.dp, footer = {
@@ -281,7 +234,7 @@ private fun AiConsent(offer: NoteAi.Offer, cloud: Cloud, onDismiss: () -> Unit, 
         AppButton(tr("Setuju dan lanjut"), onAgree)
     }) {
         Column(Modifier.fillMaxWidth().clip(Radii.card).border(1.dp, ChromeBorder, Radii.card)) {
-            InfoLine("pages", tr("Yang dikirim"), tr("Hanya halaman yang kamu pilih (gambarnya, teks PDF, dan ketikannya) dan permintaan yang kamu tulis. Nama, email, dan judul bukumu tidak ikut."))
+            InfoLine("pages", tr("Yang dikirim"), tr("Hanya halaman atau bagian yang kamu pilih (gambarnya, tulisannya, dan transkripnya) dan yang kamu tulis untuk AI. Nama, email, dan judul bukumu tidak ikut."))
             RowDivider()
             InfoLine("cloud", tr("Dikirim ke %1\$s", offer.services.first()),
                 if (backup.isEmpty()) tr("Lewat server Prima-Notes, yang tidak menyimpannya.") else tr("Lewat server Prima-Notes, yang tidak menyimpannya. Kalau sedang penuh, dikirim ke %1\$s.", backup.joinToString(tr(" atau "))))

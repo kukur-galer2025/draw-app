@@ -65,6 +65,9 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 51 | Buka halaman hasil PDF yang tadinya tidak bisa diganti, lalu Lainnya → Ganti kertas → Polos | Kertasnya jadi polos, tulisanmu tetap ada | |
 | 52 | Impor satu PowerPoint, pilih Sebagai gambar di papan tulis, lalu geser satu slide dan tulis di sampingnya | Semua slide berjajar dan tajam saat diperbesar | |
 | 53 | Buka papan tulis, Sisipkan → PDF, Word, atau PowerPoint → Sebagai gambar | Gambarnya masuk ke tempat kosong tanpa menutupi tulisanmu | |
+| 54 | Cari satu kata yang ada di slide PPT atau foto papan tulis | Halamannya muncul bertanda gambar, dan katanya tersorot saat dibuka | |
+| 55 | Lainnya → Tanya catatanku, tanyakan sesuatu yang pernah kamu catat | Jawabannya benar dan link sumbernya membuka halaman yang tepat | |
+| 56 | Lingkari satu kalimat tulisan tangan → Terjemahkan → Taruh di halaman | Terjemahannya tampil di dekatnya tanpa menutupi tulisan | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

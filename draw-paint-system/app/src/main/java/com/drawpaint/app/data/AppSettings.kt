@@ -69,6 +69,11 @@ class AppSettings(context: Context) : TabPrefs {
         get() = prefs.getString("ai_consent", "").orEmpty()
         set(v) = prefs.edit().putString("ai_consent", v).apply()
 
+    /** Bahasa tujuan terjemahan yang terakhir dipilih; kosong = bahasa aplikasinya. */
+    var translateTo: String
+        get() = prefs.getString("translate_to", "").orEmpty()
+        set(v) = prefs.edit().putString("translate_to", v).apply()
+
     /** Lingkaran ujung pena saat pen melayang. */
     var hoverCursor: Boolean
         get() = prefs.getBoolean("hover_cursor", true)

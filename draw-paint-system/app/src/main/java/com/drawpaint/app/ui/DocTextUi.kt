@@ -132,6 +132,8 @@ internal interface DocTextActions {
     /** Null = tidak ada tanda di teks yang dipilih. */
     val unmark: (() -> Unit)?
     fun card()
+    /** Null = pakai aplikasi penerjemah di perangkatnya. */
+    val translate: (() -> Unit)?
 }
 
 /** Pilihan teks di atas halaman: sorotan, dua pegangan, dan menu di dekatnya. [top] dan [bottom] = tepi yang tertutup bar. */
@@ -178,14 +180,14 @@ internal fun DocTextOverlay(pick: DocPick, engine: PaintEngine, colors: List<Int
                     IconAction("strike", tr("Coret")) { actions.line(true) }
                     actions.unmark?.let { IconAction("eraser", tr("Hapus tanda"), onClick = it) }
                 }
-                More(pick, if (canMark) actions::card else null)
+                More(pick, if (canMark) actions::card else null, actions.translate)
             }
         }
     }
 }
 
 @Composable
-private fun More(pick: DocPick, onCard: (() -> Unit)?) {
+private fun More(pick: DocPick, onCard: (() -> Unit)?, onTranslate: (() -> Unit)?) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
@@ -194,7 +196,7 @@ private fun More(pick: DocPick, onCard: (() -> Unit)?) {
             IconMenuItems(listOfNotNull(
                 ShelfOption("select_many", tr("Pilih semua teks")) { pick.all() },
                 onCard?.let { ShelfOption("cards", tr("Jadikan kartu"), onClick = it) },
-                ShelfOption("language", tr("Terjemahkan")) { send(context, Intent(Intent.ACTION_TRANSLATE).putExtra(Intent.EXTRA_TEXT, pick.chosen)) },
+                ShelfOption("language", tr("Terjemahkan")) { if (onTranslate != null) onTranslate() else send(context, Intent(Intent.ACTION_TRANSLATE).putExtra(Intent.EXTRA_TEXT, pick.chosen)) },
                 ShelfOption("search", tr("Cari di web")) { send(context, Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, pick.chosen.take(300))) },
                 ShelfOption("share", tr("Bagikan")) { send(context, Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, pick.chosen), null)) },
             )) { open = false }

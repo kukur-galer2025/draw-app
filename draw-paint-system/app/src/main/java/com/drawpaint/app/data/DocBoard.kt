@@ -36,7 +36,7 @@ object DocBoard {
         val board = notebooks.createEmpty(name, PaperSpec.board())
         val made = ArrayList<String>()
         try {
-            val total = PdfImport.sheets(context, uri, PER_BOARD, onProgress) { made.add(page(store, notebooks, board, it, made.size + 1)) }
+            val total = PdfImport.sheets(context, store, uri, PER_BOARD, onProgress) { made.add(page(store, notebooks, board, it, made.size + 1)) }
             return board.copy(pages = made, cover = Covers.auto(name).code(), shelfUpdatedAt = System.currentTimeMillis()).also(notebooks::save) to total
         } catch (e: Throwable) {
             notebooks.discard(board.copy(pages = made)); throw e
@@ -54,7 +54,7 @@ object DocBoard {
         var here = emptyList<Placed>()
         var parts = 0
         try {
-            val total = PdfImport.sheets(context, uri, PER_BOARD, onProgress) { part ->
+            val total = PdfImport.sheets(context, store, uri, PER_BOARD, onProgress) { part ->
                 if (onto && parts++ == 0) here = placed(part, nb.paper.forPage(true).pxPerMm) else made.add(page(store, notebooks, nb, part, nb.pages.size + made.size + 1))
             }
             if (made.isEmpty()) return Inserted(nb, null, here, total)

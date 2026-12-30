@@ -256,7 +256,7 @@ private fun listing(d: LibraryData, place: Place, query: String, sort: ShelfSort
 
 /** Beranda dan rak Prima-Notes. */
 @Composable
-internal fun LibraryScreen(lib: Library, host: SettingsHost, external: Int, unread: Int, release: AppRelease?, onReleaseClosed: () -> Unit) {
+internal fun LibraryScreen(lib: Library, host: SettingsHost, external: Int, unread: Int, release: AppRelease?, /** Null = AI-nya tidak aktif. */ onAsk: ((String) -> Unit)?, onReleaseClosed: () -> Unit) {
     val sh = rememberShell(lib)
     val s = lib.state
     LaunchedEffect(lib.version, external) { lib.load() }
@@ -287,12 +287,12 @@ internal fun LibraryScreen(lib: Library, host: SettingsHost, external: Int, unre
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     val shown = remember(data, s.place, s.query, s.sort) { listing(sh.data, s.place, s.query, s.sort) }
                     // Pengaturan punya judul dan tombol kembali sendiri.
-                    if (s.picked != null) PickBar(sh, shown, form) else if (s.place != Place.Settings || s.query.isNotBlank()) TopBar(sh, form, unread)
+                    if (s.picked != null) PickBar(sh, shown, form) else if (s.place != Place.Settings || s.query.isNotBlank()) TopBar(sh, form, unread, onAsk)
                     if (data == null) Box(Modifier.fillMaxSize()) // Sebentar; jangan sempat menampilkan "belum ada".
                     else key(if (s.query.isBlank()) s.place else SEARCH) {
                         Box(Modifier.weight(1f).fillMaxWidth().enterFade(Motion.SELECT)) {
                             when {
-                                s.query.isNotBlank() -> SearchPane(sh, data, shown, form, paneWidth)
+                                s.query.isNotBlank() -> SearchPane(sh, data, shown, form, paneWidth, onAsk)
                                 s.place == Place.Home -> HomePane(sh, data, form, paneWidth, unread, release, onReleaseClosed)
                                 s.place == Place.Templates -> TemplatesPane(sh, form, paneWidth)
                                 s.place == Place.Trash -> TrashPane(lib.store, lib.cloud, Modifier.padding(horizontal = side(form))) { lib.refresh() }
@@ -340,7 +340,7 @@ internal fun Busy(text: String) {
 // ================================================================ bar atas
 
 @Composable
-private fun TopBar(sh: Shell, form: Form, unread: Int) {
+private fun TopBar(sh: Shell, form: Form, unread: Int, onAsk: ((String) -> Unit)?) {
     val s = sh.state
     val signedIn = sh.lib.cloud.account.user.collectAsState().value != null
     Row(Modifier.fillMaxWidth().height(if (form == Form.PHONE) 64.dp else 76.dp).padding(horizontal = if (form == Form.PHONE) 12.dp else 28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -352,6 +352,7 @@ private fun TopBar(sh: Shell, form: Form, unread: Int) {
             SearchField(s.query, { s.query = it.take(60) }, tr("Cari buku, folder, atau tag"), Modifier.widthIn(max = if (form == Form.PHONE) Dp.Unspecified else 460.dp).fillMaxWidth(), refocus = sh.findBook,
                 onSearch = { if (s.query.isNotBlank()) sh.lib.actions.searchInside(s.query.trim()) })
         }
+        if (onAsk != null) IconBtn("ask", tr("Tanya catatanku"), { onAsk("") })
         if (signedIn) IconBtn("bell", if (unread > 0) tr("Notifikasi (%1\$s)", unread) else tr("Notifikasi"), sh.lib.actions.alerts, badge = unread)
         if (form != Form.PHONE) {
             var menu by remember { mutableStateOf(false) }
@@ -561,15 +562,16 @@ private fun FirstBook(sh: Shell) = EmptyState("book", tr("Mulai buku pertamamu")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SearchPane(sh: Shell, d: LibraryData, l: Listing, form: Form, width: Dp) {
+private fun SearchPane(sh: Shell, d: LibraryData, l: Listing, form: Form, width: Dp, onAsk: ((String) -> Unit)?) {
     val s = sh.state
     val side = side(form)
     val cols = if (s.list) 1 else columns(width - side * 2, CARD)
     LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize(), contentPadding = PaddingValues(side, 4.dp, side, 40.dp),
         horizontalArrangement = Arrangement.spacedBy(GAP), verticalArrangement = Arrangement.spacedBy(if (s.list) 2.dp else GAP)) {
         if (d.books.isNotEmpty()) full("isi") {
-            Box(Modifier.padding(bottom = 8.dp).clip(Radii.card).background(ChromeColor).border(1.dp, ChromeBorder, Radii.card).padding(4.dp)) {
-                InfoRow("search", tr("Cari \"%1\$s\" di isi catatan", s.query.trim()), tr("Tulisan tangan yang dikenali dan teks di dalam PDF"), { sh.lib.actions.searchInside(s.query.trim()) })
+            Column(Modifier.padding(bottom = 8.dp).clip(Radii.card).background(ChromeColor).border(1.dp, ChromeBorder, Radii.card).padding(4.dp)) {
+                InfoRow("search", tr("Cari \"%1\$s\" di isi catatan", s.query.trim()), tr("Tulisan tangan, PDF, gambar, dan transkrip"), { sh.lib.actions.searchInside(s.query.trim()) })
+                if (onAsk != null) InfoRow("ask", tr("Tanya \"%1\$s\" ke catatanmu", s.query.trim()), tr("Dijawab AI dari halaman yang kamu setujui"), { onAsk(s.query.trim()) })
             }
         }
         if (l.tags.isNotEmpty()) full("tag") {

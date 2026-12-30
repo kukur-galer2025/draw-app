@@ -114,7 +114,7 @@ class HandwritingRecognizer private constructor(val language: InkLanguage, priva
 object HandwritingIndex {
 
     /** Asal teks yang ditemukan. */
-    enum class Source { TEXT, INK, SPEECH }
+    enum class Source { TEXT, PICTURE, INK, SPEECH }
 
     /** [exact] = false: hanya mirip, mungkin tulisan yang salah terbaca. */
     class Hit(val notebook: Notebook, val pageIndex: Int, val pageId: String, val line: TextLine, val source: Source, val exact: Boolean = true)
@@ -190,16 +190,16 @@ object HandwritingIndex {
     }
 
     /**
-     * Cari [query] di [books]: teks ketikan dan teks asli PDF yang diimpor selalu dicari; tulisan tangan hanya bila [rec] ada.
-     * Halaman yang belum terindeks dikenali dulu (perlu model); [onProgress] (selesai, total) untuk halaman yang perlu dikenali.
+     * Cari [query] di [books]: teks ketikan, teks asli PDF, dan tulisan di dalam gambar selalu dicari; tulisan tangan hanya bila
+     * [rec] ada. Yang belum pernah dibaca dibaca dulu; [onProgress] (selesai, total) untuk halaman yang perlu itu.
      */
     suspend fun search(
-        store: ArtworkStore, books: List<Notebook>, query: String, rec: HandwritingRecognizer?,
+        store: ArtworkStore, books: List<Notebook>, query: String, rec: HandwritingRecognizer?, reader: PictureReader,
         onProgress: (Int, Int) -> Unit, onHit: (Hit) -> Unit,
     ) {
         val q = TextMatch.normalize(query)
         val lang = rec?.language
-        val todo = if (lang == null) 0 else books.sumOf { nb -> nb.pages.count { needsIndex(store, it, lang) } }
+        val todo = books.flatMap { it.pages }.filterTo(HashSet()) { (lang != null && needsIndex(store, it, lang)) || PictureText.unread(store, it) }
         var done = 0
         for (nb in books) {
             nb.pages.forEachIndexed { i, pageId ->
@@ -207,13 +207,14 @@ object HandwritingIndex {
                 (TypedText.of(store, pageId) + PdfText.load(store.dir(pageId))).forEach { line ->
                     if (TextMatch.normalize(line.text).contains(q)) onHit(Hit(nb, i, pageId, line, Source.TEXT))
                 }
-                if (rec == null || lang == null) return@forEachIndexed
-                val needed = needsIndex(store, pageId, lang)
-                val text = runCatching { page(store, pageId, rec) }.getOrNull()
-                if (needed) { done++; onProgress(done, todo) }
+                PictureText.of(store, pageId, nb.paper, reader).forEach { line ->
+                    if (TextMatch.normalize(line.text).contains(q)) onHit(Hit(nb, i, pageId, line, Source.PICTURE))
+                }
+                val text = if (rec == null) null else runCatching { page(store, pageId, rec) }.getOrNull()
                 text?.lines?.forEach { line ->
                     if (TextMatch.matches(line, q)) onHit(Hit(nb, i, pageId, line, Source.INK, TextMatch.exact(line, q)))
                 }
+                if (pageId in todo) onProgress(++done, todo.size)
             }
             transcriptHits(store, nb, query, onHit)
         }
@@ -223,17 +224,25 @@ object HandwritingIndex {
      * Ucapan di transkrip rekaman yang cocok; diarahkan ke tulisan yang dibuat pada detik itu
      * (ucapan tanpa tulisan di dekatnya tidak punya halaman, jadi dilewati).
      */
-    private fun transcriptHits(store: ArtworkStore, nb: Notebook, query: String, onHit: (Hit) -> Unit) {
+    private fun transcriptHits(store: ArtworkStore, nb: Notebook, query: String, onHit: (Hit) -> Unit) =
+        speech(store, nb, { TranscriptSearch.matches(it, query) }) { index, id, line -> onHit(Hit(nb, index, id, line, Source.SPEECH)) }
+
+    /** Semua ucapan di rekaman [nb], per halaman yang ditulis pada saat itu. */
+    fun spoken(store: ArtworkStore, nb: Notebook): Map<String, List<TextLine>> = HashMap<String, ArrayList<TextLine>>().also { out ->
+        speech(store, nb, { it.segments }) { _, id, line -> out.getOrPut(id) { ArrayList() }.add(line) }
+    }
+
+    private fun speech(store: ArtworkStore, nb: Notebook, pick: (Transcript) -> List<TranscriptSegment>, each: (Int, String, TextLine) -> Unit) {
         if (nb.recordings.isEmpty()) return
         val notebooks = NotebookStore(store)
         val marks = notebooks.marks(nb)
         for (rec in nb.recordings) {
             val t = Transcript.load(notebooks, nb, rec.id) ?: continue
-            for (seg in TranscriptSearch.matches(t, query)) {
+            for (seg in pick(t)) {
                 val mark = TranscriptSearch.nearestMark(marks, rec.id, seg.startMs) ?: continue
                 val index = nb.pages.indexOf(mark.pageId)
                 if (index < 0) continue
-                onHit(Hit(nb, index, mark.pageId, TextLine(listOf(seg.text), floatArrayOf(mark.l, mark.t, mark.r, mark.b)), Source.SPEECH))
+                each(index, mark.pageId, TextLine(listOf(seg.text), floatArrayOf(mark.l, mark.t, mark.r, mark.b)))
             }
         }
     }

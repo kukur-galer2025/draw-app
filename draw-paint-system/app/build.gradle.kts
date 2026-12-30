@@ -17,8 +17,8 @@ android {
         applicationId = "com.drawpaint.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 18
-        versionName = "0.18.0"
+        versionCode = 19
+        versionName = "0.19.0"
         // POCO Pad M1 dan HP Android memakai ARM; library x86 (untuk emulator) tidak ikut supaya APK lebih kecil.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         // Khusus mencoba di emulator PC: gradlew assembleDebug -Pemulator
@@ -75,6 +75,8 @@ dependencies {
 
     // Pengenalan tulisan tangan di perangkat (cari tulisan, ubah ke teks). Model bahasa diunduh sekali, lalu offline.
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
+    // Tulisan di dalam foto dan slide, dibaca di perangkat. Modelnya ikut di APK.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     // Pindai dokumen dengan kamera (deteksi tepi, luruskan, bersihkan). Modulnya dipasang Google Play services.
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 

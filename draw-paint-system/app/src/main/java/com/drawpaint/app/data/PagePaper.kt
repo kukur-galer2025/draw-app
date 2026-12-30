@@ -73,6 +73,9 @@ sealed interface PagePaper : Closeable {
         /** Gambar atau isi PDF halaman di [dir] sudah diganti kertas biasa, jadi teks dokumennya tidak ada lagi di sana. */
         internal fun replaced(dir: File): Boolean = File(dir, FILE).exists() && original(dir)?.let { PdfSource.print(dir, it.layer) != it.crc } == true
 
+        /** Kertas halaman di [dir] sejak awal digambar dari pola, jadi tidak mungkin berupa foto atau hasil pindai. */
+        internal fun neverPicture(dir: File): Boolean = noted(dir).isNotEmpty() && original(dir) == null && !File(dir, PdfSource.MARK).exists()
+
         /** Catatan halaman [from] untuk salinannya yang diputar [degrees] di [to]. */
         internal fun turned(from: File, to: File, degrees: Int) {
             val all = noted(from).map { it.copy(turn = Math.floorMod(it.turn + degrees, 360)) }

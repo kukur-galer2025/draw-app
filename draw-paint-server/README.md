@@ -66,6 +66,9 @@ DB_CONNECTION=mysql DB_DATABASE=drawpaint_test DB_USERNAME=root $PHP vendor/bin/
 | GET/DELETE | `/conversions/{id}` | `status` (`uploading`, `queued`, `running`, `done`, `failed`), `ahead`, `error` / hapus dokumen dan hasilnya |
 | GET | `/conversions/{id}/pdf` | Hasilnya. Yang tidak dihapus aplikasi dibersihkan server |
 | POST | `/ai/summary`, `/ai/cards` | Multipart: `language` (`id`, `en`), `pages[i][image]` (JPEG/PNG/WebP, maks. 2 MB), `pages[i][text]`; maks. 10 halaman, 6 permintaan per menit. Jawaban `{overview, points[], by, left}` atau `{cards: [{page, front, back}], by, left}` (`page` dari 0, `by` = layanan yang menjawab). Gagal: `code` = `ai_off`, `ai_busy`, `ai_quota`, `ai_daily`, `ai_blocked`, `ai_incomplete` |
+| POST | `/ai/ask` | Seperti di atas, ditambah `question` (maks. 500 huruf). Jawaban `{found, answer, pages[], by, left}`; `pages` dari 0, `found` = false kalau jawabannya tidak ada di halaman yang dikirim |
+| POST | `/ai/terms` | `language`, `question`, tanpa halaman. Jawaban `{terms[], by, left}`: kata untuk dicari di perangkat |
+| POST | `/ai/translate` | Tepat satu halaman (bagian yang dipilih) dan `to` (salah satu `ai.translate` di `/config`). Jawaban `{source, translation, by, left}` |
 | GET/POST | `/stories` | Link cerita yang masih berlaku / mulai membuat: `{title, days, pages, length_ms, voice, files:{nama: ukuran}}`. Nama file: `cerita` (JSON goresan), `{n}-awal` dan `{n}-akhir` (WebP per halaman, `n` dari 0), `suara` (MP4/AAC, kalau `voice`). `/config` memuat `stories` = `{max_pages, max_mb}` |
 | PUT | `/stories/{id}/files/{nama}?offset=N` | Isi file mentah berurutan, maks. 8 MB per potongan. Mengulang potongan aman |
 | POST | `/stories/{id}/publish` | Isinya diperiksa, lalu link mulai berlaku. Jawaban memuat `url` |

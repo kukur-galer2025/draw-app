@@ -1,5 +1,15 @@
 # Catatan perubahan
 
+## 0.19.0 (30 Desember 2026)
+
+- **Teks di dalam gambar kini bisa dicari**: slide yang diimpor sebagai gambar, foto papan tulis, tangkapan layar, dan PDF hasil pindaian. Hasilnya bertanda gambar, dan ketukannya langsung menuju letak kata itu. Gambarnya dibaca di perangkat, tidak dikirim ke mana pun.
+- **Tanya catatanku**: tanya dengan kalimat biasa dari rak atau dari dalam buku. Jawabannya disusun AI dari catatanmu sendiri, lengkap dengan link ke halaman sumbernya. Sebelum dikirim, kamu bisa melihat dan membuang halaman yang akan dipakai.
+- **Terjemahkan bagian terpilih**: pilih tulisan tangan, gambar, atau teks PDF, lalu **Terjemahkan**. Hasilnya bisa disalin atau ditaruh di tempat kosong di dekatnya. Ada sepuluh bahasa.
+- Hasil pencarian muncul sedikit demi sedikit, tidak menunggu semua halaman selesai dibaca.
+- Di bilah pilihan tulisan, **Ingatkan** pindah ke menu **Lainnya** supaya semua tombolnya muat.
+
+Tanya catatanku dan Terjemahkan butuh akun, internet, dan server 0.19.0.
+
 ## 0.18.0 (30 Desember 2026)
 
 - **PDF, PowerPoint, dan Word kini bisa masuk sebagai gambar di papan tulis.** Setiap mengimpor, kamu memilih: **Sebagai halaman** seperti sebelumnya, atau **Sebagai gambar di papan tulis**.

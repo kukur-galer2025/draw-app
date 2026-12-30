@@ -146,6 +146,7 @@ fun DrawPaintRoot(
 
     // ================================================================ cloud
     val cloud = remember { Cloud.get(context) }
+    val aiOffer = rememberAiOffer(cloud)
     val cloudUser by cloud.account.user.collectAsState()
     var linkVersion by remember { mutableIntStateOf(0) }
     /** Buku yang sedang dibagikan (dari rak atau dari dalam buku). */
@@ -162,6 +163,8 @@ fun DrawPaintRoot(
     var openFocus by remember { mutableStateOf<Pair<String, FloatArray>?>(null) }
     /** Kata yang dicari di isi semua buku; null = pencarian tertutup. */
     var searching by remember { mutableStateOf<String?>(null) }
+    var asking by remember { mutableStateOf(false) }
+    val askState = remember { AskState() }
 
     val session = remember(openNotebook?.id, cloudUser?.id, linkVersion) {
         val book = openNotebook
@@ -470,7 +473,7 @@ fun DrawPaintRoot(
             }
         }
     } else if (current == null) {
-        LibraryScreen(lib, host, shelfVersion, unread, release) { release?.let { AppUpdate(context).dismiss(it) }; release = null }
+        LibraryScreen(lib, host, shelfVersion, unread, release, if (aiOffer?.ask == true) ({ q -> if (q.isNotEmpty()) { askState.again(); askState.question = q }; asking = true }) else null) { release?.let { AppUpdate(context).dismiss(it) }; release = null }
     } else {
         key(current) {
             EditorScreen(
@@ -522,6 +525,12 @@ fun DrawPaintRoot(
             searching = null
             openBook(hit.notebook, hit.pageIndex, hit.pageId to hit.line.bounds)
         }
+    }
+    if (asking && aiOffer?.ask == true) AskSheet(
+        aiOffer, cloud, settings, store, askState, here = null, books = { notebooks.list().filterNot { it.locked } }, onDismiss = { asking = false },
+    ) { hit ->
+        asking = false
+        openBookChecked(hit.page.notebook, hit.page.index, hit.line?.let { hit.page.id to it.bounds })
     }
     if (alertsOpen) AlertsSheet(
         cloud, onOpen = { alertsOpen = false; openComment(it) },

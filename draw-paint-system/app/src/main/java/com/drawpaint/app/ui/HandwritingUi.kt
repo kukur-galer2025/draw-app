@@ -25,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +46,7 @@ import com.drawpaint.app.data.HandwritingIndex
 import com.drawpaint.app.data.HandwritingRecognizer
 import com.drawpaint.app.data.InkLanguage
 import com.drawpaint.app.data.Notebook
+import com.drawpaint.app.data.PictureReader
 import com.drawpaint.app.data.TextMatch
 import com.drawpaint.app.data.reasonOf
 import com.drawpaint.app.tr
@@ -131,7 +131,9 @@ internal fun SearchPane(store: ArtworkStore, books: List<Notebook>, query: Strin
     var hits by remember { mutableStateOf<List<HandwritingIndex.Hit>>(emptyList()) }
     var progress by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf<String?>(null) }
-    var at by remember { mutableIntStateOf(-1) }
+    var at by remember { mutableStateOf<HandwritingIndex.Hit?>(null) }
+    val reader = remember { PictureReader() }
+    DisposableEffect(reader) { onDispose { reader.close() } }
     // Isi buku berubah selama menulis; yang penting halaman mana saja yang dicari.
     val pages = books.map { it.id to it.pages }
 
@@ -142,17 +144,22 @@ internal fun SearchPane(store: ArtworkStore, books: List<Notebook>, query: Strin
         if (q.length < 2) { hits = emptyList(); searched = null; progress = null; return@LaunchedEffect }
         delay(300) // tunggu selesai mengetik
         val found = ArrayList<HandwritingIndex.Hit>()
+        fun show() {
+            hits = synchronized(found) { found.toList() }.sortedWith(compareBy({ !it.exact }, { books.indexOfFirst { b -> b.id == it.notebook.id } }, { it.pageIndex }, { it.line.bounds[1] }))
+            searched = q
+        }
+        at = null
         try {
             withContext(Dispatchers.IO) {
-                HandwritingIndex.search(store, books, q, rec,
-                    onProgress = { done, total -> progress = tr("Mengenali tulisan: halaman %1\$s dari %2\$s (sekali saja)", done, total) },
+                HandwritingIndex.search(store, books, q, rec, reader,
+                    // Yang sudah ketemu langsung tampil selama sisanya masih dibaca.
+                    onProgress = { done, total -> show(); progress = tr("Membaca halaman %1\$s dari %2\$s (sekali saja)", done, total) },
                     onHit = { h -> synchronized(found) { found.add(h) } })
             }
         } finally {
             progress = null
         }
-        hits = found.sortedWith(compareBy({ !it.exact }, { books.indexOfFirst { b -> b.id == it.notebook.id } }, { it.pageIndex }, { it.line.bounds[1] }))
-        searched = q; at = -1
+        show()
     }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -162,7 +169,7 @@ internal fun SearchPane(store: ArtworkStore, books: List<Notebook>, query: Strin
         ModelStatus(model)
         progress?.let { Working(it) }
         when {
-            searched == null -> PanelNote(tr("Yang dicari: tulisan tangan, teks ketikan, teks PDF, dan transkrip rekaman."))
+            searched == null -> PanelNote(tr("Yang dicari: tulisan tangan, teks ketikan, teks PDF, tulisan di dalam gambar, dan transkrip rekaman."))
             hits.isEmpty() -> if (progress == null) EmptyState("search", tr("Tidak ditemukan"), tr("Tulisan yang sangat miring atau bertumpuk bisa terbaca lain. Coba kata yang lebih pendek."), Modifier.align(Alignment.CenterHorizontally))
             else -> {
                 val exact = hits.count { it.exact }
@@ -170,8 +177,8 @@ internal fun SearchPane(store: ArtworkStore, books: List<Notebook>, query: Strin
                 LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(hits) { i, h ->
                         if (i == exact && i > 0) ResultTitle(tr("Mirip"), Modifier.padding(top = 12.dp, bottom = 6.dp))
-                        HitRow(h, searched.orEmpty(), showBook, i == at) {
-                            at = i
+                        HitRow(h, searched.orEmpty(), showBook, h === at) {
+                            at = h
                             focus.clearFocus() // papan ketik menutupi tempat yang dituju
                             onOpen(h)
                         }
@@ -193,7 +200,7 @@ private fun HitRow(h: HandwritingIndex.Hit, query: String, showBook: Boolean, se
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(32.dp).background(AccentSelected, CircleShape), contentAlignment = Alignment.Center) {
-            val icon = when (h.source) { HandwritingIndex.Source.TEXT -> "text"; HandwritingIndex.Source.INK -> "pen"; HandwritingIndex.Source.SPEECH -> "record" }
+            val icon = when (h.source) { HandwritingIndex.Source.TEXT -> "text"; HandwritingIndex.Source.PICTURE -> "image"; HandwritingIndex.Source.INK -> "pen"; HandwritingIndex.Source.SPEECH -> "record" }
             Icon(ToolIcons.of(icon), null, Modifier.size(16.dp), tint = AccentStrong)
         }
         Column(Modifier.weight(1f)) {

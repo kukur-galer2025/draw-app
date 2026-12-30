@@ -34,6 +34,7 @@
   <h2>Layanan Google yang dipakai aplikasi</h2>
   <ul>
     <li><strong>Pengenal tulisan tangan (ML Kit):</strong> model diunduh sekali lalu berjalan di perangkat. Tulisanmu tidak dikirim.</li>
+    <li><strong>Pembaca teks di gambar (ML Kit):</strong> membaca kata di gambar dan halaman pindaian supaya bisa dicari. Berjalan di perangkat. Gambarmu tidak dikirim.</li>
     <li><strong>Pemindai dokumen (Google Play services):</strong> berjalan di perangkat. Hasil pindaian langsung masuk ke aplikasi.</li>
     <li><strong>Transkrip rekaman:</strong> memakai pengenal suara Android. Kalau model bahasa tersedia di perangkat, audio tidak keluar dari perangkat. Kalau tidak, aplikasi meminta izinmu dulu sebelum audio dikirim ke pengenal suara online Google.</li>
     <li><strong>Pilihan huruf (Google Fonts):</strong> huruf yang kamu pilih diunduh sekali dari server Google. Google menerima nama huruf dan alamat IP-mu, bukan tulisanmu.</li>
@@ -42,9 +43,9 @@
   <p>Google dapat mengumpulkan data penggunaan dan diagnostik dari layanan tersebut sesuai <a href="https://policies.google.com/privacy" rel="noopener">Kebijakan Privasi Google</a>.</p>
 
   <h2 id="ai">Fitur AI (opsional)</h2>
-  <p>Ringkasan halaman, kartu hafalan otomatis, dan diagram dibuat oleh layanan AI dari luar: Google Gemini, dengan Groq dan OpenRouter sebagai cadangan kalau Gemini sedang penuh. Aplikasi menampilkan layanan mana saja yang aktif. Fitur ini hanya berjalan kalau kamu menekan tombolnya, dan aplikasi meminta persetujuanmu dulu sebelum pemakaian pertama.</p>
+  <p>Ringkasan halaman, kartu hafalan otomatis, diagram, jawaban atas pertanyaanmu tentang catatan, dan terjemahan dibuat oleh layanan AI dari luar: Google Gemini, dengan Groq dan OpenRouter sebagai cadangan kalau Gemini sedang penuh. Aplikasi menampilkan layanan mana saja yang aktif. Fitur ini hanya berjalan kalau kamu menekan tombolnya, dan aplikasi meminta persetujuanmu dulu sebelum pemakaian pertama.</p>
   <ul>
-    <li><strong>Yang dikirim:</strong> gambar halaman yang kamu pilih, beserta teks PDF dan teks ketikan di halaman itu. Untuk diagram, juga permintaan yang kamu ketik. Nama, email, dan judul bukumu tidak ikut dikirim.</li>
+    <li><strong>Yang dikirim:</strong> gambar halaman yang kamu pilih, beserta teks PDF dan teks ketikan di halaman itu. Untuk diagram, juga permintaan yang kamu ketik. Untuk pertanyaan, juga pertanyaanmu dan transkrip rekaman yang cocok; aplikasi menampilkan daftar halaman yang akan dikirim dan kamu bisa membuangnya dulu. Untuk terjemahan, hanya bagian yang kamu pilih. Nama, email, dan judul bukumu tidak ikut dikirim.</li>
     <li><strong>Di server kami:</strong> halaman hanya diteruskan ke layanan AI, tidak disimpan dan tidak dicatat di log. Kami hanya menghitung berapa kali kamu memakainya hari itu.</li>
     <li><strong>Di layanan AI:</strong> kami memakai versi gratisnya. Google dapat memakai halaman dan jawabannya untuk mengembangkan produknya, dan peninjau manusia dapat membacanya. OpenRouter meneruskan halaman ke pembuat model gratis yang juga dapat memakainya untuk melatih AI. Jangan pakai fitur ini untuk catatan rahasia atau data pribadi. Lihat <a href="https://aistudio.google.com/docs/terms" rel="noopener">ketentuan Gemini API</a>, <a href="https://groq.com/privacy-policy" rel="noopener">privasi Groq</a>, dan <a href="https://openrouter.ai/privacy" rel="noopener">privasi OpenRouter</a>.</li>
     <li><strong>Usia:</strong> fitur AI hanya untuk pengguna berusia 18 tahun ke atas.</li>
