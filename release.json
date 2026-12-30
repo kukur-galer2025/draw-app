@@ -1,11 +1,11 @@
 {
-  "version_code": 18,
-  "version_name": "0.18.0",
-  "size": 22295936,
-  "sha256": "2e73365ba1a2126f889ae35c852732e527b98629f67e597d0ecdff8870ecb123",
+  "version_code": 19,
+  "version_name": "0.19.0",
+  "size": 42000544,
+  "sha256": "a3efc38c7305b8d598a983fd7f7c536b8032ee0797776020c8b9fac4961e2578",
   "notes": [
-    "PDF, PowerPoint, dan Word bisa masuk sebagai gambar di papan tulis yang luas",
-    "Setiap impor, kamu memilih: sebagai halaman atau sebagai gambar",
-    "Gambarnya bisa digeser, diperbesar, dan ditulisi"
+    "Teks di dalam slide, foto, dan pindaian kini bisa dicari",
+    "Tanya catatanku: jawaban dari catatanmu sendiri, dengan link ke halamannya",
+    "Terjemahkan tulisan, gambar, atau teks PDF yang kamu pilih"
   ]
 }
