@@ -54,16 +54,36 @@ sealed interface PagePaper : Closeable {
         private const val KEPT = 6
 
         /** Catat kertas halaman, baru dibuat atau baru diganti. */
-        fun note(dir: File, used: Used) = write(dir, used, noted(dir).filter { it != used }.take(KEPT))
+        fun note(dir: File, used: Used) = write(dir, used, noted(dir).filter { it != used }.take(KEPT), original(dir))
+
+        /** Seperti [note], untuk halaman [id] yang kertasnya tadinya PDF atau gambar. Dipanggil sebelum isinya diganti. */
+        fun noteReplaced(store: ArtworkStore, id: String, used: Used) {
+            val dir = store.dir(id)
+            val was = original(dir) ?: layer(store.meta(id))?.let { Original(it.id, PdfSource.print(dir, it.id)) }
+            write(dir, used, noted(dir).filter { it != used }.take(KEPT), was)
+        }
+
+        /** Sidik layer kertas sebelum gambarnya diganti pola: kalau penggantiannya diurungkan, sidiknya cocok lagi. */
+        private class Original(val layer: String, val crc: Long)
+
+        private fun original(dir: File): Original? = runCatching {
+            JSONObject(File(dir, FILE).readText()).optJSONObject("was")?.let { Original(it.getString("layer"), it.getLong("crc")) }
+        }.getOrNull()
+
+        /** Gambar atau isi PDF halaman di [dir] sudah diganti kertas biasa, jadi teks dokumennya tidak ada lagi di sana. */
+        internal fun replaced(dir: File): Boolean = File(dir, FILE).exists() && original(dir)?.let { PdfSource.print(dir, it.layer) != it.crc } == true
 
         /** Catatan halaman [from] untuk salinannya yang diputar [degrees] di [to]. */
         internal fun turned(from: File, to: File, degrees: Int) {
             val all = noted(from).map { it.copy(turn = Math.floorMod(it.turn + degrees, 360)) }
-            if (all.isNotEmpty()) write(to, all.first(), all.drop(1))
+            if (all.isNotEmpty()) write(to, all.first(), all.drop(1), null)
         }
 
-        private fun write(dir: File, used: Used, before: List<Used>) {
-            File(dir, FILE).writeText(used.toJson().apply { if (before.isNotEmpty()) put("before", JSONArray(before.map { it.toJson() })) }.toString())
+        private fun write(dir: File, used: Used, before: List<Used>, was: Original?) {
+            File(dir, FILE).writeText(used.toJson().apply {
+                if (before.isNotEmpty()) put("before", JSONArray(before.map { it.toJson() }))
+                if (was != null) put("was", JSONObject().put("layer", was.layer).put("crc", was.crc))
+            }.toString())
         }
 
         /** Yang tercatat, terbaru dulu. */
@@ -83,8 +103,9 @@ sealed interface PagePaper : Closeable {
             val layer = layer(meta) ?: return null
             val paper = paper.forPage(OpenBoard.has(meta))
             PdfSource.of(store.dir(id))?.let { s ->
-                val file = PdfSource.file(store, s.key)?.takeIf { it.exists() } ?: return null
-                return if (s.fits(meta) && PdfSource.print(store, id, layer.id) == s.paper) PdfPaper(file, s) else null
+                if (PdfSource.print(store.dir(id), layer.id) == s.paper) return PdfSource.file(store, s.key)?.takeIf { it.exists() && s.fits(meta) }?.let { PdfPaper(it, s) }
+                // Isinya sudah dilukisi, atau diganti kertas lain yang tercatat.
+                if (noted(store.dir(id)).isEmpty()) return null
             }
             return made(store, id, meta, layer, paper)?.takeIf { it.used.template.isEmpty() && (!it.used.paper.plain || it.used.paper.size.open) }?.let { DrawnPaper(it.used, it.w, it.h) }
         }
@@ -95,12 +116,19 @@ sealed interface PagePaper : Closeable {
         /** Kertas halaman [id] sekarang. [book] = kertas bukunya. Membaca berkas: jangan dari thread utama. */
         fun sheet(store: ArtworkStore, id: String, book: PaperSpec): Sheet {
             val meta = store.meta(id)
-            if (PdfSource.of(store.dir(id)) != null) return Sheet.Pdf
             val color = PaperColor.custom(meta.background)
             val book = book.forPage(OpenBoard.has(meta))
-            val layer = layer(meta) ?: return Sheet.Drawn(Used(book.copy(pattern = PaperPattern.BLANK, gap = 0f, texture = PaperTexture.SMOOTH, color = color)), true)
+            val layer = layer(meta)
+            if (PdfSource.of(store.dir(id))?.let { s -> layer != null && PdfSource.print(store.dir(id), layer.id) == s.paper || noted(store.dir(id)).isEmpty() } == true) return Sheet.Pdf
+            if (layer == null) return Sheet.Drawn(Used(book.copy(pattern = PaperPattern.BLANK, gap = 0f, texture = PaperTexture.SMOOTH, color = color)), true)
             val made = made(store, id, meta, layer, book, templates = true) ?: return Sheet.Picture
             return Sheet.Drawn(made.used.copy(paper = made.used.paper.copy(color = color)), made.w == meta.width && made.h == meta.height)
+        }
+
+        /** Kertas seukuran halaman [id] untuk menggantikan gambar atau isi PDF-nya. [book] = kertas bukunya. */
+        fun blank(store: ArtworkStore, id: String, book: PaperSpec): PaperSpec {
+            val meta = store.meta(id)
+            return book.forPage(OpenBoard.has(meta)).copy(color = PaperColor.custom(meta.background)).covering(meta.width, meta.height)
         }
 
         /**
@@ -158,7 +186,7 @@ sealed interface PagePaper : Closeable {
         class Drawn(val used: Used, val whole: Boolean) : Sheet
         /** Halaman aslinya dari PDF. */
         data object Pdf : Sheet
-        /** Berupa gambar: hasil pindai, atau kertas yang sudah dilukisi. */
+        /** Berupa gambar: hasil pindai, PDF dari perangkat lain, atau kertas yang sudah dilukisi. */
         data object Picture : Sheet
     }
 }

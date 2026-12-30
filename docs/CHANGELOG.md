@@ -1,5 +1,11 @@
 # Catatan perubahan
 
+## 0.17.1 (30 Desember 2026)
+
+- **Ganti kertas kini bisa di halaman hasil PDF, pindaian, dan gambar.** Dulu pilihannya terkunci dan hanya berlaku untuk halaman lain. Tulisanmu tetap ada, bisa diurungkan, dan isi lamanya tersimpan di Riwayat versi.
+- **Semua halaman** tetap tidak menyentuh isi PDF dan gambar. Di buku papan tulis, hasilnya sekarang diberitahukan.
+- Pratinjau Ganti kertas di buku papan tulis memakai ukuran halaman yang sebenarnya, bukan persegi.
+
 ## 0.17.0 (29 Desember 2026)
 
 ### Papan tulis

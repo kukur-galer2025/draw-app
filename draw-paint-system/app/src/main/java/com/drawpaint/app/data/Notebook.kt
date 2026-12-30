@@ -248,20 +248,23 @@ class NotebookStore(private val store: ArtworkStore) {
 
     /**
      * Ganti kertas halaman yang tidak sedang terbuka di editor menjadi [to] seukuran halamannya sendiri; tulisannya tetap.
-     * [book] = kertas bukunya, [adapt] = warna tulisan ikut disesuaikan kalau kertasnya berganti gelap-terang. False = kertasnya
-     * dari PDF atau berupa gambar, jadi dibiarkan.
+     * [book] = kertas bukunya, [adapt] = warna tulisan ikut disesuaikan kalau kertasnya berganti gelap-terang. Kertas dari PDF
+     * atau berupa gambar hanya diganti kalau [pictures]; hasilnya false kalau dibiarkan.
      */
-    fun changePaper(pageId: String, book: PaperSpec, to: PagePaper.Used, adapt: Boolean): Boolean {
-        val now = PagePaper.sheet(store, pageId, book) as? PagePaper.Sheet.Drawn ?: return false
-        val next = to.copy(paper = to.paper.onSheet(now.used.paper))
+    fun changePaper(pageId: String, book: PaperSpec, to: PagePaper.Used, adapt: Boolean, pictures: Boolean = false): Boolean {
+        val now = (PagePaper.sheet(store, pageId, book) as? PagePaper.Sheet.Drawn)?.used?.paper
+        if (now == null && !pictures) return false
+        val old = now ?: PagePaper.blank(store, pageId, book)
+        val next = to.copy(paper = to.paper.onSheet(old))
         val meta = store.meta(pageId)
         val image = next.image(store, meta.width, meta.height)
         try {
-            store.repaint(pageId, PAPER_LAYER, image, next.paper.color.argb, looksOn(next.paper.color), if (adapt) now.used.paper.color.flipTo(next.paper.color) else null)
+            if (now == null) replacing(store, pageId, next)
+            store.repaint(pageId, PAPER_LAYER, image, next.paper.color.argb, looksOn(next.paper.color), if (adapt) old.color.flipTo(next.paper.color) else null)
         } finally {
             image?.recycle()
         }
-        store.writing(pageId) { PagePaper.note(store.dir(pageId), next) }
+        if (now != null) store.writing(pageId) { PagePaper.note(store.dir(pageId), next) }
         Flatten.thumb(store, pageId)
         return true
     }
@@ -480,6 +483,13 @@ class NotebookStore(private val store: ArtworkStore) {
         const val FILE = "notebook.json"
         private val LOCK = Any()
         private val LATEST = ConcurrentHashMap<String, Notebook>()
+
+        /** Sebelum isi PDF atau gambar halaman [page] diganti kertas [next]: isi lamanya disimpan sebagai versi. */
+        fun replacing(store: ArtworkStore, page: String, next: PagePaper.Used) {
+            store.createVersion(page, tr("Sebelum ganti kertas"))
+            store.writing(page) { PagePaper.noteReplaced(store, page, next) }
+        }
+
         /**
          * Layer Stabilo (di bawah, warna lembut) + Tinta halaman baru. Dengan tinta vektor keduanya menyimpan goresan
          * sebagai data: penghapus menghapus goresan utuh, warnanya bisa diganti, dan tetap tajam saat di-zoom.

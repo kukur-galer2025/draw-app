@@ -13,6 +13,8 @@ import com.drawpaint.app.trMany
 import org.json.JSONObject
 import java.time.YearMonth
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 import android.graphics.BitmapShader
@@ -212,6 +214,18 @@ data class PaperSpec(
 
     /** Pola, warna, dan setelan kertas ini di lembar seukuran [page]. */
     fun onSheet(page: PaperSpec) = copy(size = page.size, landscape = page.landscape, dpi = page.dpi, customW = page.customW, customH = page.customH)
+
+    /** Kertas ini untuk halaman yang ukuran sebenarnya [w]×[h] piksel: papan yang diperluas, halaman PDF, hasil pindai. */
+    fun covering(w: Int, h: Int): PaperSpec {
+        if (widthPx == w && heightPx == h || size.open) return this
+        for (s in PaperSize.entries) if (s.fixed && !s.board && !s.open) for (lying in listOf(false, true)) {
+            val p = copy(size = s, landscape = lying, customW = 0f, customH = 0f)
+            if (abs(p.widthPx - w) <= 2 && abs(p.heightPx - h) <= 2) return p
+        }
+        // Lebih rapat bila perlu, supaya sisi panjangnya tidak terpotong batas ukuran sendiri.
+        val fine = max(dpi, ceil(max(w, h) * 25.4f / PaperSize.MAX_MM).toInt())
+        return copy(size = PaperSize.CUSTOM, landscape = false, dpi = fine, customW = w * 25.4f / fine, customH = h * 25.4f / fine)
+    }
 
     /** Pola yang sama selebar [width] piksel untuk pratinjau. Garisnya pas di piksel, jadi tebalnya rata sekecil apa pun. */
     fun renderPreview(width: Int, month: YearMonth = YearMonth.now()): Bitmap? {

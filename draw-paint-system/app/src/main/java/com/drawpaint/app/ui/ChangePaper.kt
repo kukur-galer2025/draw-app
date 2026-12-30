@@ -44,7 +44,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import com.drawpaint.app.engine.BlendMode as LayerBlend
-import com.drawpaint.app.data.PaperSize
 
 /** Kertas halaman yang sedang dipilihkan gantinya. [sheet] dibaca dari penyimpanan, [spec] = kertas seukuran halamannya. */
 private class Current(val sheet: PagePaper.Sheet, val spec: PaperSpec)
@@ -57,7 +56,7 @@ private const val PREVIEW_PX = 760
 
 /**
  * Ganti kertas halaman yang sudah ditulisi. Pratinjaunya memakai tulisan halaman itu sendiri, jadi terlihat dulu apakah tintanya
- * masih terbaca di kertas yang baru. Halaman PDF dan hasil pindai tetap seperti aslinya; pilihannya berlaku untuk halaman lain.
+ * masih terbaca di kertas yang baru. Isi PDF dan hasil pindai hanya diganti kalau halamannya sendiri yang dipilih.
  */
 @Composable
 internal fun ChangePaperScreen(store: ArtworkStore, nb: Notebook, pageId: String, onDismiss: () -> Unit, onChange: (PagePaper.Used, all: Boolean, adapt: Boolean) -> Unit) {
@@ -66,22 +65,23 @@ internal fun ChangePaperScreen(store: ArtworkStore, nb: Notebook, pageId: String
             runCatching {
                 val meta = store.meta(pageId)
                 val sheet = PagePaper.sheet(store, pageId, nb.paper)
-                Current(sheet, ((sheet as? PagePaper.Sheet.Drawn)?.used?.paper ?: nb.paper).sized(meta.width, meta.height))
-            }.getOrElse { Current(PagePaper.Sheet.Picture, nb.paper) }
+                Current(sheet, (sheet as? PagePaper.Sheet.Drawn)?.used?.paper?.covering(meta.width, meta.height) ?: PagePaper.blank(store, pageId, nb.paper))
+            }.getOrElse { Current(PagePaper.Sheet.Picture, nb.paper.forPage(false)) }
         }
     }
     val templates by produceState(emptyList<PageTemplate>()) { value = withContext(Dispatchers.IO) { PageTemplates(store).list() } }
     val page = now
     val drawn = page?.sheet as? PagePaper.Sheet.Drawn
     val used = drawn?.used
-    var paper by remember(page) { mutableStateOf(used?.paper ?: nb.paper) }
+    var paper by remember(page) { mutableStateOf(used?.paper ?: page?.spec ?: nb.paper) }
     var templateId by remember(page) { mutableStateOf(used?.template.orEmpty()) }
-    // Kertas halaman ini tidak bisa diganti: yang diganti halaman lainnya.
-    val fixed = page != null && used == null
+    // Isi PDF atau gambarnya hanya diganti kalau halaman ini sendiri yang dipilih.
+    val picture = page != null && used == null
     var all by remember { mutableStateOf(false) }
+    val others = picture && all
     /** Warna tulisan ikut disesuaikan kalau kertasnya berganti gelap-terang. */
     var adapt by remember { mutableStateOf(true) }
-    val flip = used?.paper?.color?.flipTo(paper.color)
+    val flip = page?.spec?.color?.flipTo(paper.color)
     val ink = flip.takeIf { adapt }
     val writing by produceState(emptyList<Writing>(), pageId, ink) {
         value = withContext(Dispatchers.IO) {
@@ -95,9 +95,9 @@ internal fun ChangePaperScreen(store: ArtworkStore, nb: Notebook, pageId: String
 
     PreviewScreen(
         tr("Ganti kertas"), onDismiss,
-        if (fixed) tr("Ganti halaman lainnya") else if (all) tr("Ganti semua halaman") else tr("Ganti kertas"),
-        { onChange(PagePaper.Used(paper, template = templateId), all || fixed, adapt) },
-        ready = page != null && (if (fixed) nb.pages.size > 1 else all || changed), name = name,
+        if (others) tr("Ganti halaman lainnya") else if (all) tr("Ganti semua halaman") else tr("Ganti kertas"),
+        { onChange(PagePaper.Used(paper, template = templateId), all, adapt) },
+        ready = page != null && (all || changed), name = name,
         summary = { align ->
             Text(listOfNotNull(name, if (template == null) paper.color.label else null, paper.sizeLabel).joinToString(" · "), color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp,
                 textAlign = align, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
@@ -108,21 +108,23 @@ internal fun ChangePaperScreen(store: ArtworkStore, nb: Notebook, pageId: String
                 val shown = paper.onSheet(page.spec)
                 val r = shown.widthMm / shown.heightMm
                 val h = minOf(maxHeight, maxWidth / r) * 0.94f
-                WrittenPaper(store, shown, template, if (fixed) emptyList() else writing, Modifier.size(h * r, h))
+                WrittenPaper(store, shown, template, if (others) emptyList() else writing, Modifier.size(h * r, h))
             }
         },
     ) {
         if (page == null) return@PreviewScreen
         Column {
-            if (fixed) Row(Modifier.fillMaxWidth().background(ChromeRaised, Radii.button).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!picture || nb.pages.size > 1) Segmented(listOf(false to tr("Halaman ini"), true to tr("Semua halaman")), all, { all = it }, Modifier.fillMaxWidth())
+            if (picture) Row(Modifier.padding(top = if (nb.pages.size > 1) 12.dp else 0.dp).fillMaxWidth().background(ChromeRaised, Radii.button).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(ToolIcons.of("info"), null, Modifier.size(20.dp), tint = TextSecondary)
                 Text(
-                    (if (page.sheet is PagePaper.Sheet.Pdf) tr("Halaman ini berasal dari PDF, jadi kertasnya tetap seperti aslinya.") else tr("Kertas halaman ini berupa gambar, jadi tetap seperti aslinya.")) + " " +
-                        (if (nb.pages.size > 1) tr("Pilihan di bawah berlaku untuk halaman lain di buku ini.") else tr("Tambah halaman baru untuk memakai kertas lain.")),
+                    if (others) (if (page.sheet is PagePaper.Sheet.Pdf) tr("Halaman ini berasal dari PDF, jadi kertasnya tetap seperti aslinya.") else tr("Kertas halaman ini berupa gambar, jadi tetap seperti aslinya.")) + " " + tr("Pilihan di bawah berlaku untuk halaman lain di buku ini.")
+                    else (if (page.sheet is PagePaper.Sheet.Pdf) tr("Halaman ini berasal dari PDF. Isi PDF-nya akan diganti kertas yang dipilih, tulisanmu tetap ada.") else tr("Kertas halaman ini berupa gambar. Gambarnya akan diganti kertas yang dipilih, tulisanmu tetap ada.")) + " " + tr("Isi lamanya tetap tersimpan di Riwayat versi."),
                     color = TextPrimary, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f),
                 )
-            } else Segmented(listOf(false to tr("Halaman ini"), true to tr("Semua halaman")), all, { all = it }, Modifier.fillMaxWidth())
-            if (all || fixed) Text(tr("Halaman baru di buku ini juga memakai kertas ini. Halaman PDF dan hasil pindai tidak berubah."), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
+            }
+            // Halaman baru di buku papan tulis tetap mengikuti papannya.
+            if (all) Text(if (nb.paper.size.open) tr("Papan tulis, halaman PDF, dan hasil pindai tidak berubah.") else tr("Halaman baru di buku ini juga memakai kertas ini. Halaman PDF dan hasil pindai tidak berubah."), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
         }
         Column {
             PartTitle(tr("Kertas"), name)
@@ -134,7 +136,7 @@ internal fun ChangePaperScreen(store: ArtworkStore, nb: Notebook, pageId: String
         Column {
             if (templateId.isEmpty()) PaperColors(paper.color) { paper = paper.copy(color = it) }
             // Untuk halaman PDF tidak ada pratinjaunya, tetapi halaman lain di buku ini tetap ikut.
-            if (flip != null || fixed && paper.color.dark != nb.paper.color.dark) SettingGroup(null, Modifier.padding(top = 12.dp)) {
+            if (flip != null || others && paper.color.dark != nb.paper.color.dark) SettingGroup(null, Modifier.padding(top = 12.dp)) {
                 ToggleRow(tr("Sesuaikan warna tulisan"), adapt, { adapt = it }, tr("Tinta yang sulit dibaca di kertas ini dibalik terang-gelapnya. Foto dan lukisan tidak berubah."))
             }
         }
@@ -162,10 +164,6 @@ internal fun BoardPaperSheet(store: ArtworkStore, nb: Notebook, pageId: String, 
     }
 }
 
-/** Kertas ini dengan ukuran sebenarnya halaman [w]×[h] piksel: papan yang diperluas tidak lagi seukuran kertasnya. */
-private fun PaperSpec.sized(w: Int, h: Int): PaperSpec =
-    if (widthPx == w && heightPx == h) this else copy(size = PaperSize.CUSTOM, landscape = false, customW = w / pxPerMm, customH = h / pxPerMm)
-
 @Composable
 private fun WrittenPaper(store: ArtworkStore, paper: PaperSpec, template: PageTemplate?, writing: List<Writing>, modifier: Modifier) = Box(modifier) {
     if (template == null) PaperPreview(paper, Modifier.fillMaxSize(), lift = 10.dp) else TemplatePreview(store, template, paper, Modifier.fillMaxSize(), lift = 10.dp)
@@ -181,17 +179,19 @@ private fun WrittenPaper(store: ArtworkStore, paper: PaperSpec, template: PageTe
 }
 
 /**
- * Ganti kertas halaman [page] yang terbuka di [engine]. False = kertasnya dari PDF atau berupa gambar, jadi dibiarkan. [book] =
- * kertas bukunya, [adapt] = sesuaikan warna tulisannya, [still] = halamannya masih terbuka.
+ * Ganti kertas halaman [page] yang terbuka di [engine]. Kertas dari PDF atau berupa gambar hanya diganti kalau [pictures];
+ * hasilnya false kalau dibiarkan. [book] = kertas bukunya, [adapt] = sesuaikan warna tulisannya, [still] = halamannya masih terbuka.
  */
-internal suspend fun changeOpenPaper(engine: PaintEngine, store: ArtworkStore, page: String, book: PaperSpec, to: PagePaper.Used, adapt: Boolean, still: () -> Boolean): Boolean {
+internal suspend fun changeOpenPaper(engine: PaintEngine, store: ArtworkStore, page: String, book: PaperSpec, to: PagePaper.Used, adapt: Boolean, pictures: Boolean, still: () -> Boolean): Boolean {
     val doc = engine.state.value
     val (next, image, ink) = withContext(Dispatchers.IO) {
-        val now = PagePaper.sheet(store, page, book) as? PagePaper.Sheet.Drawn ?: return@withContext null
-        val next = to.paper.onSheet(now.used.paper)
+        val now = (PagePaper.sheet(store, page, book) as? PagePaper.Sheet.Drawn)?.used?.paper
+        if (now == null && !pictures) return@withContext null
+        val old = now ?: PagePaper.blank(store, page, book)
+        val next = to.paper.onSheet(old)
         val image = to.copy(paper = next).image(store, doc.width, doc.height)
-        store.writing(page) { PagePaper.note(store.dir(page), to.copy(paper = next)) }
-        Triple(next.color, image, if (adapt) now.used.paper.color.flipTo(next.color) else null)
+        if (now == null) NotebookStore.replacing(store, page, to.copy(paper = next)) else store.writing(page) { PagePaper.note(store.dir(page), to.copy(paper = next)) }
+        Triple(next.color, image, if (adapt) old.color.flipTo(next.color) else null)
     } ?: return false
     if (!still()) { image?.recycle(); return false }
     engine.changePaper(NotebookStore.PAPER_LAYER, image, next.argb, NotebookStore.looksOn(next), ink, NotebookStore::holdsInk)

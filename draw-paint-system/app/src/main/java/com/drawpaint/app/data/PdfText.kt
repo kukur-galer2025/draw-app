@@ -94,9 +94,10 @@ object PdfText {
 
     fun exists(dir: File) = File(dir, FILE).exists()
 
+    /** Kosong juga kalau isi PDF-nya sudah diganti kertas lain. */
     fun load(dir: File): List<TextLine> {
         val f = File(dir, FILE)
-        if (!f.exists()) return emptyList()
+        if (!f.exists() || PagePaper.replaced(dir)) return emptyList()
         return runCatching { decode(f.readText()) }.getOrDefault(emptyList())
     }
 

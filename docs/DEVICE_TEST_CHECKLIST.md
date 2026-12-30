@@ -62,6 +62,7 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 48 | Sisipkan GIF dari galeri dan dari papan ketik, lalu menulis di dekatnya | GIF bergerak, pena tidak tersendat | |
 | 49 | Buka papan yang dulu patah-patah karena penuh coretan, lalu geser, cubit, dan tulis | Gerakannya mengikuti jari, coretannya utuh dan tajam | |
 | 50 | Buat papan tulis di dalam folder, dan masukkan papan yang sudah ada | Keduanya tampil di folder itu | |
+| 51 | Buka halaman hasil PDF yang tadinya tidak bisa diganti, lalu Lainnya → Ganti kertas → Polos | Kertasnya jadi polos, tulisanmu tetap ada | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

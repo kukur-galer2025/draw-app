@@ -1,6 +1,6 @@
 # Laporan pengujian
 
-Versi 0.17.0, 29 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
+Versi 0.17.1, 30 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 **Belum diuji di perangkat asli.** Tekanan pena, telapak, jeda layar, pemindai, transkrip, proyektor, dan kolaborasi antardua perangkat belum terbukti di sana. Lihat [DEVICE_TEST_CHECKLIST.md](DEVICE_TEST_CHECKLIST.md).
 
@@ -8,12 +8,12 @@ Versi 0.17.0, 29 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 | Pemeriksaan | Hasil |
 |---|---|
-| Tes aplikasi (`testDebugUnitTest`) | 751 tes: 750 lolos, 0 gagal, 1 dilewati |
+| Tes aplikasi (`testDebugUnitTest`) | 753 tes: 752 lolos, 0 gagal, 1 dilewati |
 | Tes integrasi dengan server lokal | 19, termasuk dalam angka di atas |
-| Tes server (PHPUnit) | 164 lolos, 0 gagal |
+| Tes server (PHPUnit) | 164 lolos, 0 gagal (0.17.0; kode server tidak berubah di 0.17.1) |
 | Gaya kode PHP (Pint) | Bersih |
-| Android Lint | 0 error, 201 peringatan, 1 petunjuk. 172 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
-| Build rilis (R8) | Berhasil, 22,3 MB. Tanda tangan dan izinnya sama dengan 0.16.0. Varian emulator dicoba: GIF bergerak sebelum dan sesudah aplikasi dibuka ulang, isi papan di luar area lama, dan panel bingkai (0.17.0), template papan, buku menjadi papan, dan diagram AI (0.16.0; untuk yang terakhir, build ujinya sementara mengizinkan http ke server lokal), lalu dari pemasangan baru dalam bahasa Inggris: papan tulis baru, kertas tempel, melepas pena, dan membuka lagi setelah ditutup paksa (0.15.0), tabel, putar halaman, mengetik di tabel yang terputar, pencarian isi sel, serta ekspor PDF, SVG, dan Word (0.14.0), lembar akun dan tombol Google (0.13.0), serta di 0.12.0 buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
+| Android Lint | 0 error, 197 peringatan, 1 petunjuk. 172 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
+| Build rilis (R8) | Berhasil, 22,3 MB. Tanda tangan dan izinnya sama dengan 0.17.0. Perubahan 0.17.1 dicoba di build debug. Varian emulator dari build rilis dicoba untuk versi sebelumnya: GIF bergerak sebelum dan sesudah aplikasi dibuka ulang, isi papan di luar area lama, dan panel bingkai (0.17.0), template papan, buku menjadi papan, dan diagram AI (0.16.0; untuk yang terakhir, build ujinya sementara mengizinkan http ke server lokal), lalu dari pemasangan baru dalam bahasa Inggris: papan tulis baru, kertas tempel, melepas pena, dan membuka lagi setelah ditutup paksa (0.15.0), tabel, putar halaman, mengetik di tabel yang terputar, pencarian isi sel, serta ekspor PDF, SVG, dan Word (0.14.0), lembar akun dan tombol Google (0.13.0), serta di 0.12.0 buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
 | Memperbarui dari 0.11.0 | Lolos di emulator (build debug, tanpa akun). Dua buku, lima halaman, dan kartu hafalannya tetap ada. Ke-312 berkas data sama persis sebelum dan sesudah |
 | Memperbarui dari 0.10.0 | Lolos di emulator (build debug). Buku dua halaman, rekaman, sketsa empat layer, folder, favorit, dan akun dari 0.10.0 tetap utuh. Berkas isi halaman sama persis sebelum dan sesudah. Goresan yang dibuat offline di 0.10.0 terkirim sekali setelah pembaruan |
 | Tes tampilan otomatis | Tidak ada. Tampilan dicoba langsung di emulator |
@@ -100,6 +100,7 @@ Di emulator: impor PDF 160 halaman ±42 detik, ekspornya ±6 detik.
 - Halaman baru ditulisi selagi server mati: sebelum diperbaiki aplikasinya jatuh, sesudahnya statusnya Offline. Goresan yang menunggu terkirim setelah server menyala lagi. Belum ada tes otomatis untuk urutan ini.
 - Bingkai: dibuat dari pilihan dan kosong, diganti namanya, digeser bersama isinya, diubah ukurannya, ditampilkan satu per satu, dibuka di jendela ekspor, dihapus tanpa menghapus isinya, lalu diurungkan dan diulangi.
 - Alamat web: diketik, ditempel, di kertas tempel, dibuka di browser, dan lima alamat di PDF hasil ekspor. Alamat di tabel tidak dicoba tersendiri.
+- Ganti kertas (0.17.1): halaman PDF di buku papan tulis, papan yang diekspor lalu diimpor lagi sebagai PDF, dan halaman biasa. Diganti polos, kotak gelap, dan bergaris gelap; diurungkan, diulangi, dibuka ulang, dan dikembalikan dari Riwayat versi. Setelah diurungkan, isi kertasnya sama persis. Tulisan di atasnya tetap ada dan warnanya menyesuaikan. Tata letak tablet (Indonesia) dan HP (Inggris).
 - Papan di dalam folder: dibuat dari folder, dimasukkan dari yang sudah ada, dan dihitung di kartunya. Hapus permanen: datanya hilang dari server lokal.
 - GIF dari galeri: bergerak di papan dan halaman biasa, dan berkasnya sampai utuh di server. GIF dari tombol papan ketik belum dicoba.
 - Diagram AI dengan kunci asli: alur kerja, peta pikiran, dan garis waktu, dari permintaan dan dari isi halaman. Di halaman A4 yang sudah penuh, hasilnya masuk ke halaman baru. Batal dan server yang tidak terjangkau tidak menghilangkan tulisan di formulirnya.

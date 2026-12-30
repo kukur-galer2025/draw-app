@@ -197,9 +197,11 @@ class PdfSource(val key: String, val index: Int, val width: Int, val height: Int
         }
 
         /** Sidik isi layer di disk: berubah kalau halamannya pernah disunting. */
-        fun print(store: ArtworkStore, pageId: String, layerId: String): Long {
+        fun print(store: ArtworkStore, pageId: String, layerId: String): Long = print(store.dir(pageId), layerId)
+
+        fun print(page: File, layerId: String): Long {
             val crc = CRC32()
-            val dir = File(File(store.dir(pageId), "layers"), layerId)
+            val dir = File(File(page, "layers"), layerId)
             dir.listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }.forEach { crc.update(it.name.toByteArray()); crc.update(it.readBytes()) }
             return crc.value
         }

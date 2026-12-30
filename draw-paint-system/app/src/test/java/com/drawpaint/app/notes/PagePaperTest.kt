@@ -5,7 +5,10 @@ import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.PagePaper
 import com.drawpaint.app.data.PaperColor
 import com.drawpaint.app.data.PaperPattern
+import com.drawpaint.app.data.PaperSize
 import com.drawpaint.app.data.PaperSpec
+import com.drawpaint.app.data.PdfText
+import com.drawpaint.app.data.TextLine
 import com.drawpaint.app.data.alike
 import com.drawpaint.app.engine.BlendMode
 import com.drawpaint.app.engine.CompoundEdit
@@ -109,5 +112,38 @@ class PagePaperTest {
     @Test fun usedPaperSurvivesTheFile() {
         for (u in listOf(lined, dots, own)) assertEquals(u, PagePaper.Used.fromJson(u.toJson()))
         assertArrayEquals(arrayOf("month", "paper"), lined.toJson().keys().asSequence().toList().sorted().toTypedArray())
+    }
+
+    @Test fun aReplacedPictureIsRecognisedUntilItIsUndone() {
+        val store = ArtworkStore(tmp.newFolder())
+        val dir = store.dir("p").apply { mkdirs() }
+        val meta = DocMeta("Halaman", 1654, 2339, -1, 0, 0, listOf(LayerMeta("k", NotebookStore.PAPER_LAYER, true, 1f, true, LayerType.RASTER)), null)
+        dir.resolve(ArtworkStore.META).writeText(ArtworkStore.metaJson(meta).toString())
+        val tile = dir.resolve("layers/k/0_0.bin").apply { parentFile!!.mkdirs(); writeText("gambar") }
+        dir.resolve(PdfText.FILE).writeText(PdfText.encode(listOf(TextLine(listOf("Teks PDF"), floatArrayOf(0f, 0f, 9f, 9f)))))
+        PagePaper.noteReplaced(store, "p", dots)
+        assertEquals("belum tersimpan: teksnya masih ada", 1, PdfText.load(dir).size)
+        tile.writeText("titik")
+        assertTrue("isi PDF-nya sudah tidak ada", PdfText.load(dir).isEmpty())
+        // Diganti sekali lagi: yang diingat tetap isi aslinya.
+        PagePaper.noteReplaced(store, "p", lined); PagePaper.note(dir, own)
+        assertEquals(listOf(own, lined, dots), PagePaper.noted(dir))
+        assertTrue(PdfText.load(dir).isEmpty())
+        tile.writeText("gambar")
+        assertEquals("diurungkan", 1, PdfText.load(dir).size)
+    }
+
+    @Test fun plainPaperTakesTheShapeOfThePageItCovers() {
+        val book = PaperSpec.board().forPage(false)
+        val a4 = book.covering(1654, 2339)
+        assertEquals(PaperSize.A4, a4.size); assertEquals(200, a4.dpi)
+        val lying = book.covering(2339, 1654)
+        assertEquals(PaperSize.A4, lying.size); assertTrue(lying.landscape)
+        for ((w, h) in listOf(2667 to 1500, 1700 to 2200, 4096 to 900, 640 to 480)) {
+            val p = book.covering(w, h)
+            assertEquals("$w x $h", w.toFloat() / h, p.widthMm / p.heightMm, 0.02f)
+            assertEquals("$w x $h", w.toFloat(), p.widthPx.toFloat(), 2f)
+        }
+        assertEquals(PaperSize.LETTER, book.covering(1700, 2200).size)
     }
 }

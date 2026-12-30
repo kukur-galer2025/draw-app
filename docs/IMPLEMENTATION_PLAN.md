@@ -29,7 +29,8 @@
 | 25 | Rilis 0.16.0 dan memperbarui server | Verified |
 | 26 | Papan ±100 meter, bingkai, ratakan, rapikan diagram, alamat web, stiker GIF | Implemented |
 | 27 | Papan padat tetap lancar, papan di dalam folder, hapus permanen sampai ke server | Implemented |
-| 28 | Rilis 0.17.0 dan memperbarui server | In Progress |
+| 28 | Rilis 0.17.0 dan memperbarui server | Verified |
+| 29 | Ganti kertas di halaman PDF, pindaian, dan gambar (0.17.1) | Implemented |
 
 ## Keputusan teknis
 

@@ -1328,7 +1328,7 @@ fun EditorScreen(
         if (m is Marking.Card && m.made > 0) panel = Panel.CARDS
     }
     // Teks dokumen: dipilih dengan alat Pilih atau jari yang ditahan, dan jadi tempat menempel stabilo lurus.
-    LaunchedEffect(engine, loadedPage, note?.pageId) {
+    LaunchedEffect(engine, loadedPage, note?.pageId, keptPaper) {
         val e = engine ?: return@LaunchedEffect
         val id = note?.pageId
         docPick = null; e.textPicker = null; e.lineSnap = null
@@ -1427,8 +1427,11 @@ fun EditorScreen(
         }
         if (saveFirst) leaveAfterSave { run() } else run()
     }
-    /** Ganti kertas [pages] menjadi [to]; [forBook] = halaman baru di buku ini juga memakainya. [adapt] = warna tulisannya ikut disesuaikan. */
-    fun changePaper(to: PagePaper.Used, pages: List<String>, forBook: Boolean, adapt: Boolean) {
+    /**
+     * Ganti kertas [pages] menjadi [to]; [forBook] = halaman baru di buku ini juga memakainya. [adapt] = warna tulisannya ikut
+     * disesuaikan, [pictures] = isi PDF dan gambar juga diganti.
+     */
+    fun changePaper(to: PagePaper.Used, pages: List<String>, forBook: Boolean, adapt: Boolean, pictures: Boolean) {
         val s = note ?: return
         if (paperJob?.isActive == true) return
         saveNow {
@@ -1442,7 +1445,7 @@ fun EditorScreen(
                         // Kalender: satu bulan per halaman.
                         val used = if (to.paper.pattern == PaperPattern.CALENDAR) to.copy(month = to.month.plusMonths(done.size.toLong())) else to
                         // Halaman yang terbuka diganti lewat kanvas, jadi bisa diurungkan.
-                        val ok = if (id == open) changeOpenPaper(e, store, id, s.paper, used, adapt) { loadedPage == id } else withContext(Dispatchers.IO) { s.notebooks.changePaper(id, s.paper, used, adapt) }
+                        val ok = if (id == open) changeOpenPaper(e, store, id, s.paper, used, adapt, pictures) { loadedPage == id } else withContext(Dispatchers.IO) { s.notebooks.changePaper(id, s.paper, used, adapt, pictures) }
                         if (ok) done.add(id)
                     }
                 }
@@ -1455,9 +1458,9 @@ fun EditorScreen(
                 when {
                     r.exceptionOrNull() is CancellationException -> if (done.isNotEmpty()) toast(context, tr("Dihentikan. %1\$s halaman sudah memakai kertas baru.", done.size))
                     r.isFailure -> toast(context, tr("Gagal: %1\$s", r.exceptionOrNull().let { if (it is OutOfMemoryError) tr("Memori tidak cukup") else it?.message }))
-                    forBook -> {
-                        changeNotebook(saveFirst = false) { nb -> s.notebooks.commit(nb, nb.copy(paper = to.paper.onSheet(nb.paper), template = to.template)) to null }
-                        toast(context, tr("%1\$s halaman memakai kertas baru", done.size) + if (left > 0) ". " + tr("%1\$s halaman PDF atau gambar tidak berubah.", left) else "")
+                    !pictures -> {
+                        if (forBook) changeNotebook(saveFirst = false) { nb -> s.notebooks.commit(nb, nb.copy(paper = to.paper.onSheet(nb.paper), template = to.template)) to null }
+                        toast(context, listOfNotNull(tr("%1\$s halaman memakai kertas baru", done.size).takeIf { done.isNotEmpty() || left == 0 }, tr("%1\$s halaman PDF atau gambar tidak berubah.", left).takeIf { left > 0 }).joinToString(". "))
                     }
                 }
             }
@@ -3581,11 +3584,11 @@ fun EditorScreen(
     }
     exporting?.let { ExportSheet(store, settings, it) { exporting = null } }
     note?.let { s ->
-        if (openBoard) paperFor?.let { id -> BoardPaperSheet(store, s.notebook, id, { paperFor = null }) { to, adapt -> paperFor = null; changePaper(to, listOf(id), false, adapt) } }
+        if (openBoard) paperFor?.let { id -> BoardPaperSheet(store, s.notebook, id, { paperFor = null }) { to, adapt -> paperFor = null; changePaper(to, listOf(id), false, adapt, pictures = true) } }
         else paperFor?.let { id -> ChangePaperScreen(store, s.notebook, id, { paperFor = null }) { to, all, adapt ->
             paperFor = null
             // Papan tulis di buku ini punya latarnya sendiri.
-            changePaper(to, if (all) s.notebook.pages - boards?.second.orEmpty() else listOf(id), all && !s.notebook.paper.size.open, adapt)
+            changePaper(to, if (all) s.notebook.pages - boards?.second.orEmpty() else listOf(id), all && !s.notebook.paper.size.open, adapt, pictures = !all)
         } }
         paperWork?.let { (done, total) -> WorkSheet(tr("Mengganti kertas"), tr("Halaman %1\$s dari %2\$s", done + 1, total), done.toFloat() / total) { paperJob?.cancel() } }
     }
