@@ -31,6 +31,7 @@
 | 27 | Papan padat tetap lancar, papan di dalam folder, hapus permanen sampai ke server | Implemented |
 | 28 | Rilis 0.17.0 dan memperbarui server | Verified |
 | 29 | Ganti kertas di halaman PDF, pindaian, dan gambar (0.17.1) | Implemented |
+| 30 | Pilihan impor dokumen: halaman, atau gambar di papan tulis (0.18.0) | Implemented |
 
 ## Keputusan teknis
 

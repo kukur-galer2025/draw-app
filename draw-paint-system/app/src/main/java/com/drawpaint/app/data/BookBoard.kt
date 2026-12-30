@@ -21,7 +21,6 @@ import com.drawpaint.app.tr
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 /** Mengisi halaman yang belum pernah dibuka. Memblokir; jangan dari thread utama. */
@@ -46,7 +45,11 @@ object BookBoard {
     const val PER_BOARD = 24
     private const val GAP = 26f
     private const val EDGE = 60f
+    /** Lebar layar mendatar dibanding tingginya. */
+    private const val SCREEN = 1.6f
     private const val PICTURE_SIDE = 1800
+    /** Jarak antarlembar (mm). */
+    const val SPACE = GAP
 
     /** Letak satu halaman di papan (mm). */
     class Cell(val x: Float, val y: Float, val w: Float, val h: Float)
@@ -54,9 +57,18 @@ object BookBoard {
     /** Deretkan halaman berukuran [sizes] (mm) dengan urutan baca, di tengah papan bersisi [side]. Kedua: skalanya. */
     fun cells(sizes: List<FloatArray>, side: Float): Pair<List<Cell>, Float> {
         if (sizes.isEmpty()) return emptyList<Cell>() to 1f
-        // Sedikit melebar, seperti layarnya.
-        val area = sizes.sumOf { ((it[0] + GAP) * (it[1] + GAP)).toDouble() }
-        val wide = max(sizes.maxOf { it[0] }, sqrt(area * 1.9).toFloat())
+        // Sebanyak kolom yang membuat halamannya tampil paling besar di layar mendatar.
+        val widest = sizes.maxOf { it[0] }
+        val out = (1..sizes.size).map { n -> rows(sizes, n * widest + (n - 1) * GAP) }
+            .maxBy { l -> min(SCREEN / l.maxOf { it.x + it.w }, 1f / l.maxOf { it.y + it.h }) }
+        val r = out.maxOf { it.x + it.w }; val b = out.maxOf { it.y + it.h }
+        val k = min(1f, (side - 2 * EDGE) / max(r, b))
+        val dx = (side - r * k) / 2; val dy = (side - b * k) / 2
+        return out.map { Cell(dx + it.x * k, dy + it.y * k, it.w * k, it.h * k) } to k
+    }
+
+    /** Halaman berjajar mulai dari (0, 0), pindah baris sebelum melewati lebar [wide]. */
+    private fun rows(sizes: List<FloatArray>, wide: Float): List<Cell> {
         val out = ArrayList<Cell>()
         var x = 0f; var y = 0f; var tall = 0f
         for ((w, h) in sizes) {
@@ -64,10 +76,7 @@ object BookBoard {
             out.add(Cell(x, y, w, h))
             x += w + GAP; tall = max(tall, h)
         }
-        val r = out.maxOf { it.x + it.w }; val b = out.maxOf { it.y + it.h }
-        val k = min(1f, (side - 2 * EDGE) / max(r, b))
-        val dx = (side - r * k) / 2; val dy = (side - b * k) / 2
-        return out.map { Cell(dx + it.x * k, dy + it.y * k, it.w * k, it.h * k) } to k
+        return out
     }
 
     /** [say] dipanggil dengan jumlah halaman yang sudah selesai. */
@@ -133,8 +142,8 @@ object BookBoard {
 
     private class Sheet(val number: Int, val page: String, val left: Float, val top: Float, val w: Int, val h: Int, val density: Float, val open: Boolean)
 
-    private fun photo(b: Bitmap): String {
-        val small = b.shrunkTo(PICTURE_SIDE)
+    internal fun photo(b: Bitmap, side: Int = PICTURE_SIDE): String {
+        val small = b.shrunkTo(side)
         val out = ByteArrayOutputStream()
         try { small.compress(Bitmap.CompressFormat.JPEG, 90, out) } finally { if (small !== b) small.recycle() }
         return Pictures.add(out.toByteArray())

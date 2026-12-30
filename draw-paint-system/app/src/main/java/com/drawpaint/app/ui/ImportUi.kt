@@ -14,11 +14,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.AudioImport
 import com.drawpaint.app.data.AudioImportException
+import com.drawpaint.app.data.DocBoard
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.PdfImport
@@ -87,9 +89,36 @@ internal class ImportTask(private val scope: CoroutineScope) {
     fun cancel() { job?.cancel(); message = null }
 }
 
-/** Buku catatan baru dari PDF, PowerPoint, atau Word. [name] null = nama filenya. */
+/** Dokumen yang diimpor dari rak. [name] null = nama filenya, [board] = menjadi gambar di papan tulis. */
+internal data class DocWaiting(val uri: Uri, val name: String?, val folder: String, val board: Boolean = false)
+
+internal fun sheetsSaid(n: Int) = tr("%1\$s halaman menjadi gambar. Pilih gambarnya untuk menggeser atau memperbesar.", n)
+
+/**
+ * Dokumen [uri] mau menjadi halaman atau gambar di papan tulis. [onto] = dari dalam buku: true bila papan tulis sedang terbuka,
+ * false bila halaman biasa; null = dari rak.
+ */
+@Composable
+internal fun DocChoiceSheet(uri: Uri, onto: Boolean?, onDismiss: () -> Unit, onPick: (board: Boolean) -> Unit) {
+    val context = LocalContext.current
+    val name = remember(uri) { PdfImport.displayName(context, uri).orEmpty() }
+    AppSheet(tr("Impor dokumen"), onDismiss, width = 480.dp, note = name.ifEmpty { null }) {
+        LinkRow(tr("Sebagai halaman"), { onPick(false) }, icon = "pages", note = when (onto) {
+            null -> tr("Tiap halamannya menjadi satu halaman buku yang bisa langsung ditulisi.")
+            else -> tr("Halamannya masuk ke buku ini, setelah halaman yang sedang terbuka.")
+        })
+        RowDivider()
+        LinkRow(tr("Sebagai gambar di papan tulis"), { onPick(true) }, icon = "whiteboard", note = when (onto) {
+            null -> tr("Semua halamannya berjajar di papan yang luas. Tiap gambarnya bisa digeser dan diperbesar.")
+            true -> tr("Semua halamannya berjajar di papan ini. Tiap gambarnya bisa digeser dan diperbesar.")
+            false -> tr("Semua halamannya berjajar di papan tulis baru sesudah halaman ini.")
+        })
+    }
+}
+
+/** Buku catatan baru dari PDF, PowerPoint, atau Word, dan jumlah halaman dokumennya. [name] null = nama filenya. */
 internal fun ImportTask.importBook(
-    context: Context, cloud: Cloud?, store: ArtworkStore, notebooks: NotebookStore, uri: Uri, name: String?, done: (Notebook) -> Unit,
+    context: Context, cloud: Cloud?, store: ArtworkStore, notebooks: NotebookStore, uri: Uri, name: String?, board: Boolean, done: (Pair<Notebook, Int>) -> Unit,
 ) = start(tr("Membaca dokumen…"), work = { say ->
     DocImport.open(context, cloud, uri, say).use { doc ->
         PdfImport.unlocked(context, doc.uri, ::password) { file ->
@@ -97,10 +126,12 @@ internal fun ImportTask.importBook(
             if (pages > PdfImport.MAX_PAGES) withContext(Dispatchers.Main) {
                 Toast.makeText(context, tr("Dokumen berisi %1\$s halaman. Hanya %2\$s halaman pertama yang diimpor.", pages, PdfImport.MAX_PAGES), Toast.LENGTH_LONG).show()
             }
-            PdfImport.createNotebook(context, store, notebooks, file, name ?: doc.name) { n, total ->
+            val said = { n: Int, total: Int ->
                 progress = n.toFloat() / total
                 say(tr("Mengimpor halaman %1\$s dari %2\$s…", n, total))
             }
+            if (board) DocBoard.make(context, store, notebooks, file, name ?: doc.name, said)
+            else PdfImport.createNotebook(context, store, notebooks, file, name ?: doc.name, said).let { it to it.pages.size }
         }
     }
 }, done = done)

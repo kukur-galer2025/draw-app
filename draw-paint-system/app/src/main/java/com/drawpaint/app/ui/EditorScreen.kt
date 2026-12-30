@@ -85,6 +85,8 @@ import com.drawpaint.app.DrawPaintApp
 import com.drawpaint.app.RecordingService
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.BoardPlan
+import com.drawpaint.app.data.BookBoard
+import com.drawpaint.app.data.DocBoard
 import com.drawpaint.app.data.BoardTemplate
 import com.drawpaint.app.data.AudioMark
 import com.drawpaint.app.data.CardSide
@@ -1796,9 +1798,38 @@ fun EditorScreen(
             }
         }
     }
-    val insertPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) insertDoc(uri) }
+    /** Halaman dokumen sebagai gambar: ke papan tulis yang terbuka, atau ke papan baru setelah halaman ini. */
+    fun insertSheets(uri: Uri) {
+        if (note == null) return
+        leaveAfterSave {
+            val onto = openBoard
+            importTask.start(tr("Membaca dokumen…"), work = { say ->
+                DocImport.open(context, Cloud.get(context), uri, say).use { doc ->
+                    val s = withContext(Dispatchers.Main) { latestNote } ?: throw CancellationException()
+                    s.pageId to PdfImport.unlocked(context, doc.uri, importTask::password) { file ->
+                        DocBoard.insert(context, store, s.notebooks, s.notebook, s.pageIndex, file, onto) { done, total ->
+                            importTask.progress = done.toFloat() / total
+                            say(tr("Menyisipkan halaman %1\$s dari %2\$s…", done, total))
+                        }
+                    }
+                }
+            }) { (page, r) ->
+                val e = engine
+                val here = r.onto.isEmpty() || e != null && e.openPage == page && e.addArranged(r.onto.map { it.thing }, r.onto.map { floatArrayOf(it.x, it.y) }, BookBoard.SPACE * (pxPerMm ?: 1f))
+                if (r.firstPage != null) { pageRefresh++; latestNote?.onNotebook?.invoke(r.book, r.firstPage.takeIf { r.onto.isEmpty() }) }
+                toast(context, when {
+                    !here -> tr("Gambarnya belum masuk karena halamannya berganti. Coba impor lagi.")
+                    r.onto.isNotEmpty() && r.total > r.onto.size -> tr("%1\$s halaman pertama ada di papan ini, sisanya di papan baru sesudahnya.", r.onto.size)
+                    else -> sheetsSaid(r.total)
+                })
+            }
+        }
+    }
+    /** Dokumen yang belum dipilih mau menjadi halaman atau gambar. */
+    var docChoice by remember { mutableStateOf<Uri?>(null) }
+    val insertPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) docChoice = uri }
     val scanInsert = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-        DocScanner.pdf(res.data)?.let { insertDoc(it) }
+        DocScanner.pdf(res.data)?.let { if (openBoard) docChoice = it else insertDoc(it) }
     }
     /** Pindai kertas dengan kamera menjadi halaman setelah halaman ini. */
     fun scanDocument() = DocScanner.start(context,
@@ -2956,9 +2987,11 @@ fun EditorScreen(
         Panel.SEARCH -> tr("Cari di buku ini")
     }
     fun closing(run: () -> Unit): () -> Unit = { panel = null; run() }
+    val docItem = MenuItem("pdf", tr("PDF, Word, atau PowerPoint"), tr("Sebagai halaman, atau gambar di papan tulis"), closing { insertPdf.launch(DocImport.MIME) })
     fun insertItems(): List<Pair<String?, List<MenuItem>>> = listOf(
         tr("Gambar") to listOfNotNull(
             MenuItem("image", tr("Foto dari galeri"), onClick = closing { pickImage(PickTarget.PLACE) }),
+            docItem.takeIf { openBoard && note != null },
             MenuItem("crop", tr("Foto, potong dulu"), onClick = closing { pickImage(PickTarget.CROP) }),
             MenuItem("image_add", tr("Beberapa foto sekaligus"), onClick = closing { multiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }),
             MenuItem("play", tr("Stiker GIF"), tr("Bergerak di halaman. Bisa juga dari tombol GIF di papan ketik saat mengetik teks"), closing {
@@ -2980,8 +3013,8 @@ fun EditorScreen(
             MenuItem("frame", tr("Bingkai"), tr("Beri nama satu bagian papan, lalu tampilkan atau ekspor sendiri"), { panel = Panel.FRAMES }).takeIf { openBoard },
             MenuItem("sparkle", tr("Diagram dari AI"), tr("Tulis yang kamu butuhkan, AI menyusun kotak dan panahnya"), closing { saveNow { diagramSheet = true } }).takeIf { aiOffer?.diagram == true },
         )),
-        tr("Halaman") to (if (note == null) emptyList() else listOf(
-            MenuItem("pdf", tr("PDF, Word, atau PowerPoint"), tr("Halamannya masuk setelah halaman ini"), closing { insertPdf.launch(DocImport.MIME) }),
+        tr("Halaman") to (if (note == null) emptyList() else listOfNotNull(
+            docItem.takeIf { !openBoard },
             MenuItem("scan", tr("Pindai kertas"), tr("Foto dirapikan menjadi halaman"), closing { scanDocument() }),
         )),
         tr("Di atas kanvas") to listOf(MenuItem("reference", tr("Gambar referensi"), tr("Melayang di layar, tidak ikut tersimpan"), closing { pickImage(PickTarget.REFERENCE) })),
@@ -3410,6 +3443,7 @@ fun EditorScreen(
         }
     }
     ImportDialog(importTask)
+    docChoice?.let { uri -> DocChoiceSheet(uri, onto = openBoard, onDismiss = { docChoice = null }) { board -> docChoice = null; if (board) insertSheets(uri) else insertDoc(uri) } }
     if (showFocus) FocusSheet { showFocus = false }
 
     // ================================================================ dialog

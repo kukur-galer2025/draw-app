@@ -318,22 +318,29 @@ fun DrawPaintRoot(
     // ================================================================ berkas dari pengguna atau aplikasi lain
     val importTask = rememberImportTask()
     /** Dokumen terakhir dan namanya; dilanjutkan sendiri kalau ternyata pengguna harus masuk dulu. */
-    var docWaiting by remember { mutableStateOf<Triple<Uri, String?, String>?>(null) }
-    fun importDoc(uri: Uri, name: String? = null, folder: String = "") {
-        docWaiting = Triple(uri, name, folder)
-        importTask.importBook(context, cloud, store, notebooks, uri, name) { made ->
-            val nb = if (folder.isEmpty()) made else notebooks.updateShelf(made) { it.copy(folder = folder) }
+    var docWaiting by remember { mutableStateOf<DocWaiting?>(null) }
+    /** Dokumen yang belum dipilih mau menjadi halaman atau gambar. */
+    var docChoice by remember { mutableStateOf<DocWaiting?>(null) }
+    fun startDoc(doc: DocWaiting) {
+        docWaiting = doc
+        importTask.importBook(context, cloud, store, notebooks, doc.uri, doc.name, doc.board) { (made, total) ->
+            val nb = if (doc.folder.isEmpty()) made else notebooks.updateShelf(made) { it.copy(folder = doc.folder) }
             docWaiting = null
             shelfVersion++
-            toast(tr("%1\$s halaman diimpor", nb.pages.size))
+            toast(if (doc.board) sheetsSaid(total) else tr("%1\$s halaman diimpor", total))
             openBook(nb, 0)
         }
+    }
+    /** [name] terisi = hasil pindaian, yang selalu menjadi halaman. */
+    fun importDoc(uri: Uri, name: String? = null, folder: String = "") {
+        val doc = DocWaiting(uri, name, folder)
+        if (name != null) startDoc(doc) else docChoice = doc
     }
     LaunchedEffect(incomingDoc) { incomingDoc?.let { onDocHandled(); importDoc(it) } }
     var signingInForDoc by remember { mutableStateOf(false) }
     LaunchedEffect(cloudUser?.id, accountOpen) {
         if (!signingInForDoc) return@LaunchedEffect
-        if (cloudUser != null) { signingInForDoc = false; accountOpen = false; docWaiting?.let { (uri, name, folder) -> importDoc(uri, name, folder) } }
+        if (cloudUser != null) { signingInForDoc = false; accountOpen = false; docWaiting?.let(::startDoc) }
         else if (!accountOpen) signingInForDoc = false
     }
 
@@ -487,6 +494,7 @@ fun DrawPaintRoot(
     // ================================================================ dialog
     waiting?.let { Busy(it) }
     ImportDialog(importTask) { signingInForDoc = true; accountOpen = true }
+    docChoice?.let { doc -> DocChoiceSheet(doc.uri, onto = null, onDismiss = { docChoice = null }) { board -> docChoice = null; startDoc(doc.copy(board = board)) } }
     audioFor?.let { uri ->
         val fileName = remember(uri) { PdfImport.displayName(context, uri).orEmpty() }
         AudioTargetDialog(fileName, openNotebook?.id, store, notebooks, onDismiss = { audioFor = null }) { target ->

@@ -5,7 +5,9 @@ import com.drawpaint.app.engine.shrunkTo
 import com.drawpaint.app.tr
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -37,6 +39,8 @@ object PdfImport {
     /** Sisi terpanjang halaman (A4 300 dpi). Halaman PDF yang sangat besar diturunkan resolusinya. */
     const val MAX_SIDE = 3508
     const val MAX_PAGES = 500
+    /** Sisi terpanjang halaman yang menjadi gambar di papan tulis. */
+    private const val SHEET_SIDE = 2200
 
     class Info(val name: String, val pages: Int)
 
@@ -169,6 +173,35 @@ object PdfImport {
             created.forEach { runCatching { store.delete(it) }.onFailure { /* sisa file dibersihkan nanti */ } }
             throw e
         }
+    }
+
+    /**
+     * Halaman PDF sebagai gambar, [per] lembar sekali [each]. Mengembalikan jumlah halaman yang dibaca. Gambarnya bergaris tepi
+     * tipis, karena halaman putih di papan putih tidak terlihat batasnya.
+     */
+    suspend fun sheets(context: Context, uri: Uri, per: Int, onProgress: (Int, Int) -> Unit, each: (List<DocBoard.Sheet>) -> Unit): Int = open(context, uri) { pdf, _ ->
+        val total = min(pdf.pageCount, MAX_PAGES)
+        if (total == 0) throw PdfImportException(tr("PDF tidak berisi halaman"))
+        val part = ArrayList<DocBoard.Sheet>()
+        val edge = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = 0xFFC9CBD2.toInt() }
+        for (i in 0 until total) {
+            currentCoroutineContext().ensureActive()
+            part.add(pdf.openPage(i).use { page ->
+                val k = SHEET_SIDE / max(1, max(page.width, page.height)).toFloat()
+                val b = Bitmap.createBitmap(max(1, (page.width * k).roundToInt()), max(1, (page.height * k).roundToInt()), Bitmap.Config.ARGB_8888)
+                try {
+                    b.eraseColor(Color.WHITE) // halaman PDF bisa transparan
+                    page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    Canvas(b).drawRect(1.5f, 1.5f, b.width - 1.5f, b.height - 1.5f, edge)
+                    DocBoard.Sheet(BookBoard.photo(b, SHEET_SIDE), page.width / 72f * 25.4f, page.height / 72f * 25.4f)
+                } finally {
+                    b.recycle()
+                }
+            })
+            if (part.size == per || i == total - 1) { each(part.toList()); part.clear() }
+            onProgress(i + 1, total)
+        }
+        total
     }
 
     private suspend fun renderPages(

@@ -1324,6 +1324,25 @@ class PaintEngine(
     }
 
     /**
+     * Papan tulis: taruh [things] dengan susunan [at] (kiri, atas tiap benda) di tempat kosong terdekat, berjarak [gap] dari isi
+     * papan, lalu perlihatkan semuanya. Satu urungan. False = halamannya bukan papan atau belum siap.
+     */
+    fun addArranged(things: List<PageObject>, at: List<FloatArray>, gap: Float): Boolean {
+        if (docW == 0 || !free || things.isEmpty()) return false
+        if (isTransforming) commitTransform()
+        deselect()
+        val l = at.minOf { it[0] }; val t = at.minOf { it[1] }
+        val w = things.indices.maxOf { at[it][0] + things[it].width } - l; val h = things.indices.maxOf { at[it][1] + things[it].height } - t
+        val (x, y) = seen()
+        val mid = PlanSpot.of(w, h, x, y, contentBounds(), gap, rightEdge, bottomEdge, lowEdge)
+        val dx = mid[0] - w / 2 - l; val dy = mid[1] - h / 2 - t
+        post(Command.ObjectsAdd(things.mapIndexed { i, o -> thing(o, ObjectMath.upright(at[i][0] + dx, at[i][1] + dy, o.width, o.height)) }, ObjectLayer.BACK))
+        val a = area(); val pad = 32f * density
+        place(around(mid[0], mid[1], min(homeScale ?: 1f, min((a.w - 2 * pad) / w, (a.h - 2 * pad) / h))), smooth = true, fitted = false)
+        return true
+    }
+
+    /**
      * Bagian halaman tempat benda baru (kiri, atas, kanan, bawah): seluruh halaman, atau di papan tulis yang sedang terlihat,
      * paling luas satu layar pada ukuran nyata.
      */

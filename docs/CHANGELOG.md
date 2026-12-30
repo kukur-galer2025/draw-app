@@ -1,5 +1,14 @@
 # Catatan perubahan
 
+## 0.18.0 (30 Desember 2026)
+
+- **PDF, PowerPoint, dan Word kini bisa masuk sebagai gambar di papan tulis.** Setiap mengimpor, kamu memilih: **Sebagai halaman** seperti sebelumnya, atau **Sebagai gambar di papan tulis**.
+- Sebagai gambar, semua halamannya berjajar di ruang yang luas. Tiap gambar bisa digeser, diperbesar, dipangkas, dan ditulisi di sekelilingnya.
+- Dari papan yang sedang terbuka, gambarnya masuk ke tempat kosong di papan itu dan bisa diurungkan sekaligus. Dari halaman biasa, dibuatkan papan baru sesudahnya.
+- Dokumen lebih dari 24 halaman dibagi menjadi beberapa papan.
+- Di papan tulis, **PDF, Word, atau PowerPoint** kini ada di bagian atas menu Sisipkan.
+- **Salin jadi papan tulis** menyusun halamannya lebih melebar, jadi tampil lebih besar di layar.
+
 ## 0.17.1 (30 Desember 2026)
 
 - **Ganti kertas kini bisa di halaman hasil PDF, pindaian, dan gambar.** Dulu pilihannya terkunci dan hanya berlaku untuk halaman lain. Tulisanmu tetap ada, bisa diurungkan, dan isi lamanya tersimpan di Riwayat versi.
