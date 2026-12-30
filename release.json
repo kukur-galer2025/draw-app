@@ -1,11 +1,11 @@
 {
-  "version_code": 17,
-  "version_name": "0.17.1",
-  "size": 22279548,
-  "sha256": "21421620c239d1e01b24926eb83d70fa5eb056b4ea74f180986ca534e184edd0",
+  "version_code": 18,
+  "version_name": "0.18.0",
+  "size": 22295936,
+  "sha256": "2e73365ba1a2126f889ae35c852732e527b98629f67e597d0ecdff8870ecb123",
   "notes": [
-    "Ganti kertas kini bisa di halaman hasil PDF, pindaian, dan gambar",
-    "Tulisanmu tetap ada, dan isi lamanya tersimpan di Riwayat versi",
-    "Pratinjau ganti kertas di buku papan tulis memakai ukuran yang benar"
+    "PDF, PowerPoint, dan Word bisa masuk sebagai gambar di papan tulis yang luas",
+    "Setiap impor, kamu memilih: sebagai halaman atau sebagai gambar",
+    "Gambarnya bisa digeser, diperbesar, dan ditulisi"
   ]
 }
