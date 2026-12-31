@@ -1,5 +1,6 @@
 package com.drawpaint.app.data
 
+import com.drawpaint.app.engine.ObjectLayer
 import com.drawpaint.app.engine.THUMB_SIDE
 import com.drawpaint.app.engine.shrunkTo
 import com.drawpaint.app.tr
@@ -227,9 +228,10 @@ object PdfImport {
         onProgress: (Int, Int) -> Unit,
     ) {
         val total = min(pdf.pageCount, MAX_PAGES)
+        val form = source?.let { s -> runCatching { PdfForm.Reader(s.doc) }.getOrNull() }?.takeIf { it.any }
         for (i in 0 until total) {
             currentCoroutineContext().ensureActive()
-            var text: List<TextLine> = emptyList()
+            var text: List<TextLine> = emptyList(); var pt = 1f
             val bmp = pdf.openPage(i).use { page ->
                 val dpi = dpiFor(page.width, page.height)
                 val w = max(1, (page.width * dpi / 72f).roundToInt())
@@ -237,7 +239,7 @@ object PdfImport {
                 val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 b.eraseColor(Color.WHITE) // halaman PDF bisa transparan
                 page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                val scale = w / page.width.toFloat()
+                val scale = w / page.width.toFloat(); pt = scale
                 text = source?.let { s -> runCatching { s.lines(i, scale) }.getOrNull() } ?: PdfText.extract(page, scale)
                 b
             }
@@ -245,6 +247,12 @@ object PdfImport {
                 val pageId = pageFromBitmap(store, nb, bmp, numberOffset + i + 1)
                 created.add(pageId)
                 runCatching { PdfText.save(store.dir(pageId), text) }.onFailure { /* halaman tetap ada, hanya tidak bisa dicari */ }
+                form?.let { f -> runCatching {
+                    val fields = f.all(i, bmp.width.toFloat())
+                    fields.filter { !it.second }.map { it.first }.takeIf { it.isNotEmpty() }?.let { PdfForm.save(store.dir(pageId), it) }
+                    val values = PdfForm.values(fields.map { it.first }, pt)
+                    if (values.isNotEmpty()) { store.fill(pageId, mapOf(ObjectLayer.BACK.label to values)); Flatten.thumb(store, pageId) }
+                }.onFailure { /* kolomnya tetap bisa ditulisi biasa */ } }
                 if (key != null) runCatching {
                     val paper = store.meta(pageId).layers.first { it.name == NotebookStore.PAPER_LAYER }.id
                     PdfSource(key, i, bmp.width, bmp.height, PdfSource.print(store, pageId, paper)).save(store.dir(pageId))

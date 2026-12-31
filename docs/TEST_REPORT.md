@@ -1,6 +1,6 @@
 # Laporan pengujian
 
-Versi 0.19.0, 30 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
+Versi 0.20.0, 31 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 **Belum diuji di perangkat asli.** Tekanan pena, telapak, jeda layar, pemindai, transkrip, proyektor, dan kolaborasi antardua perangkat belum terbukti di sana. Lihat [DEVICE_TEST_CHECKLIST.md](DEVICE_TEST_CHECKLIST.md).
 
@@ -8,12 +8,12 @@ Versi 0.19.0, 30 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 | Pemeriksaan | Hasil |
 |---|---|
-| Tes aplikasi (`testDebugUnitTest`) | 774 tes: 773 lolos, 0 gagal, 1 dilewati |
+| Tes aplikasi (`testDebugUnitTest`) | 799 tes: 798 lolos, 0 gagal, 1 dilewati |
 | Tes integrasi dengan server lokal | 19, termasuk dalam angka di atas |
 | Tes server (PHPUnit) | 171 lolos, 0 gagal |
 | Gaya kode PHP (Pint) | Bersih |
-| Android Lint | 0 error, 201 peringatan, 1 petunjuk. 172 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
-| Build rilis (R8) | Berhasil, 42 MB (sebelumnya 22,3 MB; pembaca teks gambar ikut di dalam APK). Tanda tangan dan izinnya sama dengan 0.18.0. Impor pindaian dan pencarian teks di gambar (0.19.0) dicoba di varian emulator dari build rilis. Perubahan 0.17.1 dan 0.18.0 dicoba di build debug. Varian emulator dari build rilis dicoba untuk versi sebelumnya: GIF bergerak sebelum dan sesudah aplikasi dibuka ulang, isi papan di luar area lama, dan panel bingkai (0.17.0), template papan, buku menjadi papan, dan diagram AI (0.16.0; untuk yang terakhir, build ujinya sementara mengizinkan http ke server lokal), lalu dari pemasangan baru dalam bahasa Inggris: papan tulis baru, kertas tempel, melepas pena, dan membuka lagi setelah ditutup paksa (0.15.0), tabel, putar halaman, mengetik di tabel yang terputar, pencarian isi sel, serta ekspor PDF, SVG, dan Word (0.14.0), lembar akun dan tombol Google (0.13.0), serta di 0.12.0 buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
+| Android Lint | 0 error, 204 peringatan, 1 petunjuk. 172 peringatan adalah saran gaya `UseKtx`. Putaran pertama di 0.11 menemukan 7 error: 4 konstanta gaya huruf dan pemenggalan baris (diperbaiki), 3 `RestrictedApi` di `MainActivity.dispatchKeyEvent` (salah deteksi yang sudah dikenal, ditandai di kode) |
+| Build rilis (R8) | Berhasil, 42 MB (sebelumnya 22,3 MB; pembaca teks gambar ikut di dalam APK). Tanda tangan, izin, dan ukuran 0.20.0 sama dengan 0.19.0. Formulir, tanda tangan, tugas, ambil teks, dan teks kiriman (0.20.0) dicoba di varian emulator dari build rilis. Impor pindaian dan pencarian teks di gambar (0.19.0) dicoba di varian emulator dari build rilis. Perubahan 0.17.1 dan 0.18.0 dicoba di build debug. Varian emulator dari build rilis dicoba untuk versi sebelumnya: GIF bergerak sebelum dan sesudah aplikasi dibuka ulang, isi papan di luar area lama, dan panel bingkai (0.17.0), template papan, buku menjadi papan, dan diagram AI (0.16.0; untuk yang terakhir, build ujinya sementara mengizinkan http ke server lokal), lalu dari pemasangan baru dalam bahasa Inggris: papan tulis baru, kertas tempel, melepas pena, dan membuka lagi setelah ditutup paksa (0.15.0), tabel, putar halaman, mengetik di tabel yang terputar, pencarian isi sel, serta ekspor PDF, SVG, dan Word (0.14.0), lembar akun dan tombol Google (0.13.0), serta di 0.12.0 buku baru, teks ketikan, pengingat sampai notifikasinya berbunyi, buku terkunci, dan lembar halaman bercerita tanpa akun. Tidak ada crash |
 | Memperbarui dari 0.11.0 | Lolos di emulator (build debug, tanpa akun). Dua buku, lima halaman, dan kartu hafalannya tetap ada. Ke-312 berkas data sama persis sebelum dan sesudah |
 | Memperbarui dari 0.10.0 | Lolos di emulator (build debug). Buku dua halaman, rekaman, sketsa empat layer, folder, favorit, dan akun dari 0.10.0 tetap utuh. Berkas isi halaman sama persis sebelum dan sesudah. Goresan yang dibuat offline di 0.10.0 terkirim sekali setelah pembaruan |
 | Tes tampilan otomatis | Tidak ada. Tampilan dicoba langsung di emulator |
@@ -33,11 +33,12 @@ Satu tes yang dilewati adalah konversi PowerPoint dan Word, yang butuh LibreOffi
 | Urungkan dan ulangi | `UndoHistoryTest`, `InkEditTest` |
 | Simpan otomatis dan pulih | `SaveSafetyTest`, `ChangeLedgerTest`, `VersionsTest` |
 | Halaman, buka lagi, dokumen besar | `NotebookPagesTest`, `StressTest` |
-| PDF dan ekspor | `PdfTextTest`, `PdfOutlineTest`, `DocTextTest`, `ExportTest` |
+| PDF dan ekspor | `PdfTextTest`, `PdfOutlineTest`, `DocTextTest`, `ExportTest`, `PdfFormTest` |
 | Tab dan layar belah | `TabSyncTest`, `SplitAndProjectorTest` |
 | Kolaborasi dan penggabungan | `PageMergeTest`, `VectorMergeTest`, `LivePageTest`, `ServerIntegrationTest` |
 | Kartu hafalan dan AI | `FlashcardsTest`, `StudySyncTest`, `NoteAiTest`, di server `AiTest` |
 | Pengingat dari tulisan | `WhenTextTest`, `RemindersTest`, di server `StudyTest` |
+| Tugas, teks kiriman, teks dari gambar | `TasksTest`, `SharedTextTest`, `PrintedTextTest` |
 | Pengelompokan baris tulisan | `HandwritingTest` |
 | Tanda tanya | `QuestionsTest` |
 | Sejak terakhir kubuka | `NewsTest` |
@@ -106,6 +107,7 @@ Di emulator: impor PDF 160 halaman ±42 detik, ekspornya ±6 detik.
 - Dokumen sebagai gambar di papan tulis (0.18.0): PDF contoh 7 dan 30 halaman, dari aplikasi lain, dari papan yang terbuka, dan dari halaman biasa. Yang 30 halaman menjadi dua papan. Gambarnya digeser, diurungkan, diulangi, ditulisi, diperbesar, dan masih ada setelah aplikasi dibuka ulang. Papannya tersinkron ke server lokal. Pilihan Sebagai halaman tetap seperti sebelumnya. Tata letak tablet (Indonesia) dan HP (Inggris). Yang belum dicoba dengan pilihan ini: PowerPoint dan Word, PDF berkata sandi, dan membatalkan di tengah jalan.
 - Teks di gambar, Tanya catatanku, Terjemahkan (0.19.0): slide yang diimpor sebelum pembaruan, PDF pindaian, pertanyaan ke semua buku dan ke satu buku, pertanyaan berbahasa Inggris untuk catatan Indonesia, link sumber, lalu terjemahan tulisan tangan, teks PDF, area cetak, dan gambar slide. Memakai AI asli lewat server lokal dan catatan contoh. Foto asli, transkrip rekaman sebagai sumber jawaban, dan file PowerPoint asli belum dicoba.
 - Menulis dari browser (web, setelah 0.19.0): Chrome tanpa layar dan aplikasi membuka halaman yang sama. Goresan, urungkan, penghapus, teks, halaman baru, dan papan gelap sampai di kedua sisi pada tempat yang sama; goresan aplikasi terlihat di server dalam 0,2 detik. Dicoba juga: internet putus, dua orang mengubah teks bersamaan, tekanan pena, dan ukuran HP. Kasus khusus: halaman bertulisan format lama, teks terkunci, layer tersembunyi, dan halaman tanpa berkas ditolak dengan pesan yang jelas. Microsoft Edge lolos semua, Firefox bisa menulis, menghapus, mengetik, dan menambah halaman. Fitur web yang sudah ada diperiksa lagi: daftar, masuk, rak, cari, komentar, rekaman, akun, dan undangan. Belum dicoba: Safari, pena asli di laptop, dan pad asli. Skrip webnya belum punya tes otomatis di repositori.
+- Formulir, tanda tangan, tugas, ambil teks, kirim teks (0.20.0): formulir contoh berisi 12 kolom, diimpor dengan 0.19.0 lalu diperbarui dan diimpor lagi dengan 0.20.0; diisi, dipindah antarkolom, ditandatangani, dan diekspor ke PDF. Tugas dicentang dari daftar dan sampai di halaman serta server lokal. Teks diambil dari slide dan dari area halaman. File .txt dibagikan dari aplikasi Files. Kolom formulir tetap pas setelah halamannya diputar. Teks pendek, panjang, dan link undangan dikirim lewat perintah berbagi Android. Tata letak tablet (Indonesia, terang) dan HP (Inggris, gelap). Belum dicoba: formulir asli dari instansi, foto asli, tugas di dalam tabel, dan berbagi langsung dari Chrome atau WhatsApp.
 - Papan di dalam folder: dibuat dari folder, dimasukkan dari yang sudah ada, dan dihitung di kartunya. Hapus permanen: datanya hilang dari server lokal.
 - GIF dari galeri: bergerak di papan dan halaman biasa, dan berkasnya sampai utuh di server. GIF dari tombol papan ketik belum dicoba.
 - Diagram AI dengan kunci asli: alur kerja, peta pikiran, dan garis waktu, dari permintaan dan dari isi halaman. Di halaman A4 yang sudah penuh, hasilnya masuk ke halaman baru. Batal dan server yang tidak terjangkau tidak menghilangkan tulisan di formulirnya.

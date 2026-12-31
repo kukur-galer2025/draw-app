@@ -11,6 +11,7 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
+import com.drawpaint.app.data.SharedText
 import com.drawpaint.app.data.reasonOf
 import com.drawpaint.app.tr
 import java.io.File
@@ -32,6 +33,8 @@ sealed interface NoteRequest {
     data class Blank(override val bookId: String) : NoteRequest
     /** Masukkan audio kiriman aplikasi lain sebagai rekaman. */
     data class Audio(override val bookId: String, val uri: Uri) : NoteRequest
+    /** Taruh teks kiriman aplikasi lain sebagai ketikan di halaman yang terbuka. */
+    class Text(override val bookId: String, val text: SharedText) : NoteRequest
     /** Buka satu halaman, sorot [box] di sana, dan putar [play] (id rekaman, milidetik). [pageId] kosong = halaman terakhir yang dibuka. */
     class Place(override val bookId: String, val pageId: String, val box: FloatArray?, val play: Pair<String, Long>? = null) : NoteRequest
 }

@@ -156,6 +156,7 @@ import com.drawpaint.app.engine.PageStrip
 import com.drawpaint.app.engine.Placed
 import com.drawpaint.app.engine.StripPage
 import com.drawpaint.app.engine.PaintEngine
+import com.drawpaint.app.engine.PlanSpot
 import com.drawpaint.app.engine.PenRouter
 import com.drawpaint.app.engine.PerspectiveGuide
 import com.drawpaint.app.engine.ObjectArt
@@ -220,6 +221,13 @@ import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.PageTemplates
 import com.drawpaint.app.data.PageTransfer
 import com.drawpaint.app.data.PdfText
+import com.drawpaint.app.data.PictureText
+import com.drawpaint.app.data.FieldKind
+import com.drawpaint.app.data.FormField
+import com.drawpaint.app.data.PdfForm
+import com.drawpaint.app.data.SharedText
+import com.drawpaint.app.data.TextPour
+import com.drawpaint.app.data.BoardFill
 import com.drawpaint.app.data.Playback
 import com.drawpaint.app.data.QuickNote
 import com.drawpaint.app.data.Silence
@@ -464,6 +472,18 @@ fun EditorScreen(
     val askState = remember(note?.notebook?.id) { AskState() }
     var asking by remember(note?.notebook?.id) { mutableStateOf(false) }
     var translating by remember(note?.pageId) { mutableStateOf<TranslateAsk?>(null) }
+    /** Kolom isian halaman PDF ini, dan yang sedang dituju (-1 = tidak ada). */
+    var fields by remember(note?.pageId) { mutableStateOf(emptyList<FormField>()) }
+    var fieldAt by remember(note?.pageId) { mutableIntStateOf(-1) }
+    var filling by remember(note?.notebook?.id) { mutableStateOf(false) }
+    /** Ajakan mengisi: selesai di halaman ini, atau ditutup untuk seluruh buku. */
+    var formHidden by remember(note?.pageId) { mutableStateOf(false) }
+    var formOff by remember(note?.notebook?.id) { mutableStateOf(false) }
+    var choiceOf by remember(note?.pageId) { mutableStateOf<FormField?>(null) }
+    /** Lembar tanda tangan terbuka; isinya kolom tujuannya, atau null = di tengah layar. */
+    var signing by remember(note?.pageId) { mutableStateOf<Pair<Boolean, FormField?>>(false to null) }
+    /** Foto atau bagian halaman yang teksnya sedang diambil. */
+    var pickText by remember(note?.pageId) { mutableStateOf<PickText?>(null) }
     var planSheet by remember { mutableStateOf(false) }
     var diagramSheet by remember(note?.notebook?.id) { mutableStateOf(false) }
     /** Ringkasan (halaman, teks) yang menunggu halaman barunya terbuka. */
@@ -1755,6 +1775,8 @@ fun EditorScreen(
                 if (book.id == nb.id) book to book.pages[at] else nb to nb.pages.last()
             }
             is NoteRequest.Audio -> importAudio(r.uri)
+            // Ditangani setelah ukuran dan warna ketikannya diketahui; lihat placeShared.
+            is NoteRequest.Text -> return@LaunchedEffect
             is NoteRequest.Place -> {
                 val at = note.notebook.pages.indexOf(r.pageId)
                 if (at >= 0) { r.box?.let { pendingFocus = r.pageId to it }; goToPage(at) }
@@ -2093,9 +2115,61 @@ fun EditorScreen(
     fun openText(e: PaintEngine, layer: String, s: VectorStroke, x: Float? = null, y: Float? = null) =
         if (Tables.of(s.obj)) TextEditing.cell(e, layer, s, x, y, textPoints * pxPerPt, textInk, textFont)
         else if (s.obj!!.text != null) TextEditing.open(e, layer, s, x, y) else TextEditing.inside(e, layer, s, textPoints * pxPerPt, textInk, textFont)
+    /** Isian kolom [f] yang sudah ada, dan layernya. */
+    fun answer(f: FormField): Pair<String, VectorStroke>? = doc.layers.filter { it.type == LayerType.OBJECT && it.visible }
+        .firstNotNullOfOrNull { l -> engine?.inkOf(l.id)?.lastOrNull(f::filled)?.let { l.id to it } }
+    /** Kolom tanda tangan terisi oleh goresan apa pun yang titik tengahnya di dalamnya. */
+    fun isFilled(f: FormField) = if (f.kind != FieldKind.SIGN) answer(f) != null
+        else doc.layers.any { l -> l.type == LayerType.VECTOR && l.visible && engine?.inkOf(l.id)?.any { s -> InkClip.boundsOf(listOf(s))?.let { b -> f.holds((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) } == true } == true }
+    /** Isi kolom [f] dengan [text], menggantikan isian lamanya; null = kosongkan. */
+    fun putAnswer(f: FormField, text: String?) {
+        val e = engine ?: return
+        val session = System.nanoTime(); val old = answer(f)
+        val next = text?.let { f.written(it, old?.second?.seed ?: e.newObjectSeed(), pxPerPt, textInk, textFont) }
+        if (old != null) e.putObject(old.first, old.second.seed, next, session) else if (next != null) e.putObject(null, next.seed, next, session)
+        tick()
+    }
+    /** Kolom ke-[i] diketuk atau dituju: ketikannya dibuka, centangnya berganti, atau pilihannya ditampilkan. */
+    fun fillField(i: Int) {
+        val e = engine ?: return; val f = fields.getOrNull(i) ?: return
+        endTyping()
+        fieldAt = i
+        val old = answer(f)
+        when (f.kind) {
+            FieldKind.TEXT -> typing = if (old != null) openText(e, old.first, old.second)
+                else TextEditing.form(e, f, pxPerPt, textInk, textFont)
+            FieldKind.CHECK, FieldKind.RADIO -> {
+                val session = System.nanoTime()
+                if (old != null) e.putObject(old.first, old.second.seed, null, session)
+                else {
+                    if (f.kind == FieldKind.RADIO) fields.filter { it !== f && it.kind == FieldKind.RADIO && it.name == f.name }.forEach { o -> answer(o)?.let { (l, s) -> e.putObject(l, s.seed, null, session) } }
+                    val s = f.ticked(e.newObjectSeed(), textInk)
+                    e.putObject(null, s.seed, s, session)
+                }
+                tick()
+            }
+            FieldKind.CHOICE -> if (f.options.isEmpty()) typing = TextEditing.form(e, f, pxPerPt, textInk, textFont) else choiceOf = f
+            FieldKind.SIGN -> signing = true to f
+        }
+    }
+    /** Pindah [by] kolom. Yang diketik langsung bisa diketik; yang lain cukup disorot supaya tidak berubah sendiri. */
+    fun stepField(by: Int) {
+        if (fields.isEmpty()) return
+        val i = if (fieldAt < 0) (if (by > 0) 0 else fields.lastIndex) else Math.floorMod(fieldAt + by, fields.size)
+        val f = fields[i]
+        engine?.centerOn((f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2, 0f, 0f)
+        if (f.kind == FieldKind.TEXT) fillField(i) else { endTyping(); fieldAt = i }
+    }
+    fun startForm() { formHidden = false; filling = true; fieldAt = -1; useTool(Tool.TEXT) }
+    fun endForm() { endTyping(); filling = false; formHidden = true; fieldAt = -1; if (noteMode) useTool(Tool.BRUSH) }
     /** Alat Teks: ketuk teks untuk menyuntingnya, ketuk tempat kosong untuk membuat yang baru. */
     fun textTap(x: Float, y: Float) {
         val e = engine ?: return
+        if (fields.isNotEmpty() && typing?.tapped(x, y) != true) {
+            // Kotak kecil lebih mudah diketuk dengan sedikit kelonggaran, asal tidak merebut kolom di sebelahnya.
+            val i = fields.indexOfFirst { it.holds(x, y) }.takeIf { it >= 0 } ?: fields.indexOfFirst { it.holds(x, y, 1.5f * (pxPerMm ?: 1f)) }
+            if (i >= 0) { filling = true; formHidden = false; fillField(i); return }
+        }
         typing?.let { if (it.tapped(x, y)) it.field?.open() else endTyping(); return }
         if (!openBoard && (x < 0 || y < 0 || x > doc.width || y > doc.height) || toggleCheck(x, y)) return
         // Bentuk berwarna langsung ditulisi di dalamnya; di bentuk kosong, ketukan berarti kotak teks baru di titik itu.
@@ -2223,6 +2297,13 @@ fun EditorScreen(
     val onTextTap by rememberUpdatedState { x: Float, y: Float -> textTap(x, y) }
     val onCheckTap by rememberUpdatedState { x: Float, y: Float -> !readOnly && toggleCheck(x, y) }
     LaunchedEffect(engine) { engine?.textTap = { x, y -> onTextTap(x, y) } }
+    LaunchedEffect(note?.pageId, loadedPage, pageRefresh, readOnly) {
+        val id = note?.pageId
+        if (id == null || readOnly || loadedPage != id) { fields = emptyList(); return@LaunchedEffect }
+        fields = withContext(Dispatchers.IO) { runCatching { PdfForm.of(context, store, id) }.getOrDefault(emptyList()) }
+    }
+    // Pindah alat berarti selesai mengisi; kolomnya tetap bisa diisi lagi lewat Sisipkan.
+    LaunchedEffect(tool) { if (filling && tool != Tool.TEXT) { filling = false; formHidden = true; fieldAt = -1 } }
     val onAddressTap by rememberUpdatedState { x: Float, y: Float -> openAddressAt(x, y) }
     SideEffect { checkTap[0] = { x, y -> onCheckTap(x, y) }; addressTap[0] = { x, y -> onAddressTap(x, y) } }
     fun useTextColor(c: Int) { textColor = if (c == paperInk) QuickPen.PAPER_INK else c; settings.textColor = textColor; typing?.color(c) }
@@ -2339,11 +2420,11 @@ fun EditorScreen(
             e.deselect()
         }
     }
-    fun pasteClip(clip: InkClip) {
+    fun pasteClip(clip: InkClip, at: FloatArray? = null) {
         val e = engine ?: return
         if (doc.placingImage || !doc.ready) return
         if (clip.strokes.values.any { list -> list.any { it.obj != null } }) holdThings()
-        if (!e.paste(clip, pxPerMm)) { toast(context, tr("Tidak bisa menempel di halaman ini: layernya terkunci atau disembunyikan")); return }
+        if (!e.paste(clip, pxPerMm, at)) { toast(context, tr("Tidak bisa menempel di halaman ini: layernya terkunci atau disembunyikan")); return }
         panel = null
         if (writing || thingMode) borrowSelect()
         else if (clip.image == null) tool = Tool.TRANSFORM else { placeName = tr("Tulisan"); placeOpacity = 1f }
@@ -2707,7 +2788,95 @@ fun EditorScreen(
         val room = if (openBoard) 120f * mm else if (beside >= 55f * mm) beside else page[2] - area[0].coerceIn(page[0], doc.width * 0.5f)
         val box = TextArt.fit(TextSpec(RichText.plain(text), px, noteInk(), wrap = px, room = room))
         val taken = doc.layers.filter { it.visible && it.type.listed }.flatMap { l -> engine?.inkOf(l.id).orEmpty().filter { !it.erase }.mapNotNull { it.box } }
-        addThings(listOf(box), tr("Teks"), FreeSpot.near(area, box.width, box.height, taken, page, 3f * mm))
+        val at = FreeSpot.near(area, box.width, box.height, taken, page, 3f * mm)
+        addThings(listOf(box), tr("Teks"), at)
+        // Di papan yang luas tempat kosongnya bisa di luar layar.
+        val e = engine ?: return; val seen = e.visiblePage() ?: return
+        if (at[0] < seen[0] || at[1] < seen[1] || at[0] + box.width > seen[2] || at[1] + box.height > seen[3])
+            e.focusDoc(at[0] - 15 * mm, at[1] - 25 * mm, at[0] + box.width + 15 * mm, at[1] + box.height + 25 * mm)
+    }
+    /** Ambil teks cetak dari foto yang dipilih, atau dari bagian halaman yang dilingkari. */
+    fun readPicked(): Action? {
+        val s = note ?: return null
+        val photo = picks.objects.singleOrNull()?.second?.takeIf { it.obj?.image != null }
+        return Action("picktext", tr("Ambil teks"), icon = "scan") {
+            val area = selectedArea() ?: return@Action
+            if (photo != null) pickText = PickText(area) { PictureText.inside(store, photo, it) }
+            else saveNow { pickText = PickText(area) { PictureText.inside(store, s.pageId, s.notebook.paper, area, it) } }
+        }
+    }
+    /**
+     * Teks kiriman aplikasi lain: di tempat kosong di bawah isi halaman ini, sisanya di halaman baru sesudahnya. Halaman PDF,
+     * pindaian, dan yang sudah penuh tidak ditimpa.
+     */
+    fun placeShared(shared: SharedText) {
+        val e = engine ?: return; val s = note ?: return; val mm = pxPerMm ?: return
+        if (readOnly) return
+        reading = false
+        endTyping()
+        val size = textPoints * pxPerPt
+        val body = shared.body()
+        fun box(part: RichText, room: Float, ink: Int) = TextArt.fit(TextSpec(part, size, ink, textFont, wrap = size, room = room))
+        fun rows(room: Float) = { part: RichText -> TextArt.layout(TextSpec(part, size, 0, textFont, wrap = room)).let { l -> (0 until l.lineCount).map { TextPour.Row(l.getLineEnd(it), l.getLineBottom(it).toFloat()) } } }
+        if (openBoard) {
+            val room = 120f * mm
+            scope.launch {
+                val things = withContext(Dispatchers.Default) { TextPour.split(body, { Float.MAX_VALUE }, rows(room)).map { box(it, room, textInk) } }
+                if (e.openPage != s.pageId) return@launch
+                val one = things.singleOrNull()
+                val used = doc.layers.filter { it.visible && it.type.listed }.flatMap { l -> e.inkOf(l.id).filter { !it.erase }.mapNotNull { it.box } }
+                if (one == null || used.isEmpty()) { addThings(things, tr("Teks"), one?.let { e.placeFor(it.width, it.height).copyOf(2) }); return@launch }
+                // Di bawah semua isi papannya, lalu didekati: di tengah layar bisa menumpuk isinya atau terlalu kecil untuk dibaca.
+                val all = floatArrayOf(used.minOf { it[0] }, used.minOf { it[1] }, used.maxOf { it[2] }, used.maxOf { it[3] })
+                val gap = 8f * mm; val w = one.width; val h = one.height
+                val c = PlanSpot.of(w, h, all[0] + w / 2, all[3] + gap + h / 2, all, gap, doc.width.toFloat(), doc.height.toFloat())
+                addThings(things, tr("Teks"), floatArrayOf(c[0] - w / 2, c[1] - h / 2))
+                e.focusDoc(c[0] - w / 2 - 20 * mm, c[1] - h / 2 - 30 * mm, c[0] + w / 2 + 20 * mm, c[1] + h / 2 + 30 * mm)
+            }
+            return
+        }
+        val edge = 14f * mm; val gap = 5f * mm
+        val low = doc.layers.filter { it.visible && it.type.listed }.flatMap { l -> e.inkOf(l.id).filter { !it.erase }.mapNotNull { it.box } }.maxOfOrNull { it[3] }
+        val top = low?.let { maxOf(edge, it + gap) } ?: edge
+        val here = doc.height - edge - top
+        val room = doc.width - edge * 2
+        val fresh = s.paper; val ink = fresh.color.ink
+        scope.launch {
+            val printed = withContext(Dispatchers.IO) { Flatten.printed(store, s.pageId, s.notebook.paper) }
+            val newRoom = fresh.widthPx - edge * 2; val newTall = fresh.heightPx - edge * 2
+            val (first, rest) = withContext(Dispatchers.Default) {
+                // Sisa tempat yang sempit tidak dipakai untuk potongan kecil; teksnya mulai di halaman baru.
+                val whole = TextArt.fit(TextSpec(body.takeIf { it.length <= RichText.MAX_LENGTH } ?: RichText.plain(" "), size, 0, textFont, wrap = size, room = room))
+                val fits = body.length <= RichText.MAX_LENGTH && whole.height <= here
+                val use = !printed && (fits || here > doc.height * 0.4f)
+                val parts = TextPour.split(body, { i -> if (i == 0) (if (use) here else 0f) else newTall }, rows(if (use) minOf(room, newRoom) else newRoom))
+                parts.first().takeIf { it.length > 0 } to parts.drop(1)
+            }
+            if (e.openPage != s.pageId) return@launch
+            if (first != null) addThings(listOf(box(first, minOf(room, newRoom), textInk)), tr("Teks"), floatArrayOf(edge, top))
+            if (rest.isEmpty()) return@launch
+            changeNotebook { nb ->
+                var book = nb; val made = ArrayList<String>()
+                val color = textColor.takeIf { it != QuickPen.PAPER_INK } ?: ink
+                for (part in rest) {
+                    val (next, page) = s.notebooks.insertPage(book, book.pages.indexOf(made.lastOrNull() ?: s.pageId), fresh)
+                    book = next; made += page
+                    val o = box(part, newRoom, color)
+                    store.fill(page, mapOf(ObjectLayer.BACK.label to listOf(VectorStroke(ObjectCodec.holder, ObjectMath.points(ObjectMath.upright(edge, edge, o.width, o.height)), BoardFill.seed(), obj = o))))
+                    Flatten.thumb(store, page)
+                }
+                if (flow != PageFlow.SINGLE) glideTarget = made.first()
+                book to made.first().takeIf { flow == PageFlow.SINGLE }
+            }
+            toast(context, if (first == null) tr("Teksnya ada di halaman baru sesudahnya") else tr("Sisanya ada di halaman baru sesudahnya"))
+        }
+    }
+    val sharedIn by rememberUpdatedState<(SharedText) -> Unit> { placeShared(it) }
+    LaunchedEffect(note?.request, loadedPage) {
+        val r = note?.request as? NoteRequest.Text ?: return@LaunchedEffect
+        if (loadedPage == null || loadedPage != latestNote?.pageId || r.bookId != latestNote?.notebook?.id) return@LaunchedEffect
+        latestNote?.onRequestDone?.invoke()
+        sharedIn(r.text)
     }
     /** Tindakan untuk teks dokumen yang dipilih. */
     fun docTextActions(p: DocPick) = object : DocTextActions {
@@ -2881,6 +3050,7 @@ fun EditorScreen(
                     ), close)
                 }) {},
                 others(listOfNotNull(
+                    if (photo != null) readPicked() else null,
                     if (words || photo != null) translatePicked() else null,
                     copy.takeIf { pickedShapes.isNotEmpty() }, cut,
                     if (picks.objects.size == 1 && pickedShapes.singleOrNull()?.joins == true && pickedShapes[0].kind != ShapeKind.TABLE) Action("diagram", tr("Rapikan diagram")) { tidyDiagram() } else null,
@@ -2893,7 +3063,7 @@ fun EditorScreen(
                 ) + listOfNotNull(remind) + about), delete, done,
             )
             PickKind.LOCKED -> listOf(Action("lock", tr("Buka kunci")) { engine?.lockPicked(false) }, done)
-            else -> listOfNotNull(action("paste"), translatePicked(), remind) + about + done
+            else -> listOfNotNull(action("paste"), readPicked(), translatePicked(), remind) + about + done
         }
     }
     /** Berderet di satu baris: di sebelah bar alat (tablet) atau di atasnya (HP). */
@@ -3048,6 +3218,8 @@ fun EditorScreen(
             MenuItem("table", tr("Tabel"), tr("Selnya bisa diketik atau ditulisi pena"), closing { tableSheet = true }),
             MenuItem("sticky", tr("Kertas tempel"), tr("Catatan kecil berwarna yang bisa digeser"), { panel = Panel.STICKY }),
             MenuItem("stickers", tr("Stiker"), onClick = { panel = Panel.STICKERS }),
+            if (fields.isEmpty()) null else MenuItem("form", tr("Isi formulir"), tr("Kolom di PDF ini bisa langsung diketik"), closing { startForm() }),
+            if (!noteMode) null else MenuItem("sign", tr("Tanda tangan"), tr("Tulis sekali, lalu tinggal tempel"), closing { signing = true to null }),
             if (note == null) null else MenuItem("tape", tr("Selotip"), tr("Menutup jawaban; ketuk untuk membukanya")) { panel = Panel.TAPE },
         ),
         tr("Diagram") to (if (!noteMode) emptyList() else listOfNotNull(
@@ -3286,6 +3458,14 @@ fun EditorScreen(
         val typingEngine = engine
         (typing ?: typed)?.let { t ->
             if (typingEngine != null) key(t) { TextOverlay(t, typingEngine, if (textStrip) 60.dp else 0.dp, covered.top - pad.top, Modifier.fillMaxSize().inside(pad)) }
+        }
+
+        // Kolom formulir: ajakan mengisi, lalu sorotan semua kolomnya.
+        if (fields.isNotEmpty() && loadedPage == artworkId && !focusMode && !zoomOn && !reading && picked == null) engine?.let { e ->
+            val done = remember(fields, doc, typed, typing) { fields.indices.filterTo(HashSet()) { isFilled(fields[it]) } }
+            if (filling) FormOverlay(fields, done, fieldAt, e, Modifier.fillMaxSize().inside(pad))
+            if (filling || !formHidden && !formOff) FormBar(fields.size, done.size, filling, fieldAt, fields.getOrNull(fieldAt)?.label.orEmpty(), { startForm() }, { formOff = true }, { stepField(it) }, { endForm() },
+                Modifier.align(Alignment.TopCenter).padding(start = covered.start + 8.dp, end = covered.end + 8.dp, top = covered.top + 8.dp))
         }
 
         val words = docPick
@@ -3582,6 +3762,19 @@ fun EditorScreen(
             pendingFocus = hit.line?.let { page.id to it.bounds }
             if (index != note.pageIndex) goToPage(index)
         }
+    }
+    choiceOf?.let { f ->
+        FieldChoiceSheet(f, answer(f)?.second?.obj?.text?.body?.text ?: f.value, onPick = { v -> choiceOf = null; putAnswer(f, v) }, onDismiss = { choiceOf = null })
+    }
+    if (signing.first) SignatureSheet(store, onUse = { clip ->
+        val f = signing.second; val mm = pxPerMm ?: 1f
+        signing = false to null
+        // Alat berganti ke Pilih supaya letaknya bisa digeser; ajakan mengisi tetap ada untuk kolom berikutnya.
+        if (f != null) { filling = false; formHidden = false; fieldAt = -1 }
+        pasteClip(Signature.sized(clip, f?.box, mm), f?.box?.let { floatArrayOf((it[0] + it[2]) / 2, (it[1] + it[3]) / 2) })
+    }, onDismiss = { signing = false to null })
+    pickText?.let { ask ->
+        PickTextSheet(ask, onPlace = if (readOnly || reading) null else ({ text -> pickText = null; engine?.deselect(); placeTranslation(text, ask.area) }), onDismiss = { pickText = null })
     }
     translating?.let { ask ->
         if (note != null && aiOffer != null) TranslateSheet(aiOffer, noteCloud, settings, ask,

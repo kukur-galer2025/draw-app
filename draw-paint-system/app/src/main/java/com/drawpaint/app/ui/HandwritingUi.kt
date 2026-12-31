@@ -286,7 +286,7 @@ internal fun ToTextSheet(
     }
 }
 
-private fun toastShort(context: Context, t: String) = Toast.makeText(context, t, Toast.LENGTH_SHORT).show()
+internal fun toastShort(context: Context, t: String) = Toast.makeText(context, t, Toast.LENGTH_SHORT).show()
 
 internal fun copyPlain(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(tr("Teks"), text))

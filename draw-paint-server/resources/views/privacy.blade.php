@@ -14,6 +14,7 @@
     <li>Sketsa, buku catatan, rekaman suara, dan transkrip yang tidak disinkron.</li>
     <li>Pengaturan aplikasi, jadwal mingguan, dan kunci buku. Kunci buku memakai sidik jari atau kunci layar Android. Aplikasi tidak pernah melihat sidik jarimu.</li>
     <li>Cadangan otomatis hanya disimpan ke lokasi yang kamu pilih sendiri, misalnya file di Google Drive. Kami tidak bisa mengaksesnya.</li>
+    <li>Tanda tangan yang kamu simpan. Yang sudah kamu tempel menjadi bagian halamannya dan ikut kalau halaman itu disinkron atau dibagikan.</li>
     <li>Data pena di halaman uji pena, seperti tekanan dan kemiringan. Data ini tidak dikirim ke mana pun.</li>
   </ul>
 

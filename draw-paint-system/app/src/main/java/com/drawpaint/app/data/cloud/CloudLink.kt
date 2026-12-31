@@ -3,6 +3,7 @@ package com.drawpaint.app.data.cloud
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.News
 import com.drawpaint.app.data.PagePaper
+import com.drawpaint.app.data.PdfForm
 import com.drawpaint.app.data.PdfText
 import com.drawpaint.app.data.BrushCodec
 import com.drawpaint.app.data.text
@@ -221,7 +222,7 @@ object PendingOps {
 /** Snapshot halaman = zip berisi meta.json, thumb.png, dan seluruh folder layers. */
 object PageArchive {
     /** Ikut dikirim: log goresan dan indeks teks supaya tulisan kolaborator bisa dicari. */
-    private val KEEP = setOf("meta.json", "thumb.png", "strokes.bin", "text.json", "questions.json", PdfText.FILE, PagePaper.FILE)
+    private val KEEP = setOf("meta.json", "thumb.png", "strokes.bin", "text.json", "questions.json", PdfText.FILE, PdfForm.FILE, PagePaper.FILE)
 
     fun zip(store: ArtworkStore, pageId: String, out: File) = store.reading(pageId) {
         ZipOutputStream(out.outputStream().buffered()).use { zip ->

@@ -295,6 +295,7 @@ internal fun LibraryScreen(lib: Library, host: SettingsHost, external: Int, unre
                                 s.query.isNotBlank() -> SearchPane(sh, data, shown, form, paneWidth, onAsk)
                                 s.place == Place.Home -> HomePane(sh, data, form, paneWidth, unread, release, onReleaseClosed)
                                 s.place == Place.Templates -> TemplatesPane(sh, form, paneWidth)
+                                s.place == Place.Tasks -> TasksPane(lib.store, data.books, data.links, side(form), lib.actions.openPlace)
                                 s.place == Place.Trash -> TrashPane(lib.store, lib.cloud, Modifier.padding(horizontal = side(form))) { lib.refresh() }
                                 s.place == Place.Settings -> SettingsPane(host, Modifier.fillMaxSize())
                                 s.place == Place.Browse -> BrowsePane(lib, data) { sh.ask = Ask.NewFolder("") }
@@ -682,6 +683,7 @@ private fun TodayCard(sh: Shell, info: TodayInfo?, modifier: Modifier) {
         SectionHeader(tr("Hari ini"), Modifier.padding(start = 12.dp), tr("Buka")) { sh.ask = Ask.Today }
         if (info == null) return@Column
         val focusing = FocusTimer.state.collectAsState().value != null
+        val waiting = rememberTasks(sh.lib.store, sh.data.books, sh.data.links).let { d -> d.all.orEmpty().count { !d.done(it) } }
         val rows = buildList<@Composable () -> Unit> {
             info.reminders.filter { !it.second.at.toLocalDate().isAfter(date) }.forEach { (nb, r) -> add {
                 InfoRow("bell", if (nb.locked) tr("Pengingat di buku terkunci") else r.text, "${Reminders.whenLabel(r.at, date)} · ${nb.name}",
@@ -692,11 +694,12 @@ private fun TodayCard(sh: Shell, info: TodayInfo?, modifier: Modifier) {
                 add { InfoRow("target", Exams.countdown(e, date), nb.name, { sh.lib.actions.openBook(nb, null) }, tint = if (Exams.daysLeft(e, date) <= 7) Warning else AccentStrong) }
             }
             if (info.dueCount > 0) add { InfoRow("cards", tr("%1\$s kartu perlu diulang", info.dueCount), tr("Dari %1\$s buku", info.decks.size), { sh.ask = Ask.Today }) }
+            if (waiting > 0) add { InfoRow("tasks", tr("%1\$s tugas belum selesai", waiting), tr("Dari kotak centang di catatanmu"), { sh.state.go(Place.Tasks) }) }
             if (isEmpty()) info.nextClass?.let { (nb, slot, _) -> add { InfoRow("clock", nb.name, tr("Berikutnya: %1\$s %2\$s", ClassSchedule.DAY_LONG[slot.day - 1], slot.time), { sh.lib.actions.openBook(nb, null) }) } }
         }
         rows.take(3).forEach { it() }
         if (rows.size > 3) AppButton(tr("%1\$s lainnya", rows.size - 3), { sh.ask = Ask.Today }, kind = ButtonKind.TEXT, height = 40.dp)
-        if (rows.isEmpty()) Text(tr("Tidak ada jadwal atau kartu yang menunggu."), color = TextSecondary, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        if (rows.isEmpty()) Text(tr("Tidak ada jadwal, kartu, atau tugas yang menunggu."), color = TextSecondary, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         if (rows.isEmpty() || focusing) FocusRow { sh.ask = Ask.Today }
     }
 }
@@ -753,7 +756,7 @@ private fun Sheets(sh: Shell) {
         Ask.Create -> AppSheet(tr("Buat baru"), ::close) {
             Column { sh.createOptions().forEach { o -> LinkRow(o.label, { close(); o.onClick() }, icon = o.icon, trailing = null) } }
         }
-        Ask.Today -> TodayScreen(lib.store, lib.notebooks, d.books, onOpen = { close(); lib.actions.openBook(it, null) }, onPlace = { close(); lib.actions.openPlace(it) }) { close(); lib.refresh() }
+        Ask.Today -> TodayScreen(lib.store, lib.notebooks, d.books, d.links, onOpen = { close(); lib.actions.openBook(it, null) }, onPlace = { close(); lib.actions.openPlace(it) }, onTasks = { close(); lib.state.go(Place.Tasks) }) { close(); lib.refresh() }
         Ask.Sketch -> NewSketchSheet(tr("Sketsa %1\$s", d.sketches.size + 1), ::close) { name, w, h -> close(); lib.newSketch(name, w, h) }
         is Ask.Board -> NewBoardSheet(a.name, ::close) { name, paper, start -> close(); lib.create(name, paper, "", Covers.auto(name).code(), sh.folder, start) }
         is Ask.Book -> NewBookScreen(a.draft, lib.store, d.folderPaths, ::close) { b -> close(); lib.create(b.name.trim(), b.paper, b.template?.id.orEmpty(), b.shownCover.code(), b.folder) }

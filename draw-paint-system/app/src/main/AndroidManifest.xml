@@ -155,6 +155,12 @@
                 <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
                 <data android:mimeType="application/vnd.oasis.opendocument.text" />
             </intent-filter>
+            <!-- Share teks, alamat web, atau berkas .txt: masuk ke buku pilihan sebagai teks ketikan -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
             <!-- Share audio (pesan suara WhatsApp, rekaman HP lain): masuk ke buku sebagai rekaman -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

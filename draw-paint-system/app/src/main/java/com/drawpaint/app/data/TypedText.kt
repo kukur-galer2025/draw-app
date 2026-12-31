@@ -20,6 +20,16 @@ object TypedText {
     fun lines(s: VectorStroke, rows: Boolean): List<TextLine> = if (s.obj?.let(Tables::words).isNullOrEmpty()) emptyList() else TextArt.all(s).flatMap { box(it, rows) }
 
     private fun box(own: VectorStroke, rows: Boolean): List<TextLine> {
+        val spec = own.obj!!.text!!
+        val entry = entries(own)
+        return if (rows) TextArt.layout(spec).let { laid -> (0 until laid.lineCount).mapNotNull { entry(laid.getLineStart(it), laid.getLineVisibleEnd(it).coerceAtLeast(laid.getLineStart(it))) } }
+        else spec.body.paras.indices.mapNotNull { entry(spec.body.paraStart(it), spec.body.paraEnd(it)) }
+    }
+
+    /** Paragraf ke-[index] kotak teks [own]; null = kosong. */
+    fun para(own: VectorStroke, index: Int): TextLine? = own.obj!!.text!!.body.let { entries(own)(it.paraStart(index), it.paraEnd(index)) }
+
+    private fun entries(own: VectorStroke): (Int, Int) -> TextLine? {
         val o = own.obj!!; val spec = o.text!!
         val laid = TextArt.layout(spec)
         val m = ObjectMath.matrix(own.quad, o.width, o.height)
@@ -36,7 +46,6 @@ object TypedText {
             }
             return TextLine(listOf(words), box)
         }
-        return if (rows) (0 until laid.lineCount).mapNotNull { entry(laid.getLineStart(it), laid.getLineVisibleEnd(it).coerceAtLeast(laid.getLineStart(it))) }
-        else spec.body.paras.indices.mapNotNull { entry(spec.body.paraStart(it), spec.body.paraEnd(it)) }
+        return ::entry
     }
 }

@@ -73,6 +73,8 @@ sealed interface Place {
     data object Documents : Place
     data object Sketches : Place
     data object Templates : Place
+    /** Kotak centang dari semua buku. */
+    data object Tasks : Place
     data class Folder(val path: String) : Place
     data class Tag(val name: String) : Place
     data object Trash : Place
@@ -90,6 +92,7 @@ sealed interface Place {
         Documents -> tr("Dokumen PDF")
         Sketches -> trMany("Sketsa")
         Templates -> trMany("Template")
+        Tasks -> trMany("Tugas")
         is Folder -> Folders.name(path)
         is Tag -> "#$name"
         Trash -> tr("Sampah")
@@ -99,7 +102,7 @@ sealed interface Place {
 
     val icon: String get() = when (this) {
         Home -> "home"; All -> "notes"; Recent -> "clock"; Favorites -> "star"; Books -> "book"; Boards -> "whiteboard"; Documents -> "pdf"
-        Sketches -> "sketchbook"; Templates -> "template"; is Folder -> "folder"; is Tag -> "tag"; Trash -> "delete"
+        Sketches -> "sketchbook"; Templates -> "template"; Tasks -> "tasks"; is Folder -> "folder"; is Tag -> "tag"; Trash -> "delete"
         Settings -> "settings"; Browse -> "sidebar"
     }
 

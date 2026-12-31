@@ -621,7 +621,7 @@ class ArtworkStore(val root: File) {
      */
     fun turned(id: String, degrees: Int): String {
         val newId = UUID.randomUUID().toString()
-        copyTo(newId, id, setOf("layers", "versions", "strokes.bin", META, "thumb.png", PageText.FILE, Questions.FILE, PdfText.FILE, PagePaper.FILE, PdfSource.MARK,
+        copyTo(newId, id, setOf("layers", "versions", "strokes.bin", META, "thumb.png", PageText.FILE, Questions.FILE, PdfText.FILE, PdfForm.FILE, PagePaper.FILE, PdfSource.MARK,
             "sync_base.zip", "remote_ops.jsonl", PageTurn.MARK))
         try {
             reading(id) {
@@ -629,6 +629,7 @@ class ArtworkStore(val root: File) {
                 val t = turnState(from, to, degrees)
                 turnLog(File(from, "strokes.bin"), File(to, "strokes.bin"), t)
                 PdfText.save(to, PdfText.load(from).map { TextLine(it.candidates, t.box(it.bounds), it.edges, Math.floorMod(it.turn - degrees, 360)) })
+                PdfForm.turned(from, to, t)
                 PagePaper.turned(from, to, degrees)
                 PdfSource.of(from)?.let { s ->
                     val paper = parseMeta(File(from, META).readText()).layers.firstOrNull { it.name == NotebookStore.PAPER_LAYER }?.id

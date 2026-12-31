@@ -119,7 +119,7 @@ internal fun LibraryDestinations(lib: Library, data: LibraryData, onNewFolder: (
     fun on(p: Place) = s.place == p && s.query.isEmpty()
     if (main) {
         listOf(Place.Home to null, Place.All to data.books.size, Place.Recent to null, Place.Favorites to data.books.count { it.favorite }, Place.Books to null, Place.Boards to data.books.count { it.isBoard },
-            Place.Documents to data.books.count { it.isDocument }, Place.Sketches to data.sketches.size, Place.Templates to null)
+            Place.Documents to data.books.count { it.isDocument }, Place.Sketches to data.sketches.size, Place.Tasks to null, Place.Templates to null)
             .forEach { (p, n) -> NavRow(p.icon, p.title, on(p), { s.go(p) }, count = n) }
         Spacer(Modifier.height(8.dp))
     }
@@ -181,7 +181,7 @@ internal fun BrowsePane(lib: Library, data: LibraryData, onNewFolder: () -> Unit
     val s = lib.state
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(Place.Browse.title, color = TextPrimary, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-        listOf(Place.Recent to null, Place.Favorites to data.books.count { it.favorite }, Place.Books to null, Place.Boards to data.books.count { it.isBoard }, Place.Documents to data.books.count { it.isDocument }, Place.Templates to null)
+        listOf(Place.Tasks to null, Place.Recent to null, Place.Favorites to data.books.count { it.favorite }, Place.Books to null, Place.Boards to data.books.count { it.isBoard }, Place.Documents to data.books.count { it.isDocument }, Place.Templates to null)
             .forEach { (p, n) -> NavRow(p.icon, p.title, false, { s.go(p) }, count = n) }
         Spacer(Modifier.height(8.dp))
         LibraryDestinations(lib, data, onNewFolder, main = false)
@@ -200,7 +200,7 @@ internal fun Rail(lib: Library, onExpand: () -> Unit, modifier: Modifier = Modif
     Column(modifier.width(88.dp).fillMaxHeight().background(ChromeColor), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.height(72.dp), contentAlignment = Alignment.Center) { IconBtn("sidebar", tr("Buka panel samping"), onExpand) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(Place.Home to null, Place.All to tr("Catatan"), Place.Recent to null, Place.Favorites to null, Place.Documents to tr("Dokumen"), Place.Sketches to null, Place.Templates to null)
+            listOf(Place.Home to null, Place.All to tr("Catatan"), Place.Recent to null, Place.Favorites to null, Place.Documents to tr("Dokumen"), Place.Sketches to null, Place.Tasks to null, Place.Templates to null)
                 .forEach { (p, short) -> RailItem(p.icon, short ?: p.title, s.place == p && s.query.isEmpty()) { s.go(p) } }
         }
         Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -227,7 +227,7 @@ private fun RailItem(icon: String, label: String, selected: Boolean, modifier: M
 @Composable
 internal fun BottomNav(lib: Library, onCreate: () -> Unit, modifier: Modifier = Modifier) {
     val s = lib.state
-    val browsing = s.place is Place.Folder || s.place is Place.Tag || s.place in setOf(Place.Browse, Place.Recent, Place.Favorites, Place.Books, Place.Boards, Place.Documents, Place.Templates, Place.Trash, Place.Settings)
+    val browsing = s.place is Place.Folder || s.place is Place.Tag || s.place in setOf(Place.Browse, Place.Recent, Place.Favorites, Place.Books, Place.Boards, Place.Documents, Place.Tasks, Place.Templates, Place.Trash, Place.Settings)
     Column(modifier.fillMaxWidth().background(ChromeColor)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(ChromeBorder))
         Row(Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {

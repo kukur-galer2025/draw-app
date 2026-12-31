@@ -119,6 +119,24 @@ object PictureText {
         }
     }
 
+    /** Tulisan cetak di dalam [area] halaman [id], urut baca: teks PDF, lalu yang ada di gambar. */
+    suspend fun inside(store: ArtworkStore, id: String, book: PaperSpec, area: FloatArray, reader: PictureReader): List<TextLine> =
+        (PdfText.load(store.dir(id)) + of(store, id, book, reader)).filter { l ->
+            val x = (l.bounds[0] + l.bounds[2]) / 2; val y = (l.bounds[1] + l.bounds[3]) / 2
+            x in area[0]..area[2] && y in area[1]..area[3]
+        }
+
+    /** Tulisan di foto [s] saja, kotaknya dalam piksel gambarnya (jadi tetap lurus walaupun fotonya diputar). Null = gambarnya tidak bisa dibaca. */
+    suspend fun inside(store: ArtworkStore, s: VectorStroke, reader: PictureReader): List<TextLine>? {
+        val o = s.obj ?: return null
+        val key = o.image ?: return null
+        val size = Pictures.size(key) ?: return null
+        val c = o.crop
+        return (load(store, key) ?: readPicture(store, key, reader))?.filter { l ->
+            (l.bounds[0] + l.bounds[2]) / 2 / UNIT in c.l..c.l + c.width && (l.bounds[1] + l.bounds[3]) / 2 / UNIT in c.t..c.t + c.height
+        }?.map { TextLine(it.candidates, scaled(it.bounds, size.width / UNIT, size.height / UNIT)) }
+    }
+
     /** Gambar yang gagal dibaca tidak menggagalkan pencarian, dan dicoba lagi lain kali. */
     private inline fun guarded(read: () -> List<TextLine>?): List<TextLine>? = try { read() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 

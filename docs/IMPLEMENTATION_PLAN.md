@@ -34,6 +34,7 @@
 | 30 | Pilihan impor dokumen: halaman, atau gambar di papan tulis (0.18.0) | Implemented |
 | 31 | Cari teks di dalam gambar, Tanya catatanku, terjemahkan bagian terpilih (0.19.0) | Implemented |
 | 32 | Menulis dari browser (web, setelah 0.19.0) | Implemented |
+| 33 | Isi formulir dan tanda tangan PDF, daftar tugas, ambil teks dari gambar, terima teks dari aplikasi lain (0.20.0) | Implemented |
 
 ## Keputusan teknis
 

@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
+import com.drawpaint.app.data.FormField
 import com.drawpaint.app.data.ObjectCodec
 import com.drawpaint.app.engine.CharStyle
 import com.drawpaint.app.engine.ListKind
@@ -405,6 +406,16 @@ internal class TextEditing(private val engine: PaintEngine, start: VectorStroke?
             return TextEditing(engine, null, null, o, floatArrayOf(x, top, x + o.width, top, x + o.width, top + o.height, x, top + o.height), 0)
         }
 
+        /**
+         * Ketikan baru selebar kolom formulir [f], mulai dari isinya di PDF; [pt] = piksel halaman per poin.
+         */
+        fun form(engine: PaintEngine, f: FormField, pt: Float, color: Int, font: String): TextEditing {
+            val value = f.value
+            val o = TextArt.fit(f.spec(value, pt, color, font), typing = true)
+            val top = f.top(o.height)
+            return TextEditing(engine, null, null, o, floatArrayOf(f.box[0], top, f.box[0] + o.width, top, f.box[0] + o.width, top + o.height, f.box[0], top + o.height), value.length)
+        }
+
         /** Sunting [s] di [layerId]; kursornya di huruf yang diketuk ([x], [y]), atau di akhir. */
         fun open(engine: PaintEngine, layerId: String, s: VectorStroke, x: Float? = null, y: Float? = null): TextEditing {
             val own = TextArt.words(s)!!
@@ -459,7 +470,8 @@ private val PICTURES = arrayOf("image/gif", "image/png", "image/webp", "image/jp
 /** Kolom isian yang tampil persis seperti teks di kertas: ditata dalam px dokumen, lalu digeser, diputar, dan diperbesar seperti halamannya. */
 @SuppressLint("ViewConstructor", "AppCompatCustomView")
 internal class PageField(context: Context, private val model: TextEditing) : EditText(context, null, 0) {
-    private var own = false
+    /** Perubahan dari sini sendiri, bukan ketikan. Menyala sejak dibuat: kolom yang masih kosong melaporkan kursor 0. */
+    private var own = true
     private var shownScale = 0f
 
     init {
@@ -608,6 +620,15 @@ internal class PageField(context: Context, private val model: TextEditing) : Edi
         val line = l.getLineForOffset(at)
         val x = l.getPrimaryHorizontal(at) + paddingLeft
         model.caret = RectF(x, l.getLineTop(line).toFloat() + paddingTop, x, l.getLineBottom(line).toFloat() + paddingTop)
+    }
+
+    /** Android memindahkan kursornya ke depan begitu fokusnya didapat; letak yang diminta dipertahankan. */
+    override fun onFocusChanged(focused: Boolean, direction: Int, previous: Rect?) {
+        own = true
+        super.onFocusChanged(focused, direction, previous)
+        val n = text.length
+        if (focused) setSelection(model.from.coerceIn(0, n), model.to.coerceIn(0, n))
+        own = false
     }
 
     override fun onSelectionChanged(start: Int, end: Int) {

@@ -135,7 +135,7 @@ object Backup {
     /** Berkas yang mengaitkan buku dan halaman ke salinannya di server. */
     private val LINKS = setOf("cloud.json", "sync_base.zip", "remote_ops.jsonl")
     /** Awalan folder yang isinya dipakai bersama banyak karya. */
-    private val SHARED = listOf("tpl_", "elm_", "pdf_")
+    private val SHARED = listOf("tpl_", "elm_", "sig_", "pdf_")
 
     /** Cadangan harian otomatis ke folder pilihan atau ke satu file (misal di Google Drive). */
     fun schedule(context: Context, enabled: Boolean) {

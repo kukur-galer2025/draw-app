@@ -54,8 +54,10 @@ import com.drawpaint.app.data.StudyStats
 import com.drawpaint.app.data.StudySummary
 import com.drawpaint.app.data.Today
 import com.drawpaint.app.data.TodayInfo
+import com.drawpaint.app.data.cloud.CloudLink
 import com.drawpaint.app.data.quietly
 import com.drawpaint.app.tr
+import com.drawpaint.app.trMany
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -80,7 +82,8 @@ fun rememberToday(books: List<Notebook>, notebooks: NotebookStore, version: Int 
 
 /** Pengingat, jadwal hari ini, tanggal penting terdekat, timer fokus, dan kartu yang perlu diulang dari semua buku. */
 @Composable
-internal fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Notebook>, onOpen: (Notebook) -> Unit, onPlace: (NoteRequest.Place) -> Unit, onDismiss: () -> Unit) {
+internal fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: List<Notebook>, links: Map<String, CloudLink>, onOpen: (Notebook) -> Unit, onPlace: (NoteRequest.Place) -> Unit, onTasks: () -> Unit, onDismiss: () -> Unit) {
+    val tasks = rememberTasks(store, books, links)
     var version by remember { mutableIntStateOf(0) }
     val info = rememberToday(books, notebooks, version)
     var queue by remember { mutableStateOf<List<Flashcard>?>(null) }
@@ -116,9 +119,9 @@ internal fun TodayScreen(store: ArtworkStore, notebooks: NotebookStore, books: L
                 val wide = maxWidth >= 760.dp
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     if (wide) Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp)) { Asked(t, notebooks, now, onPlace); Unclear(unclear) { asking = true }; Agenda(t, now, onOpen) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp)) { Asked(t, notebooks, now, onPlace); Todo(tasks, onPlace, onTasks); Unclear(unclear) { asking = true }; Agenda(t, now, onOpen) }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp)) { Decks(t, ::study); Rhythm(stats) }
-                    } else { Asked(t, notebooks, now, onPlace); Unclear(unclear) { asking = true }; Agenda(t, now, onOpen); Decks(t, ::study); Rhythm(stats) }
+                    } else { Asked(t, notebooks, now, onPlace); Todo(tasks, onPlace, onTasks); Unclear(unclear) { asking = true }; Agenda(t, now, onOpen); Decks(t, ::study); Rhythm(stats) }
                 }
             }
         }
@@ -166,6 +169,17 @@ private fun Asked(t: TodayInfo, notebooks: NotebookStore, now: ZonedDateTime, on
             }) { onPlace(NoteRequest.Place(nb.id, r.pageId, r.box())) }
         }
         if (list.size > near.size) AppButton(if (all) tr("Lebih sedikit") else tr("%1\$s lainnya", list.size - near.size), { all = !all }, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), ButtonKind.TEXT, height = 44.dp)
+    }
+}
+
+/** Beberapa kotak centang yang belum selesai; sisanya di halaman Tugas. */
+@Composable
+private fun Todo(desk: TaskDesk, onPlace: (NoteRequest.Place) -> Unit, onAll: () -> Unit) {
+    val open = desk.all.orEmpty().filter { !it.row.done }
+    SettingGroup(trMany("Tugas")) {
+        if (open.isEmpty()) Quiet(if (desk.all == null) tr("Mengumpulkan tugas…") else tr("Ketik daftar centang di halaman mana pun. Yang belum selesai terkumpul di sini."))
+        Rows(open.take(4)) { t -> TaskLine(desk, t, t.book.name + " · " + tr("Halaman %1\$s", t.page), onPlace) }
+        if (desk.all.orEmpty().isNotEmpty()) AppButton(tr("Semua tugas"), onAll, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), ButtonKind.TEXT, height = 44.dp)
     }
 }
 

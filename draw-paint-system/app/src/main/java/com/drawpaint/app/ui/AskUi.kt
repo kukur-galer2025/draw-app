@@ -278,7 +278,7 @@ internal fun TranslateSheet(offer: NoteAi.Offer, cloud: Cloud, settings: AppSett
 }
 
 @Composable
-private fun Quoted(text: String) = SelectionContainer {
+internal fun Quoted(text: String, lines: Int = 8) = SelectionContainer {
     Text(text, Modifier.fillMaxWidth().clip(Radii.button).border(1.dp, ChromeBorder, Radii.button).padding(horizontal = 14.dp, vertical = 10.dp),
-        color = TextSecondary, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
+        color = TextSecondary, fontSize = 14.sp, lineHeight = 20.sp, maxLines = lines, overflow = TextOverflow.Ellipsis)
 }

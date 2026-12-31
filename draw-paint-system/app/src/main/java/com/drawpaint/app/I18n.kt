@@ -40,8 +40,8 @@ object I18n {
 
     /** Angka, kata sifat bila ada, kata benda jamak, dan kata kerja yang ikut berubah. */
     private val PLURAL = Regex("""%(\d)\${'$'}s ((?:due |new |more |adjustment |key |palm |pen |small |complete )?)""" +
-        """(people|replies|classes|touches|sketches|(?:page|card|comment|color|day|document|dot|folder|hour|image|item|layer|level|marker|""" +
-        """member|minute|moment|notebook|object|picture|point|recording|result|sentence|stroke|tag|tape|time)s)\b( are| were)?""")
+        """(people|replies|classes|touches|sketches|(?:page|card|comment|color|day|document|dot|field|folder|hour|image|item|layer|level|marker|""" +
+        """member|minute|moment|notebook|object|picture|point|recording|result|sentence|stroke|tag|tape|task|time)s)\b( are| were)?""")
 
     /** "1 pages are" → "1 page is". Hanya mengubah teks terjemahan, bukan isi [args] (misalnya nama buku). */
     private fun singular(text: String, args: Array<out Any?>): String = PLURAL.replace(text) { m ->
@@ -71,4 +71,5 @@ internal val I18N_EN_MANY: Map<String, String> = mapOf(
     "Kotak" to "Grid",
     "Sketsa" to "Sketches",
     "Template" to "Templates",
+    "Tugas" to "Tasks",
 )

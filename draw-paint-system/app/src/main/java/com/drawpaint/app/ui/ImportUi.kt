@@ -25,6 +25,7 @@ import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.PdfImport
 import com.drawpaint.app.data.PdfImportException
+import com.drawpaint.app.data.SharedText
 import com.drawpaint.app.data.cloud.ApiException
 import com.drawpaint.app.data.cloud.Cloud
 import com.drawpaint.app.data.cloud.CloudLink
@@ -179,6 +180,24 @@ private fun importError(e: Throwable): String = when (e) {
 /** Audio kiriman dari aplikasi lain (mis. WhatsApp): masuk ke buku yang mana. */
 @Composable
 internal fun AudioTargetDialog(fileName: String, openId: String?, store: ArtworkStore, notebooks: NotebookStore, onDismiss: () -> Unit, onPick: (PageTarget) -> Unit) {
+    val label = AudioImport.label(fileName)
+    BookTargetSheet(tr("Simpan audio ke buku"), tr("\"%1\$s\" akan ada di panel Rekaman buku itu, dan bisa ditranskrip.", label), label, openId, store, notebooks, onDismiss, onPick)
+}
+
+/** Teks atau alamat web kiriman aplikasi lain: masuk ke buku yang mana. */
+@Composable
+internal fun TextTargetDialog(text: SharedText, openId: String?, store: ArtworkStore, notebooks: NotebookStore, onDismiss: () -> Unit, onPick: (PageTarget) -> Unit) =
+    BookTargetSheet(tr("Simpan teks ke buku"), tr("Ditaruh sebagai ketikan di halaman terakhir buku itu, atau di halaman yang sedang terbuka."), text.label, openId, store, notebooks, onDismiss, onPick) {
+        Quoted(listOfNotNull(text.title, text.text.take(600).ifEmpty { null }).joinToString("\n"), lines = 4)
+        if (text.cut) PanelNote(tr("Teksnya sangat panjang, jadi hanya bagian awalnya yang masuk."))
+    }
+
+/** Pilih buku tujuan kiriman aplikasi lain. [label] = usul nama buku barunya. */
+@Composable
+private fun BookTargetSheet(
+    title: String, note: String, label: String, openId: String?, store: ArtworkStore, notebooks: NotebookStore, onDismiss: () -> Unit, onPick: (PageTarget) -> Unit,
+    head: (@Composable () -> Unit)? = null,
+) {
     // Buku yang hanya boleh dilihat tidak ditawarkan; buku yang sedang dibuka paling atas.
     val books by produceState<List<Notebook>?>(null) {
         value = withContext(Dispatchers.IO) {
@@ -186,8 +205,8 @@ internal fun AudioTargetDialog(fileName: String, openId: String?, store: Artwork
         }
     }
     var naming by remember { mutableStateOf(false) }
-    val label = AudioImport.label(fileName)
-    AppSheet(tr("Simpan audio ke buku"), onDismiss, note = tr("\"%1\$s\" akan ada di panel Rekaman buku itu, dan bisa ditranskrip.", label), scroll = false) {
+    AppSheet(title, onDismiss, note = note, scroll = false) {
+        head?.invoke()
         LazyColumn(Modifier.weight(1f, fill = false)) {
             item { LinkRow(tr("Buku baru"), { naming = true }, icon = "add") }
             items(books.orEmpty(), key = { it.id }) { b ->

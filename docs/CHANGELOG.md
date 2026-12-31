@@ -1,5 +1,18 @@
 # Catatan perubahan
 
+## 0.20.0 (31 Desember 2026)
+
+- **Isi formulir PDF**: kolom isian di PDF bisa langsung diketik, dicentang, atau dipilih. Ketuk **Isi formulir** di atas halamannya, lalu pindah antarkolom dengan panah. Berlaku juga untuk PDF yang sudah diimpor sebelumnya.
+- **Isi formulir yang sudah terisi kini terlihat.** Dulu halamannya tampak kosong, karena Android tidak menggambar isi kolom formulir. Ini berlaku saat PDF-nya diimpor; di impor lama, isinya muncul begitu kolomnya diketuk.
+- **Tanda tangan**: tulis sekali, lalu tinggal tempel dari menu Sisipkan atau di kolom tanda tangan. Disimpan di perangkat dan di cadangan, hitam atau biru.
+- **Tugas**: daftar centang yang diketik di semua buku terkumpul di satu tempat, di bilah samping, layar Hari ini, dan beranda. Mencentang di sana juga mencentang di halamannya.
+- **Ambil teks**: pilih foto, slide, atau bagian halaman, lalu Lainnya → Ambil teks. Tulisan cetaknya bisa diperbaiki, disalin, atau ditaruh di halaman. Dibaca di perangkat.
+- **Kirim teks dan link dari aplikasi lain**: bagikan dari Chrome atau WhatsApp ke Prima-Notes, lalu pilih bukunya. Teks yang panjang dilanjutkan ke halaman baru. File `.txt` juga bisa.
+- Diperbaiki: mengetuk tengah teks yang sudah ada kini menaruh kursor di sana. Dulu kursornya selalu di depan.
+- Hasil Terjemahkan yang jatuh di luar layar papan tulis kini langsung diperlihatkan.
+
+Centang yang ditulis tangan tidak ikut di daftar Tugas. Tanda tangannya berupa gambar goresan, bukan tanda tangan elektronik bersertifikat.
+
 ## Web, 30 Desember 2026 (setelah 0.19.0)
 
 - **Menulis dari browser**: buka buku di laptop, lalu ketuk **Tulis**. Ada pena, stabilo, penghapus, teks, urungkan, ulangi, dan tambah halaman. Bisa di halaman biasa dan papan tulis.

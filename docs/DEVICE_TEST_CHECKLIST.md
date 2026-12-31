@@ -70,6 +70,11 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 56 | Lingkari satu kalimat tulisan tangan → Terjemahkan → Taruh di halaman | Terjemahannya tampil di dekatnya tanpa menutupi tulisan | |
 | 57 | Buka satu buku di laptop (`/app`), ketuk Tulis, tulis satu kata selagi buku yang sama terbuka di pad | Tulisannya muncul di pad dalam beberapa detik | |
 | 58 | Tulis dan ketik di pad selagi halaman itu terbuka di laptop | Keduanya muncul di laptop tanpa memuat ulang | |
+| 59 | Impor satu PDF formulir asli, ketuk Isi formulir, isi beberapa kolom, lalu ekspor ke PDF | Isiannya pas di kolomnya dan ikut di hasil ekspor | |
+| 60 | Sisipkan → Tanda tangan, tulis dengan pena, lalu pakai lagi di halaman lain | Tebal tipisnya mengikuti pena, dan tanda tangannya tersimpan | |
+| 61 | Ketik daftar centang di dua buku, buka Tugas, lalu centang satu | Halamannya ikut tercentang | |
+| 62 | Pilih foto berisi tulisan cetak → Lainnya → Ambil teks | Teksnya terbaca dan bisa diperbaiki | |
+| 63 | Dari Chrome atau WhatsApp, bagikan teks ke Prima-Notes | Pilihan bukunya muncul dan teksnya masuk | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

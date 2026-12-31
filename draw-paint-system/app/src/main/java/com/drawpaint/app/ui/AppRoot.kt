@@ -45,6 +45,7 @@ import com.drawpaint.app.data.Notebook
 import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.PdfImport
 import com.drawpaint.app.data.QuickNote
+import com.drawpaint.app.data.SharedText
 import com.drawpaint.app.data.StudyStats
 import com.drawpaint.app.data.cloud.Alerts
 import com.drawpaint.app.data.cloud.Cloud
@@ -106,6 +107,9 @@ fun DrawPaintRoot(
     onDocHandled: () -> Unit = {},
     incomingAudio: Uri? = null,
     onAudioHandled: () -> Unit = {},
+    /** Teks kiriman aplikasi lain, atau berkas teksnya. */
+    incomingText: Pair<SharedText?, Uri?>? = null,
+    onTextHandled: () -> Unit = {},
     incomingNotebook: String? = null,
     onNotebookHandled: () -> Unit = {},
     incomingPlace: NoteRequest.Place? = null,
@@ -351,6 +355,15 @@ fun DrawPaintRoot(
     var audioFor by remember { mutableStateOf<Uri?>(null) }
     LaunchedEffect(incomingAudio) { incomingAudio?.let { onAudioHandled(); audioFor = it } }
 
+    // Teks atau alamat web dari aplikasi lain (mis. Chrome): pilih bukunya, lalu editor buku itu yang menaruhnya.
+    var textFor by remember { mutableStateOf<SharedText?>(null) }
+    LaunchedEffect(incomingText) {
+        val (text, file) = incomingText ?: return@LaunchedEffect
+        val found = text ?: file?.let { withContext(Dispatchers.IO) { SharedText.read(context, it) } }
+        onTextHandled()
+        if (found == null) toast(tr("Tidak ada teks di kiriman itu")) else textFor = found
+    }
+
     // Ketuk pengingat jadwal: buka bukunya di halaman terakhir.
     LaunchedEffect(incomingNotebook) {
         val id = incomingNotebook ?: return@LaunchedEffect
@@ -510,6 +523,21 @@ fun DrawPaintRoot(
                 shelfVersion++
                 request = NoteRequest.Audio(book.id, uri)
                 openBookChecked(book, book.pages.lastIndex.coerceAtLeast(0), onDenied = { request = null })
+            }
+        }
+    }
+    textFor?.let { text ->
+        TextTargetDialog(text, openNotebook?.id, store, notebooks, onDismiss = { textFor = null }) { target ->
+            textFor = null
+            scope.launch {
+                val book = withContext(Dispatchers.IO) {
+                    runCatching { target.notebookId?.let { notebooks.load(it) } ?: notebooks.create(target.newName.orEmpty(), settings.defaultPaper) }.getOrNull()
+                }
+                if (book == null) { toast(tr("Gagal membuat buku catatan")); return@launch }
+                shelfVersion++
+                request = NoteRequest.Text(book.id, text)
+                // Buku yang sedang terbuka: di halaman yang sedang dilihat. Buku lain: di halaman terakhirnya.
+                openBookChecked(book, if (openNotebook?.id == book.id) pageIndex.coerceIn(0, book.pages.lastIndex) else book.pages.lastIndex.coerceAtLeast(0), onDenied = { request = null })
             }
         }
     }

@@ -46,6 +46,7 @@ import com.drawpaint.app.data.NotebookStore
 import com.drawpaint.app.data.PdfImport
 import com.drawpaint.app.data.cloud.DocImport
 import com.drawpaint.app.data.SampleBook
+import com.drawpaint.app.data.SharedText
 import com.drawpaint.app.ui.DrawPaintRoot
 import com.drawpaint.app.ui.NoteRequest
 import com.drawpaint.app.ui.Onboarding
@@ -70,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private var incomingDoc by mutableStateOf<Uri?>(null)
     /** Audio dari share (mis. WhatsApp): masuk ke buku pilihan sebagai rekaman. */
     private var incomingAudio by mutableStateOf<Uri?>(null)
+    /** Teks atau alamat web dari share (mis. Chrome): masuk ke buku pilihan. Pasangannya: berkas .txt yang belum dibaca. */
+    private var incomingText by mutableStateOf<Pair<SharedText?, Uri?>?>(null)
     private var incomingNotebook by mutableStateOf<String?>(null)
     /** Tempat di sebuah buku dari notifikasi pengingat. */
     private var incomingPlace by mutableStateOf<NoteRequest.Place?>(null)
@@ -168,6 +171,8 @@ class MainActivity : ComponentActivity() {
                         onDocHandled = { incomingDoc = null },
                         incomingAudio = incomingAudio,
                         onAudioHandled = { incomingAudio = null },
+                        incomingText = incomingText,
+                        onTextHandled = { incomingText = null },
                         incomingNotebook = incomingNotebook,
                         onNotebookHandled = { incomingNotebook = null },
                         incomingPlace = incomingPlace,
@@ -198,7 +203,16 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == QuickNoteEntry.ACTION) { incomingQuickNote = true; return }
         val invite = inviteFrom(intent)
         if (invite != null) { incomingInvite = invite; return }
-        val uri = imageFrom(intent) ?: return
+        val uri = imageFrom(intent)
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            // Undangan yang dibagikan dari WhatsApp langsung dibuka, bukan dicatat.
+            val token = text?.takeIf { it.length < 600 && "/i/" in it }?.let(::inviteTokenFrom)
+            if (token != null) incomingInvite = token
+            else incomingText = SharedText.of(text, intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { !text.isNullOrBlank() || uri == null }) to uri
+            return
+        }
+        if (uri == null) return
         val type = intent?.type?.takeIf { '*' !in it } ?: contentResolver.getType(uri)
         val name = PdfImport.displayName(this, uri)
         when {

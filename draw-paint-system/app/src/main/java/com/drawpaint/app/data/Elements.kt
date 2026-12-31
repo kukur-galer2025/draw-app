@@ -24,13 +24,13 @@ import android.graphics.RectF
 data class Element(val id: String, val name: String, val createdAt: Long)
 
 /** Disimpan di folder karya (artworks/elm_<id>/) supaya ikut cadangan. Semua fungsi memblokir. */
-class Elements(private val root: File) {
-    constructor(store: ArtworkStore) : this(store.root)
+class Elements(private val root: File, private val kind: String = PREFIX) {
+    constructor(store: ArtworkStore, kind: String = PREFIX) : this(store.root, kind)
 
     private fun dir(id: String) = File(root, id)
 
     fun list(): List<Element> = root.listFiles().orEmpty()
-        .filter { it.name.startsWith(PREFIX) && File(it, META).exists() }
+        .filter { it.name.startsWith(kind) && File(it, META).exists() }
         .mapNotNull { d ->
             val o = runCatching { JSONObject(File(d, META).readText()) }.getOrNull() ?: return@mapNotNull null
             Element(d.name, o.optString("name"), o.optLong("createdAt"))
@@ -39,7 +39,7 @@ class Elements(private val root: File) {
     fun preview(id: String): Bitmap? = File(dir(id), PREVIEW).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
 
     fun save(clip: InkClip, name: String, now: Long = System.currentTimeMillis()): Element {
-        val e = Element(PREFIX + UUID.randomUUID(), name.trim().take(MAX_NAME), now)
+        val e = Element(kind + UUID.randomUUID(), name.trim().take(MAX_NAME), now)
         val d = dir(e.id).apply { mkdirs() }
         try {
             clip.strokes.values.flatten().mapNotNull { it.obj?.image }.distinct().forEach { id -> File(d, id + PICTURE).writeBytes(checkNotNull(Pictures.bytes(id)) { "gambar hilang" }) }
@@ -57,7 +57,7 @@ class Elements(private val root: File) {
     }
 
     fun load(id: String): InkClip? {
-        if (!id.startsWith(PREFIX)) return null
+        if (!id.startsWith(kind)) return null
         pictures(id).forEach { Pictures.know(it.name.removeSuffix(PICTURE), it) }
         val image = File(dir(id), IMAGE).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
         return runCatching { clipFrom(File(dir(id), STROKES).readText(), image) }.getOrNull()
@@ -69,7 +69,7 @@ class Elements(private val root: File) {
     }
 
     fun delete(id: String) {
-        if (!id.startsWith(PREFIX)) return
+        if (!id.startsWith(kind)) return
         // Fotonya mungkin baru saja ditempel dan halamannya belum tersimpan.
         pictures(id).forEach { Pictures.remember(it.name.removeSuffix(PICTURE), it) }
         dir(id).deleteRecursively()
@@ -86,6 +86,8 @@ class Elements(private val root: File) {
 
     companion object {
         const val PREFIX = "elm_"
+        /** Tanda tangan: disimpan sama seperti stiker, tetapi tidak tampil di antaranya dan tidak pernah dikirim ke cloud. */
+        const val SIGNATURE = "sig_"
         const val MAX_NAME = 40
         private const val META = "element.json"
         private const val STROKES = "strokes.json"

@@ -59,6 +59,11 @@ Arti status: **Verified** = dibuat, lolos tes, dan dicoba di emulator. **Impleme
 | Tanya catatanku | Verified | Dicoba dengan kunci asli dan catatan contoh. Butuh server 0.19.0 |
 | Terjemahkan bagian terpilih | Verified | Tulisan, gambar, dan teks PDF. Butuh server 0.19.0 |
 | Menulis dari browser | Verified | Pena, stabilo, penghapus, teks, dan halaman baru. Bentuk, gambar, dan layer hanya bisa dilihat. Dicoba di Chrome dan emulator |
+| Isi formulir PDF | Verified | Teks, centang, pilihan, dan tanda tangan. Dicoba dengan formulir buatan, belum formulir asli |
+| Tanda tangan tersimpan | Verified | Gambar goresan di perangkat, bukan tanda tangan elektronik bersertifikat |
+| Daftar tugas dari semua buku | Verified | Hanya centang yang diketik |
+| Ambil teks dari gambar | Verified | Tulisan cetak huruf Latin, dibaca di perangkat |
+| Terima teks dan link dari aplikasi lain | Verified | |
 | Ekspor SVG dan ekspor sebagian halaman | Verified | |
 | Tabel | Verified | Sel diisi ketikan atau tulisan pena |
 | Tautan balik | Verified | |
