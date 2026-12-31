@@ -108,6 +108,24 @@ class PageObjectTest {
         assertArrayEquals(ObjectMath.upright(40f, 60f, 100f, 50f), ObjectMath.arrange(listOf(floatArrayOf(100f, 50f)), floatArrayOf(40f, 60f), floatArrayOf(0f, 0f), 1000f, 1000f)[0], 0.01f)
     }
 
+    @Test fun manyPhotosFitOnAnyScreenAndStayAsBigAsPossible() {
+        for ((w, h) in listOf(1654f to 2339f, 2339f to 1654f, 3000f to 1000f)) for (n in 2..30) {
+            val boxes = ObjectMath.arrange(List(n) { floatArrayOf(1600f, 1200f) }, null, floatArrayOf(w / 2, h / 2), w, h).map(FrameMath::boundsOf)
+            boxes.forEach { b -> assertTrue("$n di $w x $h", b[0] >= -0.5f && b[1] >= -0.5f && b[2] <= w + 0.5f && b[3] <= h + 0.5f) }
+            for (i in boxes.indices) for (j in 0 until i) {
+                val a = boxes[i]; val b = boxes[j]
+                assertTrue("$n: $i menimpa $j", a[2] <= b[0] + 0.5f || b[2] <= a[0] + 0.5f || a[3] <= b[1] + 0.5f || b[3] <= a[1] + 0.5f)
+            }
+        }
+        // Layar mendatar: 30 foto dalam 4 kolom hanya setinggi 100 px lebih.
+        val wide = ObjectMath.arrange(List(30) { floatArrayOf(1600f, 1200f) }, null, floatArrayOf(1170f, 827f), 2339f, 1654f).map(FrameMath::boundsOf)
+        assertTrue(wide[0][3] - wide[0][1] > 180f)
+    }
+
+    @Test fun photosWithoutTapOrderGoFromOldestToNewest() {
+        assertEquals(listOf("a", "b", "c", "x", "y"), com.drawpaint.app.data.PickPhotos.byAge(listOf("c" to 30L, "x" to null, "a" to 10L, "y" to null, "b" to 20L)))
+    }
+
     @Test fun pointsMapBetweenPageAndObject() {
         val quad = floatArrayOf(100f, 0f, 100f, 200f, 0f, 200f, 0f, 0f)
         assertArrayEquals(floatArrayOf(50f, 25f), ObjectMath.inside(quad, 100f, 50f, 50f, 100f)!!, 0.01f)

@@ -76,6 +76,7 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 62 | Pilih foto berisi tulisan cetak → Lainnya → Ambil teks | Teksnya terbaca dan bisa diperbaiki | |
 | 63 | Dari Chrome atau WhatsApp, bagikan teks ke Prima-Notes | Pilihan bukunya muncul dan teksnya masuk | |
 | 64 | Buka papan yang tadinya membuat pena setipis rambut, tulis dan hapus beberapa kata | Pena dan penghapus terlihat wajar di zoom berapa pun | |
+| 65 | Sisipkan → Foto dari galeri, pilih 6 foto dengan urutan tertentu, di papan tulis dan di halaman biasa | Semua masuk sekali jalan, urut, dan satu Urungkan membatalkan semuanya | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

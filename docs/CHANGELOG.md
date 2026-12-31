@@ -1,5 +1,13 @@
 # Catatan perubahan
 
+## 0.20.2 (31 Desember 2026)
+
+- **Foto dari galeri bisa dipilih banyak sekaligus**, sampai 30. Dulu hanya satu, dan pilihan "Beberapa foto sekaligus" terpisah di bawahnya dengan batas 10.
+- Fotonya urut sesuai ketukan. Di Android yang belum bisa menjaga urutan ketukan, urut dari yang paling lama diambil; dulu acak.
+- Di papan tulis, lebih dari 4 foto ditaruh berjajar di tempat kosong lalu diperlihatkan semuanya, tidak menimpa isi papan.
+- Di layar mendatar, foto yang banyak tampil lebih besar.
+- Kemajuannya terlihat, dan fotonya tidak salah masuk kalau halamannya diganti selagi dimuat.
+
 ## 0.20.1 (31 Desember 2026)
 
 - **Diperbaiki: pena dan penghapus di papan tulis yang dilihat dari jauh.** Di papan yang tampil di bawah 60%, semua pena dulu mengecil sampai setipis rambut dan penghapusnya hampir tidak mengenai apa pun. Sekarang ukurannya di layar tidak lagi mengecil. Begitu juga stabilo, teks, kertas tempel, bentuk, tabel, stiker, dan tanda tangan baru.

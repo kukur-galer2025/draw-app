@@ -86,6 +86,7 @@ import com.drawpaint.app.RecordingService
 import com.drawpaint.app.data.ArtworkStore
 import com.drawpaint.app.data.BoardPlan
 import com.drawpaint.app.data.BookBoard
+import com.drawpaint.app.data.PickPhotos
 import com.drawpaint.app.data.DocBoard
 import com.drawpaint.app.data.BoardTemplate
 import com.drawpaint.app.data.AudioMark
@@ -253,6 +254,11 @@ private val NOTE_LAYERS = setOf(NotebookStore.PAPER_LAYER, NotebookStore.HIGHLIG
 private class Trim(val thing: VectorStroke, val image: Bitmap)
 /** Layer lukisan di halaman buku, di bawah tinta. Dibuat saat halaman itu pertama kali digambari; namanya kunci sinkron, jadi tidak diterjemahkan. */
 private const val PAINT_LAYER = "Lukisan"
+/** Foto yang bisa dipilih sekaligus, dan yang masih enak dilihat dalam satu layar papan tulis. */
+private const val MAX_PHOTOS = 30
+private const val PHOTOS_IN_VIEW = 4
+/** Lebih luas dari susunan foto mana pun, jadi tidak ada yang dikecilkan. */
+private const val ROOMY_MM = 100_000f
 /** Sisi kertas tempel dan warna tulisannya; kertasnya selalu terang. */
 private const val STICKY_MM = 50f
 private const val STICKY_INK = 0xFF1B1B1F.toInt()
@@ -281,7 +287,7 @@ private val PAGES_WIDTH = 248.dp
 private val PANEL_WIDTH = 360.dp
 
 /** Sisi tanda komentar di halaman (mm). */
-private enum class PickTarget { PLACE, PALETTE, TIP, REFERENCE, CROP, SWAP }
+private enum class PickTarget { PALETTE, TIP, REFERENCE, CROP, SWAP }
 /** Ikon di bar alat mengikuti jenis pena yang dipakai. */
 private fun penIcon(id: String): String = when (id) {
     BrushPresets.noteFountain.id -> "fountain"
@@ -497,7 +503,7 @@ fun EditorScreen(
     var timelapseProgress by remember { mutableStateOf<Float?>(null) }
     var timelapseJob by remember { mutableStateOf<Job?>(null) }
     var lastFrameRevision by remember { mutableIntStateOf(0) }
-    var pickTarget by remember { mutableStateOf(PickTarget.PLACE) }
+    var pickTarget by remember { mutableStateOf(PickTarget.CROP) }
     var busy by remember { mutableStateOf<String?>(null) }
     val importTask = rememberImportTask()
     val focusState by FocusTimer.state.collectAsState()
@@ -991,12 +997,26 @@ fun EditorScreen(
     /** Foto baru tidak memenuhi halaman, supaya masih ada tempat menulis di sekitarnya. */
     fun photoRoom() = (engine?.room() ?: floatArrayOf(doc.width.toFloat(), doc.height.toFloat())).let { floatArrayOf(it[0] * 0.6f, it[1] * if (openBoard) 0.7f else 0.5f) }
     fun addPhotos(uris: List<Uri>) = scope.launch {
-        val room = photoRoom()
+        val e = engine ?: return@launch
+        val room = photoRoom(); val page = e.openPage
         var still = 0
-        val list = withContext(Dispatchers.IO) { uris.mapNotNull { Photos.read(context, it, room) { still++ } } }
+        // Banyak foto perlu beberapa detik untuk dibaca.
+        fun say(n: Int) { if (uris.size > 1) busy = tr("Memasukkan foto %1\$s dari %2\$s…", n, uris.size) }
+        val list = try {
+            withContext(Dispatchers.IO) { PickPhotos.inOrder(context, uris) }.mapIndexedNotNull { i, uri -> say(i + 1); withContext(Dispatchers.IO) { Photos.read(context, uri, room) { still++ } } }
+        } finally { if (uris.size > 1) busy = null }
+        if (e !== engine || e.openPage != page) { toast(context, tr("Fotonya belum masuk karena halamannya berganti. Coba lagi.")); return@launch }
         if (still > 0) toast(context, tr("GIF ini terlalu besar untuk bergerak, jadi dipasang sebagai gambar diam"))
         if (list.size < uris.size) toast(context, if (uris.size == 1) tr("Gambar tidak bisa dibuka") else tr("%1\$s gambar tidak bisa dibuka", uris.size - list.size))
-        if (list.isNotEmpty()) addThings(list, tr("Gambar"))
+        if (list.isEmpty()) return@launch
+        // Di papan tulis foto yang banyak mendapat tempat kosong sendiri, tidak dijejalkan ke satu layar.
+        val mm = (pxPerMm ?: 1f) * e.farScale()
+        if (openBoard && list.size > PHOTOS_IN_VIEW) {
+            val (cells, _) = BookBoard.cells(list.map { floatArrayOf(it.width / mm, it.height / mm) }, ROOMY_MM)
+            panel = null
+            if (e.addArranged(list, cells.map { floatArrayOf(it.x * mm, it.y * mm) }, BookBoard.SPACE * mm)) return@launch
+        }
+        addThings(list, tr("Gambar"))
     }
     fun swapPhoto(uri: Uri) {
         val old = picks.objects.singleOrNull()?.second ?: return
@@ -1063,7 +1083,6 @@ fun EditorScreen(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         when (pickTarget) {
-            PickTarget.PLACE -> importUri(uri, asNew = false)
             PickTarget.PALETTE -> addPaletteFromImage(uri)
             PickTarget.TIP -> addTip(uri)
             PickTarget.REFERENCE -> loadReference(uri)
@@ -1078,13 +1097,15 @@ fun EditorScreen(
         pickTarget = target
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
-    val multiPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+    val multiPicker = rememberLauncherForActivityResult(remember { PickPhotos(MAX_PHOTOS) }) { uris ->
         val e = engine ?: return@rememberLauncherForActivityResult
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         if (noteMode) { addPhotos(uris); return@rememberLauncherForActivityResult }
+        // Kanvas lukis: satu gambar diatur dulu letaknya, yang banyak langsung menjadi layer.
+        if (uris.size == 1) { importUri(uris[0], asNew = false); return@rememberLauncherForActivityResult }
         scope.launch {
             var count = 0
-            for (uri in uris) {
+            for (uri in withContext(Dispatchers.IO) { PickPhotos.inOrder(context, uris) }) {
                 if (doc.layers.size + count >= doc.maxLayers) { toast(context, tr("Batas layer tercapai")); break }
                 val r = withContext(Dispatchers.IO) { runCatching { ImageLoader.decode(context, uri, maxOf(doc.width, doc.height, 1024)) }.getOrNull() } ?: continue
                 e.beginPlaceImage(r.bitmap, fitExact = false)
@@ -3207,10 +3228,9 @@ fun EditorScreen(
     val docItem = MenuItem("pdf", tr("PDF, Word, atau PowerPoint"), tr("Sebagai halaman, atau gambar di papan tulis"), closing { insertPdf.launch(DocImport.MIME) })
     fun insertItems(): List<Pair<String?, List<MenuItem>>> = listOf(
         tr("Gambar") to listOfNotNull(
-            MenuItem("image", tr("Foto dari galeri"), onClick = closing { pickImage(PickTarget.PLACE) }),
+            MenuItem("image", tr("Foto dari galeri"), tr("Satu atau beberapa sekaligus"), closing { multiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }),
             docItem.takeIf { openBoard && note != null },
             MenuItem("crop", tr("Foto, potong dulu"), onClick = closing { pickImage(PickTarget.CROP) }),
-            MenuItem("image_add", tr("Beberapa foto sekaligus"), onClick = closing { multiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }),
             MenuItem("play", tr("Stiker GIF"), tr("Bergerak di halaman. Bisa juga dari tombol GIF di papan ketik saat mengetik teks"), closing {
                 multiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.SingleMimeType("image/gif")))
             }).takeIf { noteMode },

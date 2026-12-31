@@ -1,6 +1,6 @@
 # Laporan pengujian
 
-Versi 0.20.1, 31 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
+Versi 0.20.2, 31 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 **Belum diuji di perangkat asli.** Tekanan pena, telapak, jeda layar, pemindai, transkrip, proyektor, dan kolaborasi antardua perangkat belum terbukti di sana. Lihat [DEVICE_TEST_CHECKLIST.md](DEVICE_TEST_CHECKLIST.md).
 
@@ -8,7 +8,7 @@ Versi 0.20.1, 31 Desember 2026. PC Windows 11 dan emulator Android 14 (x86_64).
 
 | Pemeriksaan | Hasil |
 |---|---|
-| Tes aplikasi (`testDebugUnitTest`) | 801 tes: 800 lolos, 0 gagal, 1 dilewati. Putaran pertama 1 gagal karena server uji menjawab 500 saat realtime sesaat tidak tersambung; servernya diperbaiki |
+| Tes aplikasi (`testDebugUnitTest`) | 803 tes: 802 lolos, 0 gagal, 1 dilewati |
 | Tes integrasi dengan server lokal | 19, termasuk dalam angka di atas |
 | Tes server (PHPUnit) | 172 lolos, 0 gagal |
 | Gaya kode PHP (Pint) | Bersih |
@@ -107,6 +107,7 @@ Di emulator: impor PDF 160 halaman ±42 detik, ekspornya ±6 detik.
 - Dokumen sebagai gambar di papan tulis (0.18.0): PDF contoh 7 dan 30 halaman, dari aplikasi lain, dari papan yang terbuka, dan dari halaman biasa. Yang 30 halaman menjadi dua papan. Gambarnya digeser, diurungkan, diulangi, ditulisi, diperbesar, dan masih ada setelah aplikasi dibuka ulang. Papannya tersinkron ke server lokal. Pilihan Sebagai halaman tetap seperti sebelumnya. Tata letak tablet (Indonesia) dan HP (Inggris). Yang belum dicoba dengan pilihan ini: PowerPoint dan Word, PDF berkata sandi, dan membatalkan di tengah jalan.
 - Teks di gambar, Tanya catatanku, Terjemahkan (0.19.0): slide yang diimpor sebelum pembaruan, PDF pindaian, pertanyaan ke semua buku dan ke satu buku, pertanyaan berbahasa Inggris untuk catatan Indonesia, link sumber, lalu terjemahan tulisan tangan, teks PDF, area cetak, dan gambar slide. Memakai AI asli lewat server lokal dan catatan contoh. Foto asli, transkrip rekaman sebagai sumber jawaban, dan file PowerPoint asli belum dicoba.
 - Menulis dari browser (web, setelah 0.19.0): Chrome tanpa layar dan aplikasi membuka halaman yang sama. Goresan, urungkan, penghapus, teks, halaman baru, dan papan gelap sampai di kedua sisi pada tempat yang sama; goresan aplikasi terlihat di server dalam 0,2 detik. Dicoba juga: internet putus, dua orang mengubah teks bersamaan, tekanan pena, dan ukuran HP. Kasus khusus: halaman bertulisan format lama, teks terkunci, layer tersembunyi, dan halaman tanpa berkas ditolak dengan pesan yang jelas. Microsoft Edge lolos semua, Firefox bisa menulis, menghapus, mengetik, dan menambah halaman. Fitur web yang sudah ada diperiksa lagi: daftar, masuk, rak, cari, komentar, rekaman, akun, dan undangan. Belum dicoba: Safari, pena asli di laptop, dan pad asli. Skrip webnya belum punya tes otomatis di repositori.
+- Banyak foto sekaligus (0.20.2): 12 foto di papan pada zoom 6% dan 100%, 6 foto di halaman biasa, 2 dan 6 foto di ukuran HP. Urut 1–12 walau diketuk acak, satu urungan membatalkan semuanya. Emulatornya Android 14 yang tidak menjaga urutan ketukan, jadi urutan ketukan di Android 15 belum dicoba.
 - Alat di papan yang dilihat dari jauh (0.20.1): masalah di 0.20.0 terulang dengan PDF berhalaman 5000 × 2812 pt (papan terbuka di 6%), lalu diperbarui ke 0.20.1 di papan yang sama. Bolpoin, pensil, stabilo, penghapus, teks, kertas tempel, bentuk, dan urungkan dicoba di 6–16%, bolpoin juga di 100%. Impor baru terbuka di 16%. Di browser dicoba di 80%, 30%, dan 8%. Belum dicoba di zoom jauh: tabel, bingkai, stiker, tanda tangan, dan gestur coret atau lingkari.
 - Formulir, tanda tangan, tugas, ambil teks, kirim teks (0.20.0): formulir contoh berisi 12 kolom, diimpor dengan 0.19.0 lalu diperbarui dan diimpor lagi dengan 0.20.0; diisi, dipindah antarkolom, ditandatangani, dan diekspor ke PDF. Tugas dicentang dari daftar dan sampai di halaman serta server lokal. Teks diambil dari slide dan dari area halaman. File .txt dibagikan dari aplikasi Files. Kolom formulir tetap pas setelah halamannya diputar. Teks pendek, panjang, dan link undangan dikirim lewat perintah berbagi Android. Tata letak tablet (Indonesia, terang) dan HP (Inggris, gelap). Belum dicoba: formulir asli dari instansi, foto asli, tugas di dalam tabel, dan berbagi langsung dari Chrome atau WhatsApp.
 - Papan di dalam folder: dibuat dari folder, dimasukkan dari yang sudah ada, dan dihitung di kartunya. Hapus permanen: datanya hilang dari server lokal.

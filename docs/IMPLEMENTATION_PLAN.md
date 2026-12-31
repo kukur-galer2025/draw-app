@@ -36,6 +36,7 @@
 | 32 | Menulis dari browser (web, setelah 0.19.0) | Implemented |
 | 33 | Isi formulir dan tanda tangan PDF, daftar tugas, ambil teks dari gambar, terima teks dari aplikasi lain (0.20.0) | Implemented |
 | 34 | Ukuran alat di papan yang dilihat dari jauh, dan PDF berhalaman raksasa (0.20.1) | Implemented |
+| 35 | Pilih banyak foto sekaligus dari galeri (0.20.2) | Implemented |
 
 ## Keputusan teknis
 

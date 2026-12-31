@@ -310,10 +310,13 @@ object ObjectMath {
         val n = sizes.size
         val gap = docW * 0.02f
         val wide = docW * 0.92f
-        val cols = if (n <= 4) 2 else if (n <= 9) 3 else 4
-        val rows = (n + cols - 1) / cols
-        val cw = (wide - gap * (cols - 1)) / cols
-        val ch = minOf(cw, (docH * 0.92f - gap * (rows - 1)) / rows)
+        fun rows(cols: Int) = (n + cols - 1) / cols
+        fun wide(cols: Int) = (wide - gap * (cols - 1)) / cols
+        fun high(cols: Int) = minOf(wide(cols), (docH * 0.92f - gap * (rows(cols) - 1)) / rows(cols))
+        // Tambah kolom selama fotonya jadi lebih besar: di layar mendatar yang habis lebih dulu adalah tingginya.
+        val few = if (n <= 4) 2 else if (n <= 9) 3 else 4
+        val cols = (few..maxOf(few, n)).maxBy(::high)
+        val rows = rows(cols); val cw = wide(cols); val ch = high(cols)
         val high = ch * rows + gap * (rows - 1)
         val left = (docW - wide) / 2
         val top = (middle[1] - high / 2).coerceIn(docH * 0.04f, max(docH * 0.04f, docH * 0.96f - high))
