@@ -1,11 +1,12 @@
 {
-  "version_code": 19,
-  "version_name": "0.19.0",
-  "size": 42000544,
-  "sha256": "a3efc38c7305b8d598a983fd7f7c536b8032ee0797776020c8b9fac4961e2578",
+  "version_code": 20,
+  "version_name": "0.20.0",
+  "size": 42098896,
+  "sha256": "692d462ffb7acd178feea7a9dfa703c495d79c46b0b1d3d21b7f3fd62abb6832",
   "notes": [
-    "Teks di dalam slide, foto, dan pindaian kini bisa dicari",
-    "Tanya catatanku: jawaban dari catatanmu sendiri, dengan link ke halamannya",
-    "Terjemahkan tulisan, gambar, atau teks PDF yang kamu pilih"
+    "Isi formulir PDF dan tempel tanda tanganmu",
+    "Semua tugas dari semua buku di satu daftar",
+    "Ambil teks dari foto, slide, atau halaman",
+    "Simpan teks dan link dari aplikasi lain ke bukumu"
   ]
 }
