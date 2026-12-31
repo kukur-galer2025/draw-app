@@ -1,12 +1,10 @@
 {
-  "version_code": 20,
-  "version_name": "0.20.0",
-  "size": 42098896,
-  "sha256": "692d462ffb7acd178feea7a9dfa703c495d79c46b0b1d3d21b7f3fd62abb6832",
+  "version_code": 21,
+  "version_name": "0.20.1",
+  "size": 42098892,
+  "sha256": "5987fd718a00d44de35c5ff91f1aa4df7cf2fe94381dddce8b3b98be7b3172a4",
   "notes": [
-    "Isi formulir PDF dan tempel tanda tanganmu",
-    "Semua tugas dari semua buku di satu daftar",
-    "Ambil teks dari foto, slide, atau halaman",
-    "Simpan teks dan link dari aplikasi lain ke bukumu"
+    "Pena dan penghapus di papan tulis tidak lagi mengecil saat papan dilihat dari jauh",
+    "PDF berhalaman raksasa masuk ke papan seukuran kertas biasa"
   ]
 }
