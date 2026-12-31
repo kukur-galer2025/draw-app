@@ -1,10 +1,10 @@
 {
-  "version_code": 21,
-  "version_name": "0.20.1",
+  "version_code": 22,
+  "version_name": "0.20.2",
   "size": 42098892,
-  "sha256": "5987fd718a00d44de35c5ff91f1aa4df7cf2fe94381dddce8b3b98be7b3172a4",
+  "sha256": "4c841e5dc88244dca62ef17cbbf91512220e6e123fe23e2d2ed2a98a75edf746",
   "notes": [
-    "Pena dan penghapus di papan tulis tidak lagi mengecil saat papan dilihat dari jauh",
-    "PDF berhalaman raksasa masuk ke papan seukuran kertas biasa"
+    "Pilih sampai 30 foto sekaligus dari galeri",
+    "Pena dan penghapus di papan tulis tidak lagi mengecil saat papan dilihat dari jauh"
   ]
 }
