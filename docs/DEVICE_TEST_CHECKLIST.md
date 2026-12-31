@@ -75,6 +75,7 @@ Kalau nomor 1 atau 2 gagal, naikkan Kepekaan ke **Kuat** lalu ulangi. Kalau hala
 | 61 | Ketik daftar centang di dua buku, buka Tugas, lalu centang satu | Halamannya ikut tercentang | |
 | 62 | Pilih foto berisi tulisan cetak → Lainnya → Ambil teks | Teksnya terbaca dan bisa diperbaiki | |
 | 63 | Dari Chrome atau WhatsApp, bagikan teks ke Prima-Notes | Pilihan bukunya muncul dan teksnya masuk | |
+| 64 | Buka papan yang tadinya membuat pena setipis rambut, tulis dan hapus beberapa kata | Pena dan penghapus terlihat wajar di zoom berapa pun | |
 
 Di Xiaomi dan POCO, pengingat bisa tertunda. Atur Penghemat baterai aplikasi ke "Tanpa batasan".
 

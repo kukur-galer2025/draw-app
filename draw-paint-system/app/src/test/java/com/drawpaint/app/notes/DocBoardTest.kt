@@ -21,6 +21,21 @@ class DocBoardTest {
         assertEquals(BoardFrame.SIDE / 2f, p.y + p.thing.height / 2, 1f)
     }
 
+    @Test fun giantPagesBecomeOrdinarySheets() {
+        val p = DocBoard.placed(slides(2, 2400f, 1350f), mm)
+        p.forEach { assertEquals(420f * mm, it.thing.width, 0.5f); assertEquals(236.25f * mm, it.thing.height, 0.5f) }
+        assertEquals(BookBoard.SPACE * mm, p[1].y - p[0].y - p[0].thing.height, 0.5f)
+        // Perbandingan antarlembar tetap.
+        val (big, small) = DocBoard.placed(listOf(DocBoard.Sheet("a", 2100f, 1000f), DocBoard.Sheet("b", 210f, 100f)), mm)
+        assertEquals(10f, big.thing.width / small.thing.width, 0.01f)
+    }
+
+    @Test fun toolsStayVisibleOnABoardSeenFromAfar() {
+        for (zoom in listOf(0.6f, 0.8f, 1f, 1.56f, 8f)) assertEquals(1f, BoardFrame.far(zoom), 0f)
+        for (zoom in listOf(0.59f, 0.3f, 0.08f, 0.01f)) assertEquals("zoom $zoom", 0.6f, zoom * BoardFrame.far(zoom), 1e-4f)
+        assertEquals(1f, BoardFrame.far(0f), 0f)
+    }
+
     @Test fun picturesAreFreeToMove() = assertTrue(DocBoard.placed(slides(5), mm).none { it.thing.locked })
 
     @Test fun fullBoardFitsInReadingOrderWithoutOverlap() {

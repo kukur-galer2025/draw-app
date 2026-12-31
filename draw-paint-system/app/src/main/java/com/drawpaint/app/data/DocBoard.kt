@@ -25,9 +25,16 @@ object DocBoard {
     /** [firstPage] = papan baru yang pertama, [onto] = gambar untuk papan yang sedang terbuka, [total] = halaman dokumennya. */
     class Inserted(val book: Notebook, val firstPage: String?, val onto: List<Placed>, val total: Int)
 
-    /** Deretkan [sheets] di tengah papan yang satu milimeternya [mm] piksel. */
+    /** Sisi terpanjang lembar di papan (mm), seukuran A3. */
+    private const val LONGEST = 420f
+
+    /**
+     * Deretkan [sheets] di tengah papan yang satu milimeternya [mm] piksel. Halaman PDF buatan aplikasi desain sering berukuran
+     * beberapa meter; dikecilkan bersama supaya papannya dilihat pada zoom yang wajar.
+     */
     fun placed(sheets: List<Sheet>, mm: Float): List<Placed> {
-        val (cells, _) = BookBoard.cells(sheets.map { floatArrayOf(it.w, it.h) }, BoardFrame.SIDE / mm)
+        val k = minOf(1f, LONGEST / sheets.maxOf { maxOf(it.w, it.h) })
+        val (cells, _) = BookBoard.cells(sheets.map { floatArrayOf(it.w * k, it.h * k) }, BoardFrame.SIDE / mm)
         return sheets.mapIndexed { i, s -> cells[i].let { c -> Placed(c.x * mm, c.y * mm, PageObject(c.w * mm, c.h * mm, image = s.picture)) } }
     }
 

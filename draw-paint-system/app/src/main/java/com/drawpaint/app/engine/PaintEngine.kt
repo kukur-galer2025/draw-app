@@ -543,6 +543,13 @@ class PaintEngine(
     /** Zoom dibanding ukuran nyatanya, atau dibanding piksel halaman kalau bukan papan. */
     fun zoomPercent(): Int = (currentScale() / (homeScale ?: 1f) * 100).roundToInt().coerceAtLeast(1)
 
+    /** Pembesar alat dan benda baru menurut zoom papannya ([BoardFrame.far]); selalu 1 di halaman biasa. */
+    fun farScale(): Float = homeScale?.let { BoardFrame.far(currentScale() / it) } ?: 1f
+    /** Piksel dokumen per milimeter seperti yang terlihat: ambang gestur dan jarak salinan ikut [farScale]. */
+    private val nearMm get() = pageMm * farScale()
+    /** Kuas ini di papan yang dilihat dari jauh. Teksturnya ikut membesar, kalau tidak pensil hanya tampak abu-abu samar. */
+    private fun BrushSettings.seen(): BrushSettings = farScale().let { k -> if (k == 1f) this else movedTo(null, k).copy(grainScale = grainScale * k, dualScale = dualScale * k) }
+
     /** Titik tengah layar dan zoomnya sekarang, untuk [lastSpot]; null = bukan papan. */
     fun spotNow(): FloatArray? = if (!free || docW == 0 || !state.value.ready) null else area().let { a -> toDoc((a.l + a.r) / 2f, (a.t + a.b) / 2f).let { floatArrayOf(it[0], it[1], currentScale()) } }
 
@@ -1128,7 +1135,7 @@ class PaintEngine(
         val at = heldSeq
         post(Command.SelectionBox(linkedLayers().map { it.id }) { b -> main.post {
             if (at != heldSeq) return@post
-            if (b == null && (h.area.isEmpty() || FrameMath.boundsOf(h.area).let { max(it[2] - it[0], it[3] - it[1]) } < SMALL_AREA_MM * max(1f, pageMm))) return@post setSelection(null)
+            if (b == null && (h.area.isEmpty() || FrameMath.boundsOf(h.area).let { max(it[2] - it[0], it[3] - it[1]) } < SMALL_AREA_MM * max(1f, nearMm))) return@post setSelection(null)
             hold(Held(h.area, b?.let(::framed), shape = if (b == null) null else pickedShape()))
             listener.onPicked(if (b == null) PickKind.AREA else kindOfPicks())
         } })
@@ -1247,7 +1254,7 @@ class PaintEngine(
         val h = held ?: return
         val q = h.quad ?: return
         val b = FrameMath.boundsOf(q)
-        val step = COPY_MM * max(1f, pageMm)
+        val step = COPY_MM * max(1f, nearMm)
         val dx = if (b[2] + step > rightEdge && b[0] - step >= lowEdge) -step else step
         val dy = if (b[3] + step > bottomEdge && b[1] - step >= lowEdge) -step else step
         if (h.layerId == null) return copySelected(pxPerMm) { clip -> if (clip != null) paste(clip, pxPerMm, floatArrayOf((clip.bounds[0] + clip.bounds[2]) / 2f + dx, (clip.bounds[1] + clip.bounds[3]) / 2f + dy)) }
@@ -1344,11 +1351,11 @@ class PaintEngine(
 
     /**
      * Bagian halaman tempat benda baru (kiri, atas, kanan, bawah): seluruh halaman, atau di papan tulis yang sedang terlihat,
-     * paling luas satu layar pada ukuran nyata.
+     * paling luas satu layar pada ukuran nyata, atau selebar yang sebanding di papan yang dilihat dari jauh ([farScale]).
      */
     private fun spot(): FloatArray {
         val home = homeScale ?: return floatArrayOf(0f, 0f, docW.toFloat(), docH.toFloat())
-        val v = area(); val (x, y) = seen(); val s = max(currentScale(), home)
+        val v = area(); val (x, y) = seen(); val s = max(currentScale(), home / farScale())
         val w = min((v.r - v.l) / s, docW.toFloat()); val h = min((v.b - v.t) / s, docH.toFloat())
         val l = x - w / 2; val t = y - h / 2
         return floatArrayOf(l, t, l + w, t + h)
@@ -3009,7 +3016,7 @@ class PaintEngine(
         if (now - hoverShown < HOVER_FRAME_MS) return
         hoverShown = now
         val d = toDoc(x, y)
-        setEraseRing(floatArrayOf(d[0], d[1]), max(b.size * 0.5f, 3f * docPerPx()))
+        setEraseRing(floatArrayOf(d[0], d[1]), max(b.size * farScale() * 0.5f, 3f * docPerPx()))
         requestRedraw()
     }
 
@@ -3204,7 +3211,7 @@ class PaintEngine(
             Tool.SMUDGE -> smudgeBrush
             Tool.BLUR -> blurBrush
             else -> brush
-        }.onPage(pageMm)
+        }.onPage(pageMm).seen()
         direct = when {
             erase != null || vector -> null
             t == Tool.ERASER -> DirectKind.ERASE
@@ -3410,7 +3417,7 @@ class PaintEngine(
     private fun eraseScribbled(points: FloatArray, ink: LayerInfo): Boolean {
         // Tinta dulu; stabilo hanya bila tidak ada tulisan di bawah coretan.
         for (l in listOf(ink) + linkedLayers().filter { it.id != ink.id }) {
-            val hit = PenGestures.scribbled(points, inkOf(l.id), pageMm)
+            val hit = PenGestures.scribbled(points, inkOf(l.id), nearMm)
             if (hit.isEmpty()) continue
             replaceInk(mapOf(l.id to hit.associateWith { emptyList() }))
             listener.onScribbleErased(hit.size)
@@ -3421,8 +3428,8 @@ class PaintEngine(
 
     /** Goresan yang baru selesai mungkin lingkaran di sekitar tulisan: ketukan berikutnya di dalamnya memilih isinya. */
     private fun offerLoop(points: FloatArray, ink: LayerInfo) {
-        val poly = PenGestures.loop(points, pageMm) ?: return
-        val written = linkedLayers().any { l -> PenGestures.enclosed(poly, inkOf(l.id), pageMm) { it.seed == strokeSeed }.isNotEmpty() }
+        val poly = PenGestures.loop(points, nearMm) ?: return
+        val written = linkedLayers().any { l -> PenGestures.enclosed(poly, inkOf(l.id), nearMm) { it.seed == strokeSeed }.isNotEmpty() }
         if (!written) return
         val key = StrokeKey(strokeSeed, points[0], points[1], points.size / Stroke.POINT_STRIDE)
         pendingLoop = Loop(poly, ink.id, key, SystemClock.uptimeMillis())
@@ -3558,7 +3565,7 @@ class PaintEngine(
                 lineFrom = null
                 if (shapeStyle!!.straight) portAt(d[0], d[1], 0L)?.let { dragStart = it } ?: run { lineFrom = filledAt(d[0], d[1], 0L) }
             } else {
-                strokeBrush = brush.onPage(pageMm)
+                strokeBrush = brush.onPage(pageMm).seen()
                 strokeSeed = SystemClock.uptimeMillis()
                 drawLayerId = layer!!.id
                 drawLayerVector = layer.type == LayerType.VECTOR
@@ -3602,7 +3609,7 @@ class PaintEngine(
                 tempLines = floatArrayOf(dragStart[0], dragStart[1], d[0], d[1]); updateGuides()
             }
             Tool.SHAPE -> {
-                val style = shapeStyle
+                val style = shapeStyle?.let { it.copy(line = it.line * farScale()) }
                 if (thingDrag && style != null) {
                     if (bent == null && dragMoved < TAP_SLOP / 2) return
                     if (held != null) deselect()
@@ -3614,7 +3621,7 @@ class PaintEngine(
                 val e = if (kind == ShapeKind.LINE || kind == ShapeKind.ARROW) snapped15(dragStart[0], dragStart[1], d[0], d[1]) else d
                 if (lineDrag) {
                     val box = lineSnap?.invoke(dragStart[0], dragStart[1], d[0], d[1])
-                    strokeBrush = (if (box == null) brush else brush.copy(size = box[3] - box[1])).onPage(pageMm)
+                    strokeBrush = if (box == null) brush.onPage(pageMm).seen() else brush.copy(size = box[3] - box[1]).onPage(pageMm)
                     if (box != null) { applyShapeDrag(barAlong(box, strokeBrush)); return }
                 }
                 applyShapeDrag(Shapes.outline(kind, dragStart[0], dragStart[1], e[0], e[1]))
@@ -3765,7 +3772,7 @@ class PaintEngine(
             }
         }
         areaHandler?.let { take ->
-            if (area != null) FrameMath.boundsOf(area).let { if (max(it[2] - it[0], it[3] - it[1]) >= SMALL_AREA_MM * max(1f, pageMm)) take(area) }
+            if (area != null) FrameMath.boundsOf(area).let { if (max(it[2] - it[0], it[3] - it[1]) >= SMALL_AREA_MM * max(1f, nearMm)) take(area) }
             else if (tap) post(Command.PickAt(linkedLayers().map { it.id }, dragEnd[0], dragEnd[1], PICK_DP * density * docPerPx()) { p ->
                 if (p != null) main.post { areaHandler?.invoke(p.quad) }
             })

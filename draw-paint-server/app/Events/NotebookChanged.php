@@ -5,13 +5,14 @@ namespace App\Events;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PresenceChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Contracts\Broadcasting\ShouldRescue;
 use Illuminate\Foundation\Events\Dispatchable;
 
 /**
  * Anything except ops: metadata, pages, members, assets, recordings,
  * snapshots. `kind` tells the client what to refresh.
  */
-class NotebookChanged implements ShouldBroadcast
+class NotebookChanged implements ShouldBroadcast, ShouldRescue
 {
     use BroadcastsByConfig, Dispatchable, InteractsWithSockets;
 

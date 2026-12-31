@@ -5,13 +5,14 @@ namespace App\Events;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PresenceChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Contracts\Broadcasting\ShouldRescue;
 use Illuminate\Foundation\Events\Dispatchable;
 
 /**
  * New ops were appended to a notebook. Small batches carry the ops; big
  * ones only carry the seq range and clients fetch them over HTTP.
  */
-class OpsAppended implements ShouldBroadcast
+class OpsAppended implements ShouldBroadcast, ShouldRescue
 {
     use BroadcastsByConfig, Dispatchable, InteractsWithSockets;
 

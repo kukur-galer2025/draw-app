@@ -5,10 +5,11 @@ namespace App\Events;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Contracts\Broadcasting\ShouldRescue;
 use Illuminate\Foundation\Events\Dispatchable;
 
 /** Per-user feed: added to / removed from a notebook, notebook deleted... */
-class UserNotified implements ShouldBroadcast
+class UserNotified implements ShouldBroadcast, ShouldRescue
 {
     use BroadcastsByConfig, Dispatchable, InteractsWithSockets;
 

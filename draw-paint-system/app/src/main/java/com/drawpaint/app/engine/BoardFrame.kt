@@ -13,6 +13,8 @@ object BoardFrame {
     const val REACH = 62_500f
     private const val MM = SIDE / 2540f
     private const val MARGIN = 10f * MM
+    /** Lebih jauh dari zoom ini (1 = ukuran nyata), alat tidak lagi mengecil bersama papannya. */
+    private const val FAR = 0.6f
     /** Paling kecil selembar A4 mendatar, supaya satu kata tidak memenuhi seluruh gambar. */
     private const val LEAST_W = 297f * MM
     private const val LEAST_H = 210f * MM
@@ -27,6 +29,12 @@ object BoardFrame {
         val l = (c[0] + c[2] - wide) / 2f; val t = (c[1] + c[3] - tall) / 2f
         return intArrayOf(floor(l).toInt(), floor(t).toInt(), ceil(l + wide).toInt(), ceil(t + tall).toInt())
     }
+
+    /**
+     * Berapa kali alat dan benda baru dibesarkan di papan yang dilihat dari jauh pada [zoom]. Tanpa ini, pena 1 mm di papan yang
+     * tampil 8% hanya setebal 0,08 mm di layar, dan penghapusnya hampir tidak mengenai apa pun.
+     */
+    fun far(zoom: Float): Float = if (zoom > 0f && zoom < FAR) FAR / zoom else 1f
 
     /** Kotak yang memuat [a] dan [b]. */
     fun join(a: FloatArray?, b: FloatArray): FloatArray =

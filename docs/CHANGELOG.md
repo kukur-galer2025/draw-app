@@ -1,5 +1,15 @@
 # Catatan perubahan
 
+## 0.20.1 (31 Desember 2026)
+
+- **Diperbaiki: pena dan penghapus di papan tulis yang dilihat dari jauh.** Di papan yang tampil di bawah 60%, semua pena dulu mengecil sampai setipis rambut dan penghapusnya hampir tidak mengenai apa pun. Sekarang ukurannya di layar tidak lagi mengecil. Begitu juga stabilo, teks, kertas tempel, bentuk, tabel, stiker, dan tanda tangan baru.
+- Di papan seperti itu, tulisan biasa tidak lagi bisa disangka gestur coret untuk menghapus atau lingkari untuk memilih.
+- **PDF berhalaman raksasa** yang diimpor sebagai gambar di papan tulis kini seukuran kertas biasa. Dulu papannya harus dilihat pada 6–8%.
+- Berlaku juga saat menulis dari browser.
+- **Server**: kalau layanan realtime sedang mati sesaat, perubahan yang sudah tersimpan tidak lagi dijawab dengan galat.
+
+Goresan tipis yang sudah telanjur ditulis tidak berubah sendiri. Pilih goresannya, lalu ketuk **Tebal**.
+
 ## 0.20.0 (31 Desember 2026)
 
 - **Isi formulir PDF**: kolom isian di PDF bisa langsung diketik, dicentang, atau dipilih. Ketuk **Isi formulir** di atas halamannya, lalu pindah antarkolom dengan panah. Berlaku juga untuk PDF yang sudah diimpor sebelumnya.

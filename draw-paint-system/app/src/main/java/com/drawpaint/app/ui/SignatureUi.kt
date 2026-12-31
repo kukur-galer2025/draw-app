@@ -75,10 +75,10 @@ internal object Signature {
     }
 
     /** [c] dengan ukuran yang diinginkan di halaman: selebar [WIDE_MM], atau muat di [box] yang satu milimeternya [mm] piksel. */
-    fun sized(c: InkClip, box: FloatArray?, mm: Float): InkClip {
-        val wide = if (box == null) WIDE_MM * mm else minOf((box[2] - box[0]) * 0.92f, (box[3] - box[1]) * 0.92f * c.width / max(1f, c.height))
+    fun sized(c: InkClip, box: FloatArray?, mm: Float, far: Float = 1f): InkClip {
+        val wide = if (box == null) WIDE_MM * mm * far else minOf((box[2] - box[0]) * 0.92f, (box[3] - box[1]) * 0.92f * c.width / max(1f, c.height))
         // Tanda tangan yang sangat tinggi dan sempit tidak menjadi raksasa.
-        val fair = if (box == null) minOf(wide, WIDE_MM * 0.7f * mm * c.width / max(1f, c.height)) else wide
+        val fair = if (box == null) minOf(wide, WIDE_MM * 0.7f * mm * far * c.width / max(1f, c.height)) else wide
         return InkClip(c.strokes, null, c.bounds, mm * max(1f, c.width) / fair)
     }
 }

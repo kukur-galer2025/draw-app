@@ -5,7 +5,10 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Events\NotebookChanged;
 use App\Events\OpsAppended;
+use App\Events\UserNotified;
+use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Tests\TestCase;
 
 class RealtimeTest extends TestCase
@@ -76,5 +79,20 @@ class RealtimeTest extends TestCase
         $e = new OpsAppended('x', 1, 1, 1, []);
         $this->assertFalse($e->shouldBroadcastNow());
         $this->assertSame('broadcasts', $e->broadcastQueue());
+    }
+
+    /** The change is already saved by then: a realtime outage must not turn it into an error. */
+    public function test_realtime_outage_does_not_fail_the_request(): void
+    {
+        Exceptions::fake();
+        config(['broadcasting.connections.reverb.options.host' => '127.0.0.1', 'broadcasting.connections.reverb.options.port' => 1]);
+
+        Broadcast::purge('reverb');
+
+        Broadcast::queue(new NotebookChanged('x', 'pages.changed'));
+        Broadcast::queue(new OpsAppended('x', 1, 1, 1, []));
+        Broadcast::queue(new UserNotified(1, 'alert'));
+
+        Exceptions::assertReportedCount(3);
     }
 }

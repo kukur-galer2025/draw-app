@@ -222,6 +222,7 @@
   const plainBrush = {
     flow: 1, pressureOpacity: false, grain: 0, grainScale: 1, aspect: 1, angle: 0, angleJitter: 0, sizeJitter: 0, opacityJitter: 0, scatter: 0, wet: 0, dual: 0, dualScale: 1, grainPressure: 0, tipId: '', custom: false,
   };
+  const FAR = 0.6; // BoardFrame.FAR
   /** Kuas untuk alat tool setebal mm milimeter di halaman berkerapatan page.mm (BrushSettings.onPage). */
   function brushFor(tool, mm, color, page) {
     const f = page.fine;
@@ -349,6 +350,8 @@
     const view = { k: 1, x: 0, y: 0 };
     let dpr = 1;
     const css = () => view.k / dpr;
+    /** Papan yang dilihat dari jauh: pena dan huruf baru ikut membesar, sama dengan di aplikasi (BoardFrame.far). */
+    const far = () => (doc.page.open ? Math.max(1, FAR / ((css() * doc.page.mm) / PX_PER_MM)) : 1);
     const toPage = (x, y) => [(x * dpr - view.x) / view.k, (y * dpr - view.y) / view.k];
     const room = () => ({ w: paper.width, h: paper.height, bottom: (bar.offsetHeight + 24) * dpr });
 
@@ -763,7 +766,7 @@
     const swatches = (tool) => (tool === 'marker' ? MARKERS : inks());
     const colorOf = (tool) => { const c = prefs.color[tool]; return typeof c === 'string' ? c : (swatches(tool)[c] || swatches(tool)[0])[0]; };
     const savePrefs = () => { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch { /* tidak apa-apa */ } };
-    const ptSize = (t) => (t.z / doc.page.mm / 25.4) * 72;
+    const ptSize = (t) => (t.z / far() / doc.page.mm / 25.4) * 72;
 
     function setTool(id) {
       if (id !== 'text') commitText();
@@ -841,9 +844,9 @@
       let t;
       let matrix;
       if (thing) { t = { z: 33, ...thing.obj.t }; t.c ??= A.colorInt(inks()[0][0]); matrix = thing.matrix; } else {
-        const z = Math.round((prefs.size.text / 72) * 25.4 * p.mm * 100) / 100;
+        const z = Math.round((prefs.size.text / 72) * 25.4 * p.mm * far() * 100) / 100;
         const left = Math.max(0, p.open ? x : Math.min(x, p.width - z * 4));
-        const width = p.open ? 175 * p.mm : Math.max(z * 4, p.width - left - 8 * p.mm);
+        const width = p.open ? 175 * p.mm * far() : Math.max(z * 4, p.width - left - 8 * p.mm);
         t = { s: '', z, c: A.colorInt(colorOf('text')), w: z, m: Math.round(width) };
         matrix = [1, 0, 0, 1, p.open ? x : left, y - z * 0.6];
       }
@@ -899,7 +902,7 @@
     function restyle(kind, value) {
       const t = { ...editing.t };
       const key = kind === 'color' ? 'c' : 'z';
-      t[key] = kind === 'color' ? A.colorInt(typeof value === 'string' ? value : inks()[value][0]) : Math.round((value / 72) * 25.4 * doc.page.mm * 100) / 100;
+      t[key] = kind === 'color' ? A.colorInt(typeof value === 'string' ? value : inks()[value][0]) : Math.round((value / 72) * 25.4 * doc.page.mm * far() * 100) / 100;
       if (t.r) t.r = t.r.map(([n, s]) => { const rest = { ...s }; delete rest[key]; return [n, rest]; });
       editing.t = t;
       sizeText();
@@ -975,7 +978,7 @@
       const name = tool === 'marker' ? A.MARKER : A.INK;
       const layer = doc.page.layer(null, name);
       if (!layer?.ink || layer.locked || !layer.visible) { tell(`Layer ${name} di halaman ini disembunyikan atau dikunci di aplikasi.`); return; }
-      act = { kind: 'ink', pointer: e.pointerId, pen, layer, brush: brushFor(tool, prefs.size[tool], A.colorInt(colorOf(tool)), doc.page), steady: new Steady(x, y, force(e), e.timeStamp), pts: [px, py, force(e)], raw: [x, y] };
+      act = { kind: 'ink', pointer: e.pointerId, pen, layer, brush: brushFor(tool, prefs.size[tool] * far(), A.colorInt(colorOf(tool)), doc.page), steady: new Steady(x, y, force(e), e.timeStamp), pts: [px, py, force(e)], raw: [x, y] };
       renderLive();
     }
 

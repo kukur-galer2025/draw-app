@@ -2112,9 +2112,12 @@ fun EditorScreen(
         }
         return false
     }
+    /** Ukuran untuk benda baru: di papan yang dilihat dari jauh ikut membesar, supaya tetap terbaca di layar. */
+    fun ptHere() = pxPerPt * (engine?.farScale() ?: 1f)
+    fun mmHere() = (pxPerMm ?: (doc.width / 210f)) * (engine?.farScale() ?: 1f)
     fun openText(e: PaintEngine, layer: String, s: VectorStroke, x: Float? = null, y: Float? = null) =
-        if (Tables.of(s.obj)) TextEditing.cell(e, layer, s, x, y, textPoints * pxPerPt, textInk, textFont)
-        else if (s.obj!!.text != null) TextEditing.open(e, layer, s, x, y) else TextEditing.inside(e, layer, s, textPoints * pxPerPt, textInk, textFont)
+        if (Tables.of(s.obj)) TextEditing.cell(e, layer, s, x, y, textPoints * ptHere(), textInk, textFont)
+        else if (s.obj!!.text != null) TextEditing.open(e, layer, s, x, y) else TextEditing.inside(e, layer, s, textPoints * ptHere(), textInk, textFont)
     /** Isian kolom [f] yang sudah ada, dan layernya. */
     fun answer(f: FormField): Pair<String, VectorStroke>? = doc.layers.filter { it.type == LayerType.OBJECT && it.visible }
         .firstNotNullOfOrNull { l -> engine?.inkOf(l.id)?.lastOrNull(f::filled)?.let { l.id to it } }
@@ -2175,7 +2178,7 @@ fun EditorScreen(
         // Bentuk berwarna langsung ditulisi di dalamnya; di bentuk kosong, ketukan berarti kotak teks baru di titik itu.
         val hit = e.objectAt(x, y) { !it.locked && (it.text != null || Tables.of(it) || it.shape?.let { s -> s.filled && s.kind.roomy } == true) }
         typing = if (hit != null) openText(e, hit.first, hit.second, x, y)
-        else TextEditing.fresh(e, x, y, if (openBoard) x + e.room()[0] * 0.6f else doc.width * 0.96f, textPoints * pxPerPt, textInk, textFont)
+        else TextEditing.fresh(e, x, y, if (openBoard) x + e.room()[0] * 0.6f else doc.width * 0.96f, textPoints * ptHere(), textInk, textFont)
     }
     /** Gambar, stiker, atau GIF dari papan ketik: dipasang di halaman, bukan di dalam teksnya. [hold] menahan izin bacanya. */
     fun typedPicture(uri: Uri, hold: Any) {
@@ -2194,8 +2197,8 @@ fun EditorScreen(
         if (uri != null) importUri(uri, asNew = false)
         else if (text.isNullOrEmpty()) toast(context, tr("Belum ada yang disalin"))
         else {
-            val size = textPoints * pxPerPt
-            val room = if (openBoard) 120f * (pxPerMm ?: 1f) else doc.width * 0.7f
+            val size = textPoints * ptHere()
+            val room = if (openBoard) 120f * mmHere() else doc.width * 0.7f
             addThings(listOf(TextArt.fit(TextSpec(RichText.plain(text), size, textInk, textFont, wrap = size, room = maxOf(size * 4, room)))), tr("Teks"))
         }
     }
@@ -2212,8 +2215,8 @@ fun EditorScreen(
         val e = engine ?: return
         e.deselect()
         useTool(Tool.TEXT)
-        val size = textPoints * pxPerPt
-        val line = pxPerMm?.let { it * 0.3f } ?: (doc.width * 0.0015f)
+        val size = textPoints * ptHere()
+        val line = if (pxPerMm != null) mmHere() * 0.3f else doc.width * 0.0015f
         // Lebar kolomnya wajar di kertas lebar maupun papan tulis; tinggi barisnya pas satu baris tulisan.
         val o = PageObject(minOf(e.room()[0] * 0.86f, size * 14f * cols), size * 1.9f * rows, shape = ShapeSpec(ShapeKind.TABLE, paperInk, line, rows = rows, cols = cols, head = head))
         val s = VectorStroke(ObjectCodec.holder, ObjectMath.points(e.placeFor(o.width, o.height)), e.newObjectSeed(), obj = o)
@@ -2227,26 +2230,26 @@ fun EditorScreen(
         endTyping()
         e.deselect()
         useTool(Tool.TEXT)
-        val mm = pxPerMm ?: (doc.width / 210f)
+        val mm = mmHere()
         val side = minOf(STICKY_MM * mm, e.room().min() * 0.6f)
         val edge = androidx.core.graphics.ColorUtils.blendARGB(fill, 0xFF000000.toInt(), 0.12f)
-        val o = PageObject(side, side, shape = ShapeSpec(ShapeKind.RECT, edge, mm * 0.2f, fill = fill, corner = 0.12f, px = finePx(mm)))
+        val o = PageObject(side, side, shape = ShapeSpec(ShapeKind.RECT, edge, mm * 0.2f, fill = fill, corner = 0.12f, px = finePx(pxPerMm ?: mm)))
         val s = VectorStroke(ObjectCodec.holder, ObjectMath.points(e.placeFor(side, side)), e.newObjectSeed(), obj = o)
         val layer = e.putObject(null, s.seed, s, System.nanoTime()) ?: return
-        typing = TextEditing.inside(e, layer, s, textPoints * pxPerPt, STICKY_INK, textFont)
+        typing = TextEditing.inside(e, layer, s, textPoints * ptHere(), STICKY_INK, textFont)
     }
     /** Bingkai baru di sekeliling yang terpilih, atau di tengah yang terlihat; langsung terpilih supaya bisa ditarik sisinya. */
     fun addFrame() {
         val e = engine ?: return
         endTyping()
-        val mm = pxPerMm ?: (doc.width / 210f)
+        val mm = mmHere()
         val title = 6.5f * mm
         val wide = e.room().let { minOf(it[0] * 0.7f, it[1] * 0.7f * 1.5f) }
         val b = e.roundPicked(7f * mm, title * 1.6f) ?: e.placeFor(wide, wide / 1.5f, frames = true).let { floatArrayOf(it[0], it[1], it[4], it[5]) }
         val o = PageObject(
             b[2] - b[0], b[3] - b[1],
             text = TextSpec(RichText.plain(tr("Bingkai %1\$s", e.frames().size + 1)), title, paperInk, textFont, wrap = b[2] - b[0]),
-            shape = ShapeSpec(ShapeKind.RECT, androidx.core.graphics.ColorUtils.blendARGB(paperInk, note?.paper?.color?.argb ?: doc.background, 0.45f), mm * 0.6f, corner = 0.03f, px = finePx(mm), frame = true),
+            shape = ShapeSpec(ShapeKind.RECT, androidx.core.graphics.ColorUtils.blendARGB(paperInk, note?.paper?.color?.argb ?: doc.background, 0.45f), mm * 0.6f, corner = 0.03f, px = finePx(pxPerMm ?: mm), frame = true),
         )
         e.deselect()
         addThings(listOf(o), tr("Bingkai"), floatArrayOf(b[0], b[1]))
@@ -2284,7 +2287,7 @@ fun EditorScreen(
         e.deselect()
         useTool(Tool.TEXT)
         val ink = words?.color ?: if (spec.fill != 0 && androidx.core.graphics.ColorUtils.calculateLuminance(spec.fill) > 0.4) STICKY_INK else textInk
-        typing = TextEditing.inside(e, layer, s, words?.let { it.size * ObjectMath.scaleX(from.quad, from.obj.width) } ?: (textPoints * pxPerPt), ink, words?.font ?: textFont)
+        typing = TextEditing.inside(e, layer, s, words?.let { it.size * ObjectMath.scaleX(from.quad, from.obj.width) } ?: (textPoints * ptHere()), ink, words?.font ?: textFont)
     }
     /** Alat Bentuk dengan panah: ujungnya menempel ke tepi bentuk dan kertas tempel, lalu ikut saat bendanya digeser. */
     fun startConnector() {
@@ -2369,8 +2372,10 @@ fun EditorScreen(
 
     // ---------------------------------------------------------------- bentuk
     val pickedShapes = if (picked == null || picks.strokes > 0) emptyList() else picks.objects.mapNotNull { it.second.obj?.shape }.takeIf { it.size == picks.objects.size }.orEmpty()
+    /** Tebal garis bentuk dibaca dan diubah seperti yang terlihat, sama seperti saat digambar. */
+    val shapeMm = (pxPerMm ?: 1f) * (engine?.farScale() ?: 1f)
     /** Gaya yang tampil di pilihannya: bentuk yang terpilih, atau yang akan digambar. */
-    val shapeNow = pickedShapes.firstOrNull()?.let { it.copy(line = it.line / (pxPerMm ?: 1f)) }
+    val shapeNow = pickedShapes.firstOrNull()?.let { it.copy(line = it.line / shapeMm) }
         ?: shapeStyle.copy(color = shapeStyle.color.takeIf { it != QuickPen.PAPER_INK } ?: paperInk)
     val shapeTuning = remember { longArrayOf(0L, 0L) }
     /** Ubah gaya bentuk yang terpilih ([change], tebal dalam milimeter); dengan alat Bentuk juga gaya untuk bentuk berikutnya ([next]). */
@@ -2381,7 +2386,7 @@ fun EditorScreen(
         val now = System.nanoTime()
         if (now - shapeTuning[1] > 700_000_000L) shapeTuning[0] = now
         shapeTuning[1] = now
-        val mm = pxPerMm ?: 1f
+        val mm = shapeMm
         val route = if (pickedShapes.any { it.straight }) engine?.router() else null
         engine?.editPicked(shapeTuning[0]) { s ->
             val o = s.obj!!
@@ -2779,7 +2784,7 @@ fun EditorScreen(
     }
     /** Terjemahan [text] sebagai teks ketikan di dekat [area], di tempat yang belum terisi. */
     fun placeTranslation(text: String, area: FloatArray) {
-        val mm = pxPerMm ?: return
+        val mm = if (pxPerMm == null) return else mmHere()
         val px = ((area[3] - area[1]) / text.lines().size * 0.6f).coerceIn(3.4f * mm, 6f * mm)
         val edge = 6f * mm
         val page = floatArrayOf(edge, edge, doc.width - edge, doc.height - edge)
@@ -3113,12 +3118,12 @@ fun EditorScreen(
             tool == Tool.SELECT -> SelectOptions(toolOptions.selectShape, drawing, hint, if (docPick != null) pickingText else null, { pickingText = true }) { pickingText = false; toolOptions = toolOptions.copy(selectShape = it) }
             tool == Tool.TEXT -> {
                 val t = typing
-                val points = if (t == null) textPoints else (t.size * t.scale / pxPerPt * 10).roundToInt() / 10f
+                val points = if (t == null) textPoints else (t.size * t.scale / ptHere() * 10).roundToInt() / 10f
                 TextOptions(
                     t, t?.font ?: textFont, points, t?.color ?: textInk,
                     (listOf(paperInk) + quickInks.map { if (it == QuickPen.PAPER_INK) paperInk else it } + recent).distinct().take(12),
                     onFont = { showFonts = true },
-                    onPoints = { p -> textPoints = p; settings.textSize = p; t?.size(p * pxPerPt / t.scale) },
+                    onPoints = { p -> textPoints = p; settings.textSize = p; t?.size(p * ptHere() / t.scale) },
                     onColor = { useTextColor(it) }, onPalette = palette, onDone = if (expanded && !focusMode) ({ endTyping() }) else null,
                 )
             }
@@ -3347,9 +3352,10 @@ fun EditorScreen(
                     val mm = pxPerMm ?: (doc.width / 210f)
                     // Digambar tiga kali lebih rapat supaya tetap tajam saat diperbesar.
                     val bmp = renderSticker(s, mm * 3f, color)
-                    addThings(listOf(Photos.of(bmp, bmp.width / 3f, bmp.height / 3f)), tr("Stiker"))
+                    val k = 3f / (engine?.farScale() ?: 1f)
+                    addThings(listOf(Photos.of(bmp, bmp.width / k, bmp.height / k)), tr("Stiker"))
                 },
-                onUse = { el -> scope.launch { withContext(Dispatchers.IO) { runCatching { elements.load(el.id) }.getOrNull() }?.let { pasteClip(it) } ?: toast(context, tr("Stiker ini tidak bisa dibaca")) } },
+                onUse = { el -> scope.launch { withContext(Dispatchers.IO) { runCatching { elements.load(el.id) }.getOrNull() }?.let { c -> pasteClip(InkClip(c.strokes, c.image, c.bounds, c.pxPerMm?.div(engine?.farScale() ?: 1f))) } ?: toast(context, tr("Stiker ini tidak bisa dibaca")) } },
                 onRename = { el, name -> scope.launch { withContext(Dispatchers.IO) { quietly { elements.rename(el.id, name) } }; refreshStickers() } },
                 onDelete = { el -> scope.launch { withContext(Dispatchers.IO) { quietly { elements.delete(el.id) } }; refreshStickers() } },
             )
@@ -3704,7 +3710,7 @@ fun EditorScreen(
                     e.deselect()
                     val lines = text.lines().size.coerceAtLeast(1)
                     val px = ((b[3] - b[1]) / lines * 0.62f).coerceIn(14f * finePx(pxPerMm ?: 0f), 300f)
-                    val spec = TextSpec(RichText.plain(text), px, color, wrap = px, room = maxOf(px * 4, if (openBoard) 175f * (pxPerMm ?: 1f) else doc.width * 0.96f - b[0]))
+                    val spec = TextSpec(RichText.plain(text), px, color, wrap = px, room = maxOf(px * 4, if (openBoard) 175f * mmHere() else doc.width * 0.96f - b[0]))
                     addThings(listOf(TextArt.fit(spec)), tr("Teks"), floatArrayOf(b[0], b[1]))
                 }
             }),
@@ -3771,7 +3777,7 @@ fun EditorScreen(
         signing = false to null
         // Alat berganti ke Pilih supaya letaknya bisa digeser; ajakan mengisi tetap ada untuk kolom berikutnya.
         if (f != null) { filling = false; formHidden = false; fieldAt = -1 }
-        pasteClip(Signature.sized(clip, f?.box, mm), f?.box?.let { floatArrayOf((it[0] + it[2]) / 2, (it[1] + it[3]) / 2) })
+        pasteClip(Signature.sized(clip, f?.box, mm, engine?.farScale() ?: 1f), f?.box?.let { floatArrayOf((it[0] + it[2]) / 2, (it[1] + it[3]) / 2) })
     }, onDismiss = { signing = false to null })
     pickText?.let { ask ->
         PickTextSheet(ask, onPlace = if (readOnly || reading) null else ({ text -> pickText = null; engine?.deselect(); placeTranslation(text, ask.area) }), onDismiss = { pickText = null })
